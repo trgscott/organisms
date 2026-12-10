@@ -1,0 +1,1415 @@
+[
+ {
+  "seed": 90,
+  "selection": true,
+  "candidates": 1185,
+  "evals_used": 1487,
+  "steps": 250,
+  "winner": {
+   "id": 1115,
+   "parent": 695,
+   "operator": "self_reduce",
+   "evals": 5,
+   "max_valid_loss": 0.3977295681834221,
+   "valid_loss": 0.3322219913825393,
+   "conv_loss": 0.09654674045741558,
+   "rnn_loss": 0.5678972423076629,
+   "conv_valid_acc": 0.9910999953746795,
+   "rnn_valid_acc": 0.6797000110149384,
+   "nodes": 22,
+   "features": 1,
+   "selection_score": 0.40897577978298066
+  },
+  "winner_genome": {
+   "schema_version": 1,
+   "kind": "tensor-graph",
+   "input_shapes": [
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ]
+   ],
+   "nodes": [
+    [
+     "input",
+     [],
+     {
+      "index": 1
+     }
+    ],
+    [
+     "input",
+     [],
+     {
+      "index": 2
+     }
+    ],
+    [
+     "input",
+     [],
+     {
+      "index": 3
+     }
+    ],
+    [
+     "const",
+     [],
+     {
+      "value": -0.01
+     }
+    ],
+    [
+     "mul",
+     [
+      3,
+      0
+     ],
+     {}
+    ],
+    [
+     "reduce",
+     [
+      4
+     ],
+     {
+      "kind": "mean",
+      "axis": 0,
+      "keep": true
+     }
+    ],
+    [
+     "add",
+     [
+      4,
+      5
+     ],
+     {}
+    ],
+    [
+     "const",
+     [],
+     {
+      "value": -0.01
+     }
+    ],
+    [
+     "input",
+     [],
+     {
+      "index": 4
+     }
+    ],
+    [
+     "mul",
+     [
+      0,
+      8
+     ],
+     {}
+    ],
+    [
+     "mul",
+     [
+      7,
+      9
+     ],
+     {}
+    ],
+    [
+     "const",
+     [],
+     {
+      "value": 0.0
+     }
+    ],
+    [
+     "reduce",
+     [
+      2
+     ],
+     {
+      "kind": "mean",
+      "axis": 0,
+      "keep": true
+     }
+    ],
+    [
+     "sub",
+     [
+      2,
+      12
+     ],
+     {}
+    ],
+    [
+     "where",
+     [
+      10,
+      13,
+      11
+     ],
+     {}
+    ],
+    [
+     "index",
+     [
+      14
+     ],
+     {
+      "axis": 0
+     }
+    ],
+    [
+     "const",
+     [],
+     {
+      "value": 1.0
+     }
+    ],
+    [
+     "mul",
+     [
+      15,
+      16
+     ],
+     {}
+    ],
+    [
+     "add",
+     [
+      1,
+      17
+     ],
+     {}
+    ],
+    [
+     "reduce",
+     [
+      6
+     ],
+     {
+      "kind": "sum",
+      "axis": 0,
+      "keep": true
+     }
+    ],
+    [
+     "add",
+     [
+      6,
+      19
+     ],
+     {}
+    ],
+    [
+     "add",
+     [
+      20,
+      6
+     ],
+     {}
+    ]
+   ],
+   "outputs": [
+    21,
+    18,
+    2
+   ],
+   "params": {},
+   "bodies": {}
+  },
+  "winner_lineage": [
+   "self_reduce",
+   "insert_source",
+   "self_reduce",
+   "crossover_splice",
+   "self_reduce",
+   "delete",
+   "change",
+   "self_reduce"
+  ],
+  "archive_cells": 44,
+  "operators": {
+   "start": 1,
+   "insert_source": 53,
+   "delete": 99,
+   "change": 114,
+   "combine": 112,
+   "self_reduce": 175,
+   "insert_unary": 154,
+   "encapsulate": 122,
+   "crossover_splice": 238,
+   "crossover_merge": 29,
+   "insert_call": 44,
+   "edit_body": 44
+  },
+  "operator_weights": {
+   "insert_unary": 0.1763,
+   "insert_linear": 0.25,
+   "insert_source": 0.1042,
+   "combine": 0.1788,
+   "self_reduce": 0.25,
+   "delete": 0.1281,
+   "change": 0.1517,
+   "map_split": 0.25,
+   "permute": 0.25,
+   "slice_gather": 0.25,
+   "swap_merge": 0.25,
+   "neighbourhood": 0.25,
+   "bilinear": 0.25,
+   "scan_wrap": 0.25,
+   "share": 0.25,
+   "encapsulate": 0.2,
+   "insert_call": 0.214,
+   "edit_body": 0.174,
+   "crossover": 0.157
+  },
+  "confirmation": {
+   "conv_pattern": {
+    "valid_loss_mean": 0.14561086297035217,
+    "held_out_mean": 0.9716000080108642,
+    "held_out_min": 0.9229999780654907
+   },
+   "rnn_pattern": {
+    "valid_loss_mean": 0.59723881483078,
+    "held_out_mean": 0.5807999968528748,
+    "held_out_min": 0.4180000126361847
+   },
+   "attn_lookup_keys": {
+    "valid_loss_mean": 0.1037228211760521,
+    "held_out_mean": 0.9715999960899353,
+    "held_out_min": 0.9589999914169312
+   },
+   "conv_idx_order": {
+    "valid_loss_mean": 1.0084562659263612,
+    "held_out_mean": 0.5663999855518341,
+    "held_out_min": 0.4830000102519989
+   },
+   "mean_all_4": 0.7725999966263771,
+   "mean_unseen_transfer": 0.7689999908208847
+  }
+ },
+ {
+  "seed": 90,
+  "selection": false,
+  "candidates": 1468,
+  "evals_used": 1500,
+  "steps": 250,
+  "winner": {
+   "id": 896,
+   "parent": 516,
+   "operator": "self_reduce",
+   "evals": 5,
+   "max_valid_loss": 0.4708873853087425,
+   "valid_loss": 0.4403153661638498,
+   "conv_loss": 0.16343994811177254,
+   "rnn_loss": 0.7171907842159271,
+   "conv_valid_acc": 0.9883999943733215,
+   "rnn_valid_acc": 0.5500999987125397,
+   "nodes": 15,
+   "features": 0,
+   "selection_score": 0.48560137573629614
+  },
+  "winner_genome": {
+   "schema_version": 1,
+   "kind": "tensor-graph",
+   "input_shapes": [
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ]
+   ],
+   "nodes": [
+    [
+     "input",
+     [],
+     {
+      "index": 1
+     }
+    ],
+    [
+     "input",
+     [],
+     {
+      "index": 2
+     }
+    ],
+    [
+     "input",
+     [],
+     {
+      "index": 3
+     }
+    ],
+    [
+     "const",
+     [],
+     {
+      "value": -0.01
+     }
+    ],
+    [
+     "reduce",
+     [
+      0
+     ],
+     {
+      "kind": "max",
+      "axis": 0,
+      "keep": true
+     }
+    ],
+    [
+     "add",
+     [
+      0,
+      4
+     ],
+     {}
+    ],
+    [
+     "mul",
+     [
+      3,
+      5
+     ],
+     {}
+    ],
+    [
+     "reduce",
+     [
+      6
+     ],
+     {
+      "kind": "mean",
+      "axis": 0,
+      "keep": true
+     }
+    ],
+    [
+     "add",
+     [
+      6,
+      7
+     ],
+     {}
+    ],
+    [
+     "index",
+     [
+      8
+     ],
+     {
+      "axis": 0
+     }
+    ],
+    [
+     "const",
+     [],
+     {
+      "value": 1.0
+     }
+    ],
+    [
+     "mul",
+     [
+      9,
+      10
+     ],
+     {}
+    ],
+    [
+     "add",
+     [
+      6,
+      11
+     ],
+     {}
+    ],
+    [
+     "reduce",
+     [
+      12
+     ],
+     {
+      "kind": "max",
+      "axis": 0,
+      "keep": true
+     }
+    ],
+    [
+     "add",
+     [
+      12,
+      13
+     ],
+     {}
+    ]
+   ],
+   "outputs": [
+    14,
+    1,
+    2
+   ],
+   "params": {},
+   "bodies": {}
+  },
+  "winner_lineage": [
+   "self_reduce",
+   "insert_source",
+   "self_reduce",
+   "self_reduce"
+  ],
+  "archive_cells": 37,
+  "operators": {
+   "start": 1,
+   "insert_source": 230,
+   "insert_unary": 203,
+   "delete": 185,
+   "change": 179,
+   "combine": 226,
+   "self_reduce": 208,
+   "encapsulate": 147,
+   "insert_call": 43,
+   "edit_body": 46
+  },
+  "operator_weights": {
+   "insert_unary": 0.338,
+   "insert_linear": 0.25,
+   "insert_source": 0.3051,
+   "combine": 0.3052,
+   "self_reduce": 0.3921,
+   "delete": 0.2395,
+   "change": 0.3268,
+   "map_split": 0.25,
+   "permute": 0.25,
+   "slice_gather": 0.25,
+   "swap_merge": 0.25,
+   "neighbourhood": 0.25,
+   "bilinear": 0.25,
+   "scan_wrap": 0.25,
+   "share": 0.25,
+   "encapsulate": 0.3585,
+   "insert_call": 0.3602,
+   "edit_body": 0.4192,
+   "crossover": 0.25
+  },
+  "confirmation": {
+   "conv_pattern": {
+    "valid_loss_mean": 0.21224554479122162,
+    "held_out_mean": 0.9603999972343444,
+    "held_out_min": 0.8999999761581421
+   },
+   "rnn_pattern": {
+    "valid_loss_mean": 0.673896312713623,
+    "held_out_mean": 0.49519999623298644,
+    "held_out_min": 0.4440000057220459
+   },
+   "attn_lookup_keys": {
+    "valid_loss_mean": 0.41215009093284605,
+    "held_out_mean": 0.8517999887466431,
+    "held_out_min": 0.7960000038146973
+   },
+   "conv_idx_order": {
+    "valid_loss_mean": 1.0281207323074342,
+    "held_out_mean": 0.5374000132083893,
+    "held_out_min": 0.44200000166893005
+   },
+   "mean_all_4": 0.7111999988555908,
+   "mean_unseen_transfer": 0.6946000009775162
+  }
+ },
+ {
+  "seed": 91,
+  "selection": true,
+  "candidates": 1180,
+  "evals_used": 1481,
+  "steps": 250,
+  "winner": {
+   "id": 75,
+   "parent": 44,
+   "operator": "combine",
+   "evals": 5,
+   "max_valid_loss": 0.4294303674250841,
+   "valid_loss": 0.36836158484220505,
+   "conv_loss": 0.08037483990192414,
+   "rnn_loss": 0.6563483297824859,
+   "conv_valid_acc": 0.985999995470047,
+   "rnn_valid_acc": 0.6444999992847442,
+   "nodes": 13,
+   "features": 3,
+   "selection_score": 0.4248959761336446
+  },
+  "winner_genome": {
+   "schema_version": 1,
+   "kind": "tensor-graph",
+   "input_shapes": [
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ]
+   ],
+   "nodes": [
+    [
+     "input",
+     [],
+     {
+      "index": 1
+     }
+    ],
+    [
+     "input",
+     [],
+     {
+      "index": 2
+     }
+    ],
+    [
+     "input",
+     [],
+     {
+      "index": 3
+     }
+    ],
+    [
+     "const",
+     [],
+     {
+      "value": -0.08048736870747755
+     }
+    ],
+    [
+     "mul",
+     [
+      3,
+      0
+     ],
+     {}
+    ],
+    [
+     "reduce",
+     [
+      2
+     ],
+     {
+      "kind": "mean",
+      "axis": 0,
+      "keep": true
+     }
+    ],
+    [
+     "input",
+     [],
+     {
+      "index": 4
+     }
+    ],
+    [
+     "div",
+     [
+      2,
+      6
+     ],
+     {}
+    ],
+    [
+     "mul",
+     [
+      7,
+      5
+     ],
+     {}
+    ],
+    [
+     "noise",
+     [
+      1
+     ],
+     {}
+    ],
+    [
+     "const",
+     [],
+     {
+      "value": 0.1
+     }
+    ],
+    [
+     "mul",
+     [
+      9,
+      10
+     ],
+     {}
+    ],
+    [
+     "add",
+     [
+      1,
+      11
+     ],
+     {}
+    ]
+   ],
+   "outputs": [
+    4,
+    12,
+    8
+   ],
+   "params": {},
+   "bodies": {}
+  },
+  "winner_lineage": [
+   "change",
+   "self_reduce",
+   "insert_source",
+   "combine"
+  ],
+  "archive_cells": 46,
+  "operators": {
+   "start": 1,
+   "delete": 118,
+   "self_reduce": 160,
+   "change": 155,
+   "combine": 100,
+   "insert_unary": 128,
+   "insert_source": 127,
+   "crossover_splice": 191,
+   "encapsulate": 107,
+   "crossover_merge": 38,
+   "insert_call": 30,
+   "edit_body": 25
+  },
+  "operator_weights": {
+   "insert_unary": 0.1933,
+   "insert_linear": 0.25,
+   "insert_source": 0.2094,
+   "combine": 0.1651,
+   "self_reduce": 0.1898,
+   "delete": 0.1726,
+   "change": 0.2065,
+   "map_split": 0.25,
+   "permute": 0.25,
+   "slice_gather": 0.25,
+   "swap_merge": 0.25,
+   "neighbourhood": 0.25,
+   "bilinear": 0.25,
+   "scan_wrap": 0.25,
+   "share": 0.25,
+   "encapsulate": 0.158,
+   "insert_call": 0.1389,
+   "edit_body": 0.1532,
+   "crossover": 0.1232
+  },
+  "confirmation": {
+   "conv_pattern": {
+    "valid_loss_mean": 0.11736317053437233,
+    "held_out_mean": 0.9764000058174134,
+    "held_out_min": 0.9259999990463257
+   },
+   "rnn_pattern": {
+    "valid_loss_mean": 0.5691770553588867,
+    "held_out_mean": 0.6019999980926514,
+    "held_out_min": 0.4300000071525574
+   },
+   "attn_lookup_keys": {
+    "valid_loss_mean": 0.04797198325395584,
+    "held_out_mean": 0.9893999934196472,
+    "held_out_min": 0.984000027179718
+   },
+   "conv_idx_order": {
+    "valid_loss_mean": 0.9895376563072205,
+    "held_out_mean": 0.6025999903678894,
+    "held_out_min": 0.5
+   },
+   "mean_all_4": 0.7925999969244003,
+   "mean_unseen_transfer": 0.7959999918937684
+  }
+ },
+ {
+  "seed": 91,
+  "selection": false,
+  "candidates": 1468,
+  "evals_used": 1500,
+  "steps": 250,
+  "winner": {
+   "id": 587,
+   "parent": 529,
+   "operator": "delete",
+   "evals": 5,
+   "max_valid_loss": 0.4536545667797327,
+   "valid_loss": 0.38846557792276143,
+   "conv_loss": 0.07264053635299206,
+   "rnn_loss": 0.7042906194925308,
+   "conv_valid_acc": 0.9865000009536743,
+   "rnn_valid_acc": 0.6360999941825867,
+   "nodes": 16,
+   "features": 2,
+   "selection_score": 0.4530600723512471
+  },
+  "winner_genome": {
+   "schema_version": 1,
+   "kind": "tensor-graph",
+   "input_shapes": [
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ]
+   ],
+   "nodes": [
+    [
+     "input",
+     [],
+     {
+      "index": 1
+     }
+    ],
+    [
+     "input",
+     [],
+     {
+      "index": 2
+     }
+    ],
+    [
+     "input",
+     [],
+     {
+      "index": 3
+     }
+    ],
+    [
+     "const",
+     [],
+     {
+      "value": -0.09002695041147835
+     }
+    ],
+    [
+     "mul",
+     [
+      3,
+      0
+     ],
+     {}
+    ],
+    [
+     "sub",
+     [
+      4,
+      2
+     ],
+     {}
+    ],
+    [
+     "index",
+     [
+      5
+     ],
+     {
+      "axis": 0
+     }
+    ],
+    [
+     "const",
+     [],
+     {
+      "value": 1.0
+     }
+    ],
+    [
+     "tanh",
+     [
+      7
+     ],
+     {}
+    ],
+    [
+     "add",
+     [
+      6,
+      8
+     ],
+     {}
+    ],
+    [
+     "const",
+     [],
+     {
+      "value": 1.0
+     }
+    ],
+    [
+     "mul",
+     [
+      9,
+      10
+     ],
+     {}
+    ],
+    [
+     "add",
+     [
+      9,
+      11
+     ],
+     {}
+    ],
+    [
+     "add",
+     [
+      5,
+      12
+     ],
+     {}
+    ],
+    [
+     "reduce",
+     [
+      13
+     ],
+     {
+      "kind": "mean",
+      "axis": 0,
+      "keep": true
+     }
+    ],
+    [
+     "mul",
+     [
+      13,
+      14
+     ],
+     {}
+    ]
+   ],
+   "outputs": [
+    4,
+    1,
+    15
+   ],
+   "params": {},
+   "bodies": {}
+  },
+  "winner_lineage": [
+   "combine",
+   "insert_source",
+   "change",
+   "self_reduce",
+   "change",
+   "insert_source",
+   "insert_unary",
+   "delete"
+  ],
+  "archive_cells": 36,
+  "operators": {
+   "start": 1,
+   "delete": 190,
+   "self_reduce": 192,
+   "change": 224,
+   "insert_unary": 224,
+   "combine": 219,
+   "insert_source": 214,
+   "encapsulate": 135,
+   "edit_body": 31,
+   "insert_call": 38
+  },
+  "operator_weights": {
+   "insert_unary": 0.3161,
+   "insert_linear": 0.25,
+   "insert_source": 0.3373,
+   "combine": 0.2864,
+   "self_reduce": 0.3187,
+   "delete": 0.3061,
+   "change": 0.3596,
+   "map_split": 0.25,
+   "permute": 0.25,
+   "slice_gather": 0.25,
+   "swap_merge": 0.25,
+   "neighbourhood": 0.25,
+   "bilinear": 0.25,
+   "scan_wrap": 0.25,
+   "share": 0.25,
+   "encapsulate": 0.2713,
+   "insert_call": 0.3727,
+   "edit_body": 0.3257,
+   "crossover": 0.25
+  },
+  "confirmation": {
+   "conv_pattern": {
+    "valid_loss_mean": 0.10599483624100685,
+    "held_out_mean": 0.9758000016212464,
+    "held_out_min": 0.9300000071525574
+   },
+   "rnn_pattern": {
+    "valid_loss_mean": 0.6136407673358917,
+    "held_out_mean": 0.5861999988555908,
+    "held_out_min": 0.4129999876022339
+   },
+   "attn_lookup_keys": {
+    "valid_loss_mean": 0.03603855073451996,
+    "held_out_mean": 0.9918000102043152,
+    "held_out_min": 0.9900000095367432
+   },
+   "conv_idx_order": {
+    "valid_loss_mean": 1.212962031364441,
+    "held_out_mean": 0.4666000008583069,
+    "held_out_min": 0.3330000042915344
+   },
+   "mean_all_4": 0.7551000028848648,
+   "mean_unseen_transfer": 0.729200005531311
+  }
+ },
+ {
+  "seed": 92,
+  "selection": true,
+  "candidates": 1185,
+  "evals_used": 1477,
+  "steps": 250,
+  "winner": {
+   "id": 580,
+   "parent": 530,
+   "operator": "self_reduce",
+   "evals": 5,
+   "max_valid_loss": 0.4091963516548276,
+   "valid_loss": 0.37261331640183926,
+   "conv_loss": 0.05563912466168404,
+   "rnn_loss": 0.6895875081419944,
+   "conv_valid_acc": 0.9932999968528747,
+   "rnn_valid_acc": 0.6053999960422516,
+   "nodes": 11,
+   "features": 6,
+   "selection_score": 0.41290483402833345
+  },
+  "winner_genome": {
+   "schema_version": 1,
+   "kind": "tensor-graph",
+   "input_shapes": [
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ]
+   ],
+   "nodes": [
+    [
+     "input",
+     [],
+     {
+      "index": 1
+     }
+    ],
+    [
+     "input",
+     [],
+     {
+      "index": 2
+     }
+    ],
+    [
+     "input",
+     [],
+     {
+      "index": 3
+     }
+    ],
+    [
+     "const",
+     [],
+     {
+      "value": -0.06461719133149607
+     }
+    ],
+    [
+     "input",
+     [],
+     {
+      "index": 5
+     }
+    ],
+    [
+     "mul",
+     [
+      0,
+      4
+     ],
+     {}
+    ],
+    [
+     "add",
+     [
+      0,
+      5
+     ],
+     {}
+    ],
+    [
+     "mul",
+     [
+      3,
+      6
+     ],
+     {}
+    ],
+    [
+     "reduce",
+     [
+      2
+     ],
+     {
+      "kind": "mean",
+      "axis": 0,
+      "keep": true
+     }
+    ],
+    [
+     "sub",
+     [
+      2,
+      8
+     ],
+     {}
+    ],
+    [
+     "sub",
+     [
+      3,
+      9
+     ],
+     {}
+    ]
+   ],
+   "outputs": [
+    7,
+    1,
+    10
+   ],
+   "params": {},
+   "bodies": {}
+  },
+  "winner_lineage": [
+   "change",
+   "change",
+   "self_reduce",
+   "combine",
+   "combine",
+   "change",
+   "delete",
+   "self_reduce"
+  ],
+  "archive_cells": 42,
+  "operators": {
+   "start": 1,
+   "combine": 151,
+   "delete": 95,
+   "insert_source": 101,
+   "self_reduce": 135,
+   "change": 150,
+   "insert_unary": 118,
+   "crossover_merge": 32,
+   "crossover_splice": 214,
+   "encapsulate": 123,
+   "insert_call": 37,
+   "edit_body": 28
+  },
+  "operator_weights": {
+   "insert_unary": 0.1484,
+   "insert_linear": 0.25,
+   "insert_source": 0.2014,
+   "combine": 0.185,
+   "self_reduce": 0.1791,
+   "delete": 0.1312,
+   "change": 0.1859,
+   "map_split": 0.25,
+   "permute": 0.25,
+   "slice_gather": 0.25,
+   "swap_merge": 0.25,
+   "neighbourhood": 0.25,
+   "bilinear": 0.25,
+   "scan_wrap": 0.25,
+   "share": 0.25,
+   "encapsulate": 0.1833,
+   "insert_call": 0.1477,
+   "edit_body": 0.1147,
+   "crossover": 0.1302
+  },
+  "confirmation": {
+   "conv_pattern": {
+    "valid_loss_mean": 0.110370122641325,
+    "held_out_mean": 0.9755999922752381,
+    "held_out_min": 0.9269999861717224
+   },
+   "rnn_pattern": {
+    "valid_loss_mean": 0.6594111680984497,
+    "held_out_mean": 0.5612000107765198,
+    "held_out_min": 0.41200000047683716
+   },
+   "attn_lookup_keys": {
+    "valid_loss_mean": 0.03087814003229141,
+    "held_out_mean": 0.9929999947547913,
+    "held_out_min": 0.9900000095367432
+   },
+   "conv_idx_order": {
+    "valid_loss_mean": 1.0277189254760741,
+    "held_out_mean": 0.5741999924182892,
+    "held_out_min": 0.41499999165534973
+   },
+   "mean_all_4": 0.7759999975562096,
+   "mean_unseen_transfer": 0.7835999935865403
+  }
+ },
+ {
+  "seed": 92,
+  "selection": false,
+  "candidates": 1468,
+  "evals_used": 1500,
+  "steps": 250,
+  "winner": {
+   "id": 598,
+   "parent": 577,
+   "operator": "change",
+   "evals": 5,
+   "max_valid_loss": 0.5211779046803713,
+   "valid_loss": 0.4073195742443204,
+   "conv_loss": 0.17240784503519535,
+   "rnn_loss": 0.6422313034534455,
+   "conv_valid_acc": 0.9417999982833862,
+   "rnn_valid_acc": 0.6266000121831894,
+   "nodes": 9,
+   "features": 2,
+   "selection_score": 0.48224873946234587
+  },
+  "winner_genome": {
+   "schema_version": 1,
+   "kind": "tensor-graph",
+   "input_shapes": [
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ]
+   ],
+   "nodes": [
+    [
+     "input",
+     [],
+     {
+      "index": 1
+     }
+    ],
+    [
+     "input",
+     [],
+     {
+      "index": 2
+     }
+    ],
+    [
+     "input",
+     [],
+     {
+      "index": 3
+     }
+    ],
+    [
+     "const",
+     [],
+     {
+      "value": -0.11145791866747036
+     }
+    ],
+    [
+     "mul",
+     [
+      3,
+      0
+     ],
+     {}
+    ],
+    [
+     "const",
+     [],
+     {
+      "value": 1.0
+     }
+    ],
+    [
+     "mul",
+     [
+      2,
+      5
+     ],
+     {}
+    ],
+    [
+     "relu",
+     [
+      2
+     ],
+     {}
+    ],
+    [
+     "add",
+     [
+      7,
+      6
+     ],
+     {}
+    ]
+   ],
+   "outputs": [
+    4,
+    1,
+    8
+   ],
+   "params": {},
+   "bodies": {}
+  },
+  "winner_lineage": [
+   "insert_source",
+   "delete",
+   "insert_unary",
+   "change"
+  ],
+  "archive_cells": 34,
+  "operators": {
+   "start": 1,
+   "combine": 188,
+   "insert_source": 204,
+   "delete": 197,
+   "insert_unary": 213,
+   "self_reduce": 219,
+   "change": 239,
+   "encapsulate": 135,
+   "edit_body": 37,
+   "insert_call": 35
+  },
+  "operator_weights": {
+   "insert_unary": 0.3386,
+   "insert_linear": 0.25,
+   "insert_source": 0.351,
+   "combine": 0.3139,
+   "self_reduce": 0.3442,
+   "delete": 0.3268,
+   "change": 0.3773,
+   "map_split": 0.25,
+   "permute": 0.25,
+   "slice_gather": 0.25,
+   "swap_merge": 0.25,
+   "neighbourhood": 0.25,
+   "bilinear": 0.25,
+   "scan_wrap": 0.25,
+   "share": 0.25,
+   "encapsulate": 0.3138,
+   "insert_call": 0.4451,
+   "edit_body": 0.3337,
+   "crossover": 0.25
+  },
+  "confirmation": {
+   "conv_pattern": {
+    "valid_loss_mean": 0.07001843824982643,
+    "held_out_mean": 0.9848000049591065,
+    "held_out_min": 0.9710000157356262
+   },
+   "rnn_pattern": {
+    "valid_loss_mean": 0.5111231729388237,
+    "held_out_mean": 0.6446000039577484,
+    "held_out_min": 0.41999998688697815
+   },
+   "attn_lookup_keys": {
+    "valid_loss_mean": 0.023587897419929504,
+    "held_out_mean": 0.9947999954223633,
+    "held_out_min": 0.9929999709129333
+   },
+   "conv_idx_order": {
+    "valid_loss_mean": 0.9850124597549439,
+    "held_out_mean": 0.598800003528595,
+    "held_out_min": 0.5170000195503235
+   },
+   "mean_all_4": 0.8057500019669532,
+   "mean_unseen_transfer": 0.7967999994754791
+  }
+ }
+]

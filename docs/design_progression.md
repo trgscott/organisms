@@ -1,0 +1,261 @@
+# Design progression (plain-English history of the substrate)
+
+[Project overview](../README.md) | [Design & principles](design.md) | [Results reporting](results_reporting.md) | [Noteworthy architectures](../examples/noteworthy.html)
+
+This document explains, in plain English, what the Organisms substrate is at its
+core and how it has evolved step by step. For numbers, tables, and confirmation
+runs at each stage, see [Results reporting](results_reporting.md).
+
+---
+
+## Starting point: what the base substrate actually is
+
+Every candidate organism is a **tensor-graph genome** ([graph.py](../substrate/graph.py)):
+
+- **Values are multi-dimensional arrays (tensors)** — scalars, vectors,
+  sequences, matrices, or grids. Every tensor automatically carries a hidden
+  leading "batch" axis so many examples run in parallel without ever leaking
+  information between examples.
+- **A genome is a small program** made of an ordered list of nodes (operations
+  like `add`, `mul`, `tanh`, `reshape`, `shift`, `matmul`, `reduce`, `scan`,
+  `linear`), a table of named learnable parameter tensors, and a table of small
+  reusable sub-graphs ("bodies").
+- **Weight sharing happens naturally.** If a `linear` layer is applied to a
+  2D tensor `[positions, channels]`, the same weight matrix automatically runs
+  across every position. If two nodes reference the same parameter name, they
+  share the exact same weights.
+- **Evolution searches structure; gradient descent sets weights.** Starting from
+  the tiniest valid network (one plain linear layer from inputs to outputs),
+  evolution mutates and recombines graphs. Each candidate is trained with
+  PyTorch automatic differentiation on a small training set, scored strictly on
+  validation data, and judged later on held-out test data that selection never
+  sees.
+- **No named neural modules are supplied.** There is no built-in "Conv2D",
+  "LSTM", "MultiHeadAttention", or "LayerNorm" node. Instead, we prove those
+  architectures are efficiently expressible by hand-building them out of the
+  same generic primitives as *witnesses* ([witnesses.py](../substrate/witnesses.py)),
+  which are never given to search.
+
+---
+
+## Chronological progression of the substrate
+
+### Stage 1 — The initial tensor-graph substrate (November 2026)
+
+We built the first PyTorch CPU substrate on a 14-core MacBook Pro (single-thread
+PyTorch workers in parallel processes, which benchmarked ~5× faster than MLX or
+GPU for small evolving graphs):
+
+- **24 initial generic primitives:** data sources (`input`, `param`, `const`,
+  `noise`, `index`), elementwise math (`add`, `mul`, `div`, `exp`, `log`, `sin`,
+  `relu`, `tanh`, `where`), tensor structure (`reshape`, `permute`, `concat`,
+  `reduce`, `gather`, `shift`), matrix multiplication (`matmul`), sequential
+  loops (`scan`), `stopgrad`, and `linear` (whose input weight dimensions are
+  re-inferred automatically after every structural edit so mutations stay valid).
+- **Basic MAP-Elites archive:** kept the best graph in each cell of a simple
+  `(parameter count, node count)` grid, drawing parents uniformly and training
+  each candidate from scratch with PyTorch Adam on cross-entropy.
+- **What we learned:** Evolution could find partial weight sharing, but single
+  noisy trainings caused a "winner's curse" (lucky random initializations
+  overwrote genuinely better structures), uniform selection over ~125 cells
+  starved breakthroughs of follow-up mutations, and unbounded 3D tensor reshapes
+  slowed down workers.
+
+### Stage 2 — Structural crossover, noisy-elite verification & two-regime search
+
+To fix evaluation noise and slow refinement without leaking held-out data:
+
+- Added **structural crossover** (`crossover_splice` and `crossover_merge`) to
+  transplant compatible sub-graphs between two archive elites.
+- Added **noisy-elite verification** inside the declared training budget:
+  challenging a multi-eval incumbent or entering the finalist pool triggers
+  fresh from-scratch re-evaluations, scored by a reliability metric penalizing
+  worst-seed blowups (`0.5 × mean + 0.5 × max + parsimony × nodes`).
+- Added **compute safety guards** (`max_scan_steps = 32`, `max_elements = 8192`)
+  and **two-regime selection** (after discovering that aggressive Boltzmann
+  selection locked prematurely onto a deceptive 4-block local optimum on the
+  pattern task): explore uniformly until a real breakthrough appears, then mix
+  uniform archive sampling with focused top-12 exploitation and crossover.
+
+### Stage 3 — Arithmetic completeness, compiled execution & weight inheritance
+
+- Added minimal missing arithmetic (`sub`, `abs`, `sqrt`) so every textbook
+  formula (such as LayerNorm and optimizer updates) is clean to write.
+- Added **`compile_graph`** (pre-compiling graph node dispatch into flat Python
+  closures for ~1.1–1.25× speedup) and **valley-safe early stopping** (stopping
+  dead/zero-gradient graphs at 25% of training steps while leaving slow learning
+  stepping stones alone).
+- Added **multi-input sensory streams** (allowing separate modality inputs like
+  memory + query or utterance + scene) and **evolvable weight inheritance**
+  (`Graph.inherit_scale`, letting children optionally blend matching trained
+  parent weights during search while keeping all verification strictly from
+  scratch).
+- Introduced a 4-level structural archive axis (`struct_bucket`: flat, rank ≥ 2,
+  `scan`, `matmul`) — later audited and removed in Stage 6 as an unintended
+  search bias.
+
+### Stage 4 — Flattening mutation weights & per-genome callable `call` modules
+
+Reviewing the mutation code against the project's "minimal biases" principle
+highlighted hidden nested probabilities inside operators and a lack of
+structural modularity:
+
+- Added the **`call` primitive** (bringing the primitive set to **28 ops**),
+  together with `encapsulate` (factoring a connected 2–6 node sub-graph into a
+  reusable per-genome module), `insert_call`, and generalized `edit_body`. This
+  gave evolution Darwinian modularity without any external curated library.
+- Flattened all nested sub-probabilities into **equal-weight top-level
+  operators**, giving each drawn operator up to 5 retry attempts (`op_tries=5`)
+  so shape-sensitive operators aren't starved by validity rejections.
+- Fixed a FIFO challenger-queue starvation bug (switching to a lowest-loss
+  priority queue and merging challengers into finalists).
+
+### Stage 5 — Evolvable learning rules as ordinary tensor graphs (`Graph.rule`)
+
+To make the learning algorithm itself evolvable without inventing a separate
+optimizer DSL:
+
+- Represented any learning rule as an **ordinary 28-primitive `Graph`** attached
+  to a genome (`Graph.rule`) operating in vectorized PyTorch across all
+  parameter coordinates simultaneously along the batch axis.
+- First built a fixed 2-state interface `(w, g, m, v, step, progress) -> (dw,
+  m', v')`, then generalized it in Stage 6 to **variable state count `K = 0..4`**
+  plus **lazy per-tensor RMS norms (`w_rms`, `g_rms`)**, unlocking all 9
+  canonical optimizers (`SGD`, `SignSGD`, `LARS`, `Momentum`, `RMSProp`, `Lion`,
+  `Adam`, `AdamW`, `LAMB`) at `0.86×` the CPU runtime of `torch.optim.Adam`.
+- Added both standalone rule evolution (`substrate/rules.py`) and joint
+  architecture + rule co-evolution (`mutate_rule` and `crossover_rule`).
+
+### Stage 6 — Un-hardcoding & exposing the "~30× niche subsidy"
+
+Before moving to grounded language, we audited and removed five remaining
+hand-tuned knobs:
+
+1. Fixed 2-state learning rules → **variable-state (`K = 0..4`) + per-tensor RMS
+   norms (`w_rms`, `g_rms`)** with `add_rule_state` / `drop_rule_state`.
+2. Hardcoded cross-entropy → **objective-agnostic `loss_fn`** in
+   [training.py](../substrate/training.py) (verified on MSE regression).
+3. Discrete power-of-two `WIDTHS = (2, 4, 8, 16, 32, 64)` → **continuous
+   log-uniform widths in `[1, 64]`**.
+4. Centralized adaptive bandit + fixed `crossover_rate` → **per-genome evolvable
+   mutation policy (`Graph.op_weights`)**.
+5. Hand-named `struct_bucket` (`"scan"` / `"matmul"`) → **op-name-free archive**.
+
+Controlled ablations immediately revealed a critical truth: `struct_bucket` had
+been giving `matmul` graphs ~45 protected archive cells (~35% of parent picks)
+versus ~1.3% under symmetric niches — an unacknowledged **~30× niche subsidy**.
+
+### Stage 7 — One-base-system defaults & grounded relational language (`world.py`)
+
+- Honored the *One base system* principle by turning **`evolve_rule = True` on
+  by default** (`--no-evolve-rule` to disable) and making `inherit_scale`
+  continuous in `[0, 1]`.
+- Added op-name-free stepping-stone protection (4-bit Walsh-Hadamard behavioral
+  error-profile hashing, population-rarity age layers, and epsilon-lexicase
+  parent selection).
+- Built the Milestone 5a grounded relational world ([world.py](../substrate/world.py))
+  and fair baseline suite ([grounded.py](../substrate/grounded.py)): raw ordered
+  utterance streams `[L, V]` + shuffled symmetric Latin-ring scenes `[M, F]`
+  with strict 3-way disjoint combinations and vocabularies, leakage controls
+  (`control_world_only`, `control_shuffled_utt`, `control_no_context`,
+  `control_no_language`), and matched next-token-trained Transformer/GRU
+  baselines.
+
+### Stage 8 — Removing compound architecture macros
+
+An external review rightly pointed out that two remaining mutation operators —
+`neighbourhood` (inserting 1–3 shifts + `concat` + `linear` in one step) and
+`bilinear` (inserting `(Q @ K^T) @ V` in one step) — supplied multi-op motifs
+closely resembling convolution windows and attention minus softmax.
+
+To make the "built from generic parts" standard airtight:
+
+- **Removed `neighbourhood` and `bilinear` from the default operator pool**
+  (kept only behind opt-in `--allow-compound-ops` for historical comparisons).
+- Kept atomic `scan_wrap` (1-primitive `scan` insertion), added atomic 1-node
+  `concat` to `combine`, and added standalone single-primitive **`insert_matmul`**
+  (after proposal logging proved `combine` had proposed `0/4,000` valid `matmul`s
+  on attention!). Verified **28/28 primitives are atomically reachable**.
+- Added lightweight **residual wrappers** (`s + branch` and zero-init residual
+  `linear` with `W=0, b=0`) to soften single-step structural valleys without
+  naming any motif, shape-aware width alignment (`_graph_dims`), and intra-run
+  **Darwinian horizontal `call` gene transfer** (`body_library`) so useful
+  modules evolved in one lineage can be cloned by others inside the same run.
+
+### Stage 9 — True ALPS MAP-Elites, strictly proper Brier selection & vector-`h0` `scan_wrap`
+
+Adding matching no-selection control arms to the pure-atomic frozen suite
+uncovered three deep search/training mechanics that we fixed cleanly:
+
+1. **Unbounded cross-entropy was killing expressive stepping stones:** On small
+   training sets, a 92%-accurate RNN inflated its logits to `±20`, causing a few
+   confident mistakes to push raw validation cross-entropy to `1.019` — worse
+   than `start` (`0.748`)! Switching outer validation selection to the **strictly
+   proper, bounded `[0, 1]` Brier score** ([bounded_loss](../substrate/training.py))
+   eliminated logit-inflation inversions while remaining mathematically impossible
+   to exploit via class collapse.
+2. **Scalar `scan` state blocked recurrent weight matrices:** `scan_wrap` had
+   initialized `state` as scalar `const(0.0)`, causing `linear` on `input(1)` to
+   fail rank checks on step 0. Switching `h0` to a zero-initialized element-shaped
+   `Param(elem_shape)` unlocked full recurrent `W h_{t-1}` evolution in one edit.
+3. **True ALPS MAP-Elites + compact `node_band` + viability-gated behavioral
+   novelty:** Replaced static multi-cell `("op", op)` colonization (which caused
+   archive basin entrenchment) with a **single-cell** archive keyed by
+   `(alps_layer, param_band, node_band, max_rank, all_in)` — zero op names,
+   periodic Layer-0 restarts from `start` every 25 generations, full parameter
+   and compact-graph protection, and a 12-slot viability-gated behavioral k-NN
+   novelty buffer.
+
+### Stage 10 — Multi-fidelity screening, cross-task `call` libraries & the Lamarckian parasite diagnosis
+
+To explore ~3.5× more pure-atomic topologies inside the exact same gradient-step
+budget (`4,000,000` steps per arm) without adding any architectural priors:
+
+- **Equal-step-budget multi-fidelity screening (`--screen-steps 250`):**
+  Every candidate is screened for 250 gradient steps (where validation Brier
+  score already separates breakthroughs from baselines), while top Hall-of-Fame
+  finalists receive full `1,000`-step × 5 from-scratch verification counted
+  strictly against the same `4,000,000`-step cap for both selection and controls.
+- **Two subtle bugs caught and fixed on the first v4 run:** `evaluate()` now
+  immediately rejects `NaN` training runs (instead of scoring untouched inherited
+  parent weights), and mid-search full-step verification overwrites stale
+  `screen_loss` so inherited frauds are demoted from the Hall of Fame.
+- **Zero-curation cross-task `call` library (`harvest_library` / `--seed-library`):**
+  Tested whether unique non-trivial `Body` modules harvested deterministically
+  from dev benchmarks (`pattern`, `content_lookup_keys`) transfer zero-shot to
+  strictly unseen `grounded_rel`. This produced a clean null result due to 1D-vs-2D
+  tensor rank mismatch.
+- **Newly uncovered bottleneck — Lamarckian dead-rule parasites:** Even after
+  fixing `NaN` rules, Frozen v4b revealed that with `inherit_scale = 1.0`,
+  `mutate_rule` can produce a non-`NaN` rule with near-zero update magnitude
+  (dropping momentum/variance states). That child coasts on converged parent
+  weights during the 250-step screen and floods all 5 Hall-of-Fame slots with
+  clones that collapse to ~18% from scratch — masking evolved `grounded_rel`
+  architectures that average **81–86%** with default Adam (and hit **99.9%**
+  and **99.4%** pure-atomic on individual seeds).
+
+### Stage 11 — Anti-parasite fresh-init on rule edits & topology-deduplicated finalists
+
+Two domain-agnostic, zero-prior fixes in [search.py](../substrate/search.py)
+completely eliminated Lamarckian dead-rule parasites:
+
+1. **Fresh initialization on any rule change (`_rule_sig`):** Whenever a child's
+   `Graph.rule` differs from its weight-donor parent's rule — whether from
+   `mutate_rule` (structural or constant/LR edit) or rule crossover — weight
+   inheritance is disabled (`parent_params = None`) for that evaluation. Every
+   mutated learning rule must prove it trains from scratch rather than coasting
+   on inherited parent weights.
+2. **Topology-deduplicated Hall of Fame & finalists (`_topo_sig`):** Both
+   `hall_of_fame`, mid-search full-step verification, and final `finalist_ids`
+   retain at most one genome per architecture topology (ignoring rule,
+   `inherit_scale`, `op_weights`, and float-constant tweaks), ensuring distinct
+   architectures receive full from-scratch verification instead of clones of a
+   single lineage.
+
+In **Frozen v5** (brand-new seeds, pure-atomic defaults, equal `4,000,000`-step
+budget/arm), these two fixes eliminated dead-rule collapses (`0/15`) and cleared
+both **`grounded_rel` (`5/5` strict passes, `81.5%` vs `70.2%` control, `+47.2 pp`
+vs `+9.9 pp` syntax drop)** and **`content_lookup_keys` (`3/5 ≥ 90%`, `72.5%` vs
+`44.9%` control)** — while honestly leaving IID-validated `pattern` (`0/5`) open.
+
+

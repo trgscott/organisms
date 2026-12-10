@@ -1,0 +1,386 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Organisms — Noteworthy Evolved Architectures &amp; Learning Rules</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f6f8fa;
+      --card: #ffffff;
+      --subtle: #f1f5f9;
+      --ink: #0f172a;
+      --muted: #475569;
+      --line: #dbe4ec;
+      --blue: #0f62fe;
+      --blue-soft: #e8f1ff;
+      --green: #0f766e;
+      --green-soft: #e6f6f4;
+      --amber: #b45309;
+      --amber-soft: #fef3c7;
+      --purple: #6d28d9;
+      --purple-soft: #f3e8ff;
+      --radius: 16px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font: 15.5px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    }
+    main { max-width: 1140px; margin: 0 auto; padding: 36px 20px 72px; }
+    a { color: var(--blue); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: .86em;
+      background: var(--subtle);
+      padding: 2px 6px;
+      border-radius: 5px;
+    }
+    h1, h2, h3 { margin: 0 0 8px; line-height: 1.2; letter-spacing: -.02em; }
+    h1 { font-size: clamp(1.9rem, 4vw, 2.8rem); max-width: 900px; margin: 10px 0 14px; }
+    p { margin: 8px 0; color: #1e293b; }
+    .eyebrow {
+      font-size: .76rem; font-weight: 750; text-transform: uppercase;
+      letter-spacing: .12em; color: var(--blue);
+    }
+    .lead { font-size: 1.05rem; max-width: 840px; color: #334155; }
+    .muted { color: var(--muted); font-size: .92rem; }
+    .notice {
+      background: #fffbeb; border: 1px solid #fcd34d; border-left: 4px solid #d97706;
+      border-radius: 12px; padding: 14px 18px; margin: 18px 0 22px; font-size: .94rem;
+    }
+    .filter-bar {
+      display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0 18px;
+    }
+    .pill {
+      border: 1px solid var(--line); background: var(--card); color: var(--ink);
+      border-radius: 999px; padding: 7px 15px; font: inherit; font-size: .9rem; font-weight: 600;
+      cursor: pointer; transition: all .15s ease;
+    }
+    .pill[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+    .selector-grid {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 22px;
+    }
+    .pick-card {
+      text-align: left; border: 1px solid var(--line); background: var(--card);
+      border-radius: 14px; padding: 14px 16px; cursor: pointer; font: inherit;
+      transition: border-color .15s ease, box-shadow .15s ease, transform .12s ease;
+    }
+    .pick-card:hover { border-color: #94a3b8; transform: translateY(-1px); }
+    .pick-card[aria-pressed="true"] {
+      border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-soft);
+    }
+    .pick-card h3 { font-size: 1rem; margin: 8px 0 4px; }
+    .pick-card .meta { font-size: .84rem; color: var(--muted); }
+    .chip {
+      display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px;
+      font-size: .74rem; font-weight: 700; letter-spacing: .02em;
+    }
+    .chip.green { background: var(--green-soft); color: var(--green); }
+    .chip.blue { background: var(--blue-soft); color: var(--blue); }
+    .chip.purple { background: var(--purple-soft); color: var(--purple); }
+    .chip.amber { background: var(--amber-soft); color: var(--amber); }
+    .stage {
+      background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+      padding: 26px; box-shadow: 0 1px 4px rgba(15,23,42,.04);
+    }
+    .info-grid {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 16px 0 20px;
+    }
+    .info-box {
+      background: var(--subtle); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px;
+      font-size: .92rem;
+    }
+    .info-box strong { display: block; font-size: .8rem; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin-bottom: 6px; }
+    .legend {
+      display: flex; flex-wrap: wrap; gap: 10px 16px; font-size: .84rem; color: var(--muted); margin: 10px 0 10px;
+    }
+    .legend span { display: inline-flex; align-items: center; gap: 6px; }
+    .swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+    .dag-wrap {
+      overflow-x: auto; background: #fbfdff; border: 1px solid var(--line); border-radius: 12px; padding: 10px;
+    }
+    .dag-node { cursor: pointer; }
+    .dag-node rect { transition: stroke-width .12s ease; }
+    .dag-node.selected rect { stroke-width: 3px !important; stroke: #0f172a !important; }
+    .inspector {
+      margin-top: 12px; padding: 14px 16px; border-radius: 12px;
+      background: var(--subtle); border: 1px solid var(--line); font-size: .94rem;
+    }
+    footer {
+      margin-top: 28px; color: var(--muted); font-size: .88rem;
+      display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px;
+    }
+    @media (max-width: 860px) {
+      .selector-grid, .info-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="eyebrow">Organisms · Visual Gallery</div>
+    <h1>Noteworthy Evolved Architectures &amp; Learning Rules</h1>
+    <p class="lead">
+      A curated visual gallery of the most scientifically interesting structures discovered by tensor-graph evolution —
+      from <strong>15-parameter shift-scan detectors</strong> and <strong>Growing Sine Units</strong> to
+      <strong>Tropical Max-Plus networks</strong>, <strong>zero-softmax quadratic attention</strong>,
+      <strong>332-parameter 99.9% MLP-Mixer &amp; Level-2 Path Signature grounded language circuits</strong>, and <strong>zero-memory annealed optimizers</strong>.
+      Every graph below is rendered verbatim from its saved archive in <code>runs/</code>.
+    </p>
+    <div class="notice">
+      <strong>Scope note:</strong> This page showcases <em>noteworthy individual discoveries</em> to illustrate what the generic 28-primitive substrate can build and why each mechanism matters. Several items come from earlier compound-operator runs (explicitly badged) or single-seed breakthroughs whose 5-seed reliability pass bars are not yet met. For complete 5-seed means, control arms, negative runs, and retractions, read <a href="../docs/results_reporting.md">docs/results_reporting.md</a>.
+    </div>
+  </header>
+
+  <div class="filter-bar" role="group" aria-label="Filter discoveries">
+    <button class="pill" data-cat="all" aria-pressed="true" type="button">All (12)</button>
+    <button class="pill" data-cat="pure-atomic" aria-pressed="false" type="button">Pure-Atomic Only (Zero Macros)</button>
+    <button class="pill" data-cat="compound" aria-pressed="false" type="button">Historical Compound-Op</button>
+    <button class="pill" data-cat="language" aria-pressed="false" type="button">Grounded Language</button>
+    <button class="pill" data-cat="rule" aria-pressed="false" type="button">Evolved Learning Rules</button>
+  </div>
+
+  <div id="selector-grid" class="selector-grid" role="tablist" aria-label="Noteworthy architectures"></div>
+
+  <section id="stage" class="stage" aria-live="polite">
+    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:10px">
+      <div>
+        <span id="stage-badge" class="chip green"></span>
+        <h2 id="stage-title" style="margin-top:8px"></h2>
+        <div id="stage-subtitle" class="muted"></div>
+      </div>
+      <div id="stage-meta" class="muted"></div>
+    </div>
+
+    <div class="info-grid">
+      <div class="info-box"><strong>Experimental Conditions</strong><span id="stage-cond"></span></div>
+      <div class="info-box"><strong>Ablations &amp; Controls</strong><span id="stage-ctrl"></span></div>
+      <div class="info-box"><strong>Why It Matters</strong><span id="stage-why"></span></div>
+    </div>
+
+    <h3>Interactive Evolved Computation Graph</h3>
+    <div class="legend">
+      <span><i class="swatch" style="background:#dbeafe;border:1px solid #3b82f6"></i>Input / Const / Param</span>
+      <span><i class="swatch" style="background:#fef3c7;border:1px solid #d97706"></i>Reshape / Shift / Concat / Permute / Gather</span>
+      <span><i class="swatch" style="background:#d1fae5;border:1px solid #059669"></i>Linear (learned weights)</span>
+      <span><i class="swatch" style="background:#ede9fe;border:1px solid #7c3aed"></i>Nonlinearity / Arithmetic / Gate</span>
+      <span><i class="swatch" style="background:#ffe4e6;border:1px solid #e11d48"></i>Matmul / Scan / Call Module</span>
+      <span><i class="swatch" style="background:#e0e7ff;border:1px solid #4338ca"></i>Reduce (Pooling)</span>
+    </div>
+    <div id="dag-container" class="dag-wrap" role="region" aria-label="Interactive tensor graph"></div>
+    <div id="node-inspector" class="inspector"></div>
+  </section>
+
+  <footer>
+    <span>Rendered verbatim from saved JSON genomes in <code>runs/</code>.</span>
+    <span>
+      <a href="../README.md">README</a> &middot;
+      <a href="../docs/design.md">Design</a> &middot;
+      <a href="../docs/design_progression.md">Design Progression</a> &middot;
+      <a href="../docs/results_reporting.md">Results Reporting</a> &middot;
+      <a href="explainer.html">Earlier Visual Explainer</a>
+    </span>
+  </footer>
+</main>
+
+<script id="noteworthy-data" type="application/json">[{"id":"seed752","path":"runs/frozen-v4b-grounded.json","seed":752,"is_rule":false,"cats":["pure-atomic","language"],"badge":"Pure-Atomic \u00b7 Grounded Language","badge_cls":"green","title":"332-Param MLP-Mixer + Second-Order Outer-Product Grounder","subtitle":"Seed 752 \u00b7 99.9% unseen combinations (min 99.9%) \u00b7 100.0% relational syntax","conditions":"Frozen v4b pure-atomic defaults (zero neighbourhood/bilinear macros), True ALPS MAP-Elites + strictly proper Brier score, 4M gradient steps (screen_steps=250) on strictly unseen 3-way disjoint grounded_rel.","controls":"Relational-only = 100.0%; shuffled word order drops \u221259.6 pp (100.0% \u2192 40.4%); world-only control = 19.8% (chance 16.7%); without_sharing \u2192 73.1%; default Adam \u2192 99.8%.","why":"Solves strictly unseen compositional + relational grounding to 99.9% (min 99.9%) in 332 parameters (120\u00d7 smaller and +43.6 pp higher than our tuned 39,949-param Multimodal Transformer). Pure-atomic evolution independently discovered a residual MLP-Mixer word-order block (nodes 5\u20138), a second-order utterance outer-product matmul(H\u1d40, U) (node 11) encoding all ordered word pairs, and a 12-head permutation-equivariant scene matmul readout (nodes 14\u201315).","focus_node":11,"params":332,"total_nodes":19,"score_label":"held-out 99.9% (min 99.9%)","graph":{"nodes":[{"id":0,"op":"input","in":[],"a":{"index":0},"sh":[4,12]},{"id":1,"op":"input","in":[],"a":{"index":1},"sh":[6,10]},{"id":2,"op":"reduce","in":[0],"a":{"kind":"max","axis":1,"keep":true},"sh":[4,1]},{"id":3,"op":"add","in":[0,2],"a":{},"sh":[4,12]},{"id":4,"op":"linear","in":[3],"a":{"weight":"x0_p3.w","bias":"x0_p3.b","width":12},"sh":[4,12]},{"id":5,"op":"permute","in":[0],"a":{"perm":[1,0]},"sh":[12,4]},{"id":6,"op":"linear","in":[5],"a":{"weight":"x0_p4.w","bias":"x0_p4.b","width":4},"sh":[12,4]},{"id":7,"op":"permute","in":[6],"a":{"perm":[1,0]},"sh":[4,12]},{"id":8,"op":"add","in":[7,4],"a":{},"sh":[4,12]},{"id":9,"op":"permute","in":[1],"a":{"perm":[1,0]},"sh":[10,6]},{"id":10,"op":"call","in":[8],"a":{"body":"x0_m1"},"sh":[10,4]},{"id":11,"op":"matmul","in":[10,0],"a":{},"sh":[10,12]},{"id":12,"op":"linear","in":[11],"a":{"weight":"p0.w","bias":"p0.b","width":12},"sh":[10,12]},{"id":13,"op":"permute","in":[12],"a":{"perm":[1,0]},"sh":[12,10]},{"id":14,"op":"matmul","in":[13,9],"a":{},"sh":[12,6]},{"id":15,"op":"reduce","in":[14],"a":{"kind":"mean","axis":0},"sh":[6]}],"outputs":[15],"bodies":{"x0_m1":{"out":2,"nodes":[{"id":0,"op":"input","in":[],"a":{"index":0}},{"id":1,"op":"gather","in":[0],"a":{"axis":1,"indices":[0,1,2,3,4,5,6,7,8,9]}},{"id":2,"op":"permute","in":[1],"a":{"perm":[1,0]}}]}}},"lineage":["permute","change","delete","slice_gather","insert_matmul","insert_shift","permute","insert_unary","delete","insert_linear","insert_linear","permute","permute","encapsulate","insert_linear","encapsulate","share","insert_matmul","delete","encapsulate","mutate_rule","crossover_splice","change","share","mutate_rule","self_reduce","delete","delete","share","delete","self_reduce","delete","delete","change","mutate_rule"]},{"id":"seed751","path":"runs/frozen-v4b-grounded-lib.json","seed":751,"is_rule":false,"cats":["pure-atomic","language","rule"],"badge":"Pure-Atomic \u00b7 Path Signature + Rule","badge_cls":"purple","title":"Level-2 Path Signature + Evolved Zero-Memory SignSGD","subtitle":"Seed 751 \u00b7 99.4% unseen combinations (min 98.9%) \u00b7 +11.3 pp over PyTorch Adam","conditions":"Frozen v4b pure-atomic defaults (4M gradient steps, screen_steps=250) on strictly unseen 3-way disjoint grounded_rel (dev-library A/B; winner uses no dev-library body).","controls":"Relational-only = 99.2%; shuffled word order drops \u221257.9 pp (99.2% \u2192 41.3%); world-only = 19.2%; fixed PyTorch Adam scores 88.1% vs 99.4% with its co-evolved zero-memory warmed-up SignSGD.","why":"Independently evolved a Level-2 Path Signature from rough-path theory: a causal prefix-sum scan (node 2) contracted with the utterance matmul(cumsum(U)\u1d40, U) (node 4) computes the exact ordered upper-triangular word-pair Gram matrix, feeding 4 sinusoidal query prototypes into a permutation-equivariant scene matmul (node 11). Its co-evolved zero-memory SignSGD with square-root warmup lr(t) \u2248 0.0316\u221a(1\u22120.999\u1d57) beats Adam by +11.3 pp.","focus_node":4,"params":960,"total_nodes":21,"score_label":"held-out 99.4% (min 98.9%)","graph":{"nodes":[{"id":0,"op":"input","in":[],"a":{"index":0},"sh":[4,12]},{"id":1,"op":"param","in":[],"a":{"name":"x0_x0_h0"},"sh":[12]},{"id":2,"op":"scan","in":[0,1],"a":{"body":"x0_x0_b0","axis":0},"sh":[4,12]},{"id":3,"op":"permute","in":[2],"a":{"perm":[1,0]},"sh":[12,4]},{"id":4,"op":"matmul","in":[3,0],"a":{},"sh":[12,12]},{"id":5,"op":"linear","in":[4],"a":{"weight":"p3.w","bias":"p3.b","width":4},"sh":[12,4]},{"id":6,"op":"permute","in":[5],"a":{"perm":[1,0]},"sh":[4,12]},{"id":7,"op":"sin","in":[6],"a":{},"sh":[4,12]},{"id":8,"op":"linear","in":[7],"a":{"weight":"p2.w","bias":"p2.b","width":10},"sh":[4,10]},{"id":9,"op":"input","in":[],"a":{"index":1},"sh":[6,10]},{"id":10,"op":"permute","in":[9],"a":{"perm":[1,0]},"sh":[10,6]},{"id":11,"op":"matmul","in":[8,10],"a":{},"sh":[4,6]},{"id":12,"op":"reduce","in":[11],"a":{"kind":"mean","axis":0},"sh":[6]},{"id":13,"op":"param","in":[],"a":{"name":"x0_h0"},"sh":[6]},{"id":14,"op":"linear","in":[13],"a":{"weight":"p4.w","bias":"p4.b","width":58},"sh":[58]},{"id":15,"op":"linear","in":[14],"a":{"weight":"p1.w","bias":"p1.b","width":6},"sh":[6]},{"id":16,"op":"reduce","in":[15],"a":{"kind":"sum","axis":0},"sh":[]},{"id":17,"op":"add","in":[12,16],"a":{},"sh":[6]}],"outputs":[17],"bodies":{"x0_x0_b0":{"out":2,"nodes":[{"id":0,"op":"input","in":[],"a":{"index":0}},{"id":1,"op":"input","in":[],"a":{"index":1}},{"id":2,"op":"add","in":[0,1],"a":{}}]}}},"lineage":["insert_linear","insert_unary","insert_matmul","combine","scan_wrap","insert_call","insert_matmul","permute","delete","insert_linear","edit_body","slice_gather","mutate_rule","edit_body","change","mutate_rule","mutate_rule","mutate_rule","combine","insert_unary","delete","edit_body","crossover_splice","mutate_rule","mutate_rule","delete","insert_matmul","slice_gather","delete","delete","change","map_split","change","crossover_splice"]},{"id":"seed813","path":"runs/frozen-v5-attention.json","seed":813,"is_rule":false,"cats":["pure-atomic"],"badge":"Pure-Atomic \u00b7 Tropical Attention","badge_cls":"purple","title":"16-Node Tropical (Max-Plus) Attention (Zero Softmax)","subtitle":"Seed 813 \u00b7 99.1% unseen keys (min 97.5%) \u00b7 224 params \u00b7 3/5 Frozen v5 pass","conditions":"Frozen v5 pure-atomic defaults (zero bilinear macro, anti-parasite fresh-init on rule edits + topology-deduplicated finalists), 4M steps (screen_steps=250) on content_lookup_keys.","controls":"without_routing \u2192 35.7%; without_sharing \u2192 35.6%; without_pooling_projected \u2192 39.3%; default Adam \u2192 99.1% (part of Frozen v5 3/5 pass: 72.5% vs 44.9% control).","why":"Replaces standard softmax attention (two matmuls + exp + normalization) with tropical max-plus arithmetic: computes a single dot-product matmul(M, q) (node 9), broadcast-adds the score to each memory slot (node 11, tropical multiplication), and selects via reduce_max (node 15) \u2014 achieving 99.1% on strictly unseen keys in just 16 nodes and 224 parameters.","focus_node":9,"params":224,"total_nodes":16,"score_label":"held-out 99.1% (min 97.5%)","graph":{"nodes":[{"id":0,"op":"input","in":[],"a":{"index":0},"sh":[60]},{"id":1,"op":"reshape","in":[0],"a":{"shape":[6,10]},"sh":[6,10]},{"id":2,"op":"input","in":[],"a":{"index":1},"sh":[6]},{"id":3,"op":"gather","in":[2],"a":{"axis":0,"indices":[0,1,2,3,4]},"sh":[5]},{"id":4,"op":"gather","in":[2],"a":{"axis":0,"indices":[5]},"sh":[1]},{"id":5,"op":"tanh","in":[3],"a":{},"sh":[5]},{"id":6,"op":"concat","in":[5,4],"a":{"axis":0},"sh":[6]},{"id":7,"op":"linear","in":[6],"a":{"weight":"p1.w","bias":"p1.b","width":10},"sh":[10]},{"id":8,"op":"reshape","in":[7],"a":{"shape":[10,1]},"sh":[10,1]},{"id":9,"op":"matmul","in":[1,8],"a":{},"sh":[6,1]},{"id":10,"op":"linear","in":[1],"a":{"weight":"p3.w","bias":"p3.b","width":10},"sh":[6,10]},{"id":11,"op":"add","in":[10,9],"a":{},"sh":[6,10]},{"id":12,"op":"shift","in":[11],"a":{"axis":1,"k":-1},"sh":[6,10]},{"id":13,"op":"add","in":[1,12],"a":{},"sh":[6,10]},{"id":14,"op":"linear","in":[13],"a":{"weight":"p0.w","bias":"p0.b","width":4},"sh":[6,4]},{"id":15,"op":"reduce","in":[14],"a":{"kind":"max","axis":0},"sh":[4]}],"outputs":[15],"bodies":{}},"lineage":["delete","map_split","combine","mutate_rule","slice_gather","encapsulate","insert_source","insert_shift","insert_matmul","delete","insert_unary","crossover_splice","change","insert_linear","delete","insert_linear","change","delete"]},{"id":"seed434","path":"runs/frozen-atomic-grounded.json","seed":434,"is_rule":false,"cats":["pure-atomic","language"],"badge":"Pure-Atomic \u00b7 Grounded Language","badge_cls":"green","title":"197-Parameter Pure-Atomic Cross-Modal Grounder","subtitle":"Seed 434 \u00b7 87.5% unseen combinations (min 85.7%) \u00b7 85.5% relational syntax","conditions":"Pure-atomic default pool (zero neighbourhood/bilinear macros), op-name-free archive, 4,000 candidates, 1,000 Adam steps on 3-way disjoint grounded_rel (1,024 examples).","controls":"Shuffled word order drops accuracy by \u221247.2 pp (85.5% \u2192 38.3%); world-only control = 13.8% (chance 16.7%); without_sharing \u2192 46.1%; without_pooling_projected \u2192 43.3%.","why":"With zero compound attention macros and zero op-named archive niches, evolution assembled a working cross-modal attention + recurrent-scan + concat circuit from pure atomic primitives using only 197 parameters \u2014 surpassing our tuned 39,949-parameter Multimodal Transformer (56.3% mean) by +31.2 pp on this single seed (note: 5-seed pure-atomic mean was 46.5% in v1 and 66.9% in v3).","focus_node":17,"params":197,"total_nodes":35,"score_label":"held-out 87.5% (min 85.7%)","graph":{"nodes":[{"id":0,"op":"input","in":[],"a":{"index":0},"sh":[4,12]},{"id":1,"op":"linear","in":[0],"a":{"weight":"x0_x0_p0.w","bias":"x0_x0_p0.b","width":6},"sh":[4,6]},{"id":2,"op":"shift","in":[1],"a":{"axis":0,"k":1},"sh":[4,6]},{"id":3,"op":"stopgrad","in":[2],"a":{},"sh":[4,6]},{"id":4,"op":"const","in":[],"a":{"value":0.0},"sh":[]},{"id":5,"op":"scan","in":[3,4],"a":{"body":"x0_b0","axis":0},"sh":[4,6]},{"id":6,"op":"call","in":[1,5],"a":{"body":"x0_b0"},"sh":[4,6]},{"id":7,"op":"concat","in":[1,6],"a":{"axis":0},"sh":[8,6]},{"id":8,"op":"shift","in":[7],"a":{"axis":0,"k":1},"sh":[8,6]},{"id":9,"op":"input","in":[],"a":{"index":1},"sh":[6,10]},{"id":10,"op":"tanh","in":[9],"a":{},"sh":[6,10]},{"id":11,"op":"reduce","in":[9],"a":{"kind":"mean","axis":0,"keep":false},"sh":[10]},{"id":12,"op":"linear","in":[11],"a":{"weight":"p0.w","bias":"p0.b","width":1},"sh":[1]},{"id":13,"op":"shift","in":[10],"a":{"axis":1,"k":-1},"sh":[6,10]},{"id":14,"op":"add","in":[13,12],"a":{},"sh":[6,10]},{"id":15,"op":"linear","in":[14],"a":{"weight":"p1.w","bias":"p1.b","width":6},"sh":[6,6]},{"id":16,"op":"reshape","in":[15],"a":{"shape":[6,6,1]},"sh":[6,6,1]},{"id":17,"op":"matmul","in":[8,16],"a":{},"sh":[6,8,1]},{"id":18,"op":"reduce","in":[17],"a":{"kind":"mean","axis":1},"sh":[6,1]},{"id":19,"op":"permute","in":[18],"a":{"perm":[1,0]},"sh":[1,6]},{"id":20,"op":"linear","in":[19],"a":{"weight":"p2.w","bias":"p2.b","width":6},"sh":[1,6]},{"id":21,"op":"permute","in":[20],"a":{"perm":[1,0]},"sh":[6,1]},{"id":22,"op":"gather","in":[21],"a":{"axis":0,"indices":[0,1,2,3,4]},"sh":[5,1]},{"id":23,"op":"reshape","in":[21],"a":{"shape":[2,3,1]},"sh":[2,3,1]},{"id":24,"op":"reshape","in":[23],"a":{"shape":[6,1]},"sh":[6,1]},{"id":25,"op":"gather","in":[24],"a":{"axis":0,"indices":[5]},"sh":[1,1]},{"id":26,"op":"tanh","in":[25],"a":{},"sh":[1,1]},{"id":27,"op":"concat","in":[22,26],"a":{"axis":0},"sh":[6,1]},{"id":28,"op":"reshape","in":[27],"a":{"shape":[6]},"sh":[6]},{"id":29,"op":"const","in":[],"a":{"value":0.16666666666666666},"sh":[]},{"id":30,"op":"sqrt","in":[29],"a":{},"sh":[]},{"id":31,"op":"mul","in":[28,30],"a":{},"sh":[6]}],"outputs":[31],"bodies":{"x0_b0":{"out":2,"nodes":[{"id":0,"op":"input","in":[],"a":{"index":0}},{"id":1,"op":"input","in":[],"a":{"index":1}},{"id":2,"op":"add","in":[0,1],"a":{}}]}}},"lineage":["change","permute","insert_unary","insert_shift","insert_source","insert_unary","insert_linear","insert_shift","map_split","insert_source","slice_gather","swap_merge","self_reduce","combine","self_reduce","insert_source","combine","insert_linear","delete","change","insert_linear","delete","insert_shift","mutate_rule","delete","combine","change","insert_unary","map_split","change","mutate_rule","mutate_rule","crossover_splice","insert_unary","insert_call","permute","change","change","swap_merge","change","swap_merge","crossover_splice","delete","insert_linear","insert_shift"]},{"id":"seed480","path":"runs/dev-step34-pattern.json","seed":480,"is_rule":false,"cats":["pure-atomic"],"badge":"Pure-Atomic \u00b7 Weight Sharing","badge_cls":"green","title":"15-Parameter Pure-Atomic Shift-Scan Detector","subtitle":"Seed 480 \u00b7 99.4% unseen positions (min 97.1%) \u00b7 Only 15 learned parameters!","conditions":"Pure-atomic pool (zero neighbourhood/bilinear macros), lean additive residuals + horizontal call gene transfer, op-name-free archive, 4,000 candidates on flat 20-element pattern_task (128 examples).","controls":"without_sharing \u2192 54.3% (chance 50%); without_pooling \u2192 82.1%; default PyTorch Adam \u2192 99.4%.","why":"Solves unseen-position pattern detection to 99.4% with just 15 learned parameters by chaining two atomic residual shifts (x + shift(x, -1)), reshaping to [10, 2], sweeping a recurrent tanh scan body b0, and reusing b0 + three encapsulated call modules (m0, m1, m2) with normalized max-ratio gating.","focus_node":7,"params":15,"total_nodes":40,"score_label":"held-out 99.4% (min 97.1%)","graph":{"nodes":[{"id":0,"op":"input","in":[],"a":{"index":0},"sh":[20]},{"id":1,"op":"shift","in":[0],"a":{"axis":0,"k":-1},"sh":[20]},{"id":2,"op":"add","in":[0,1],"a":{},"sh":[20]},{"id":3,"op":"shift","in":[2],"a":{"axis":0,"k":-1},"sh":[20]},{"id":4,"op":"add","in":[2,3],"a":{},"sh":[20]},{"id":5,"op":"call","in":[4],"a":{"body":"m1"},"sh":[10,2]},{"id":6,"op":"const","in":[],"a":{"value":0.01595856678508786},"sh":[]},{"id":7,"op":"scan","in":[5,6],"a":{"body":"b0","axis":0},"sh":[10,2]},{"id":8,"op":"linear","in":[5],"a":{"weight":"p0.w","bias":"p0.b","width":2},"sh":[10,2]},{"id":9,"op":"add","in":[7,5],"a":{},"sh":[10,2]},{"id":10,"op":"call","in":[8,9],"a":{"body":"b0"},"sh":[10,2]},{"id":11,"op":"call","in":[10],"a":{"body":"m2"},"sh":[10,2]},{"id":12,"op":"gather","in":[5],"a":{"axis":0,"indices":[0,1,2,3,4,5]},"sh":[6,2]},{"id":13,"op":"gather","in":[5],"a":{"axis":0,"indices":[6,7,8,9]},"sh":[4,2]},{"id":14,"op":"concat","in":[12,13],"a":{"axis":0},"sh":[10,2]},{"id":15,"op":"reshape","in":[14],"a":{"shape":[10,2,1]},"sh":[10,2,1]},{"id":16,"op":"reduce","in":[15],"a":{"kind":"max","axis":1},"sh":[10,1]},{"id":17,"op":"div","in":[11,16],"a":{},"sh":[10,2]},{"id":18,"op":"mul","in":[10,17],"a":{},"sh":[10,2]},{"id":19,"op":"reduce","in":[18],"a":{"kind":"sum","axis":0},"sh":[2]},{"id":20,"op":"linear","in":[19],"a":{"weight":"p2.w","bias":"p2.b","width":2},"sh":[2]},{"id":21,"op":"reduce","in":[20],"a":{"kind":"max","axis":0,"keep":false},"sh":[]},{"id":22,"op":"add","in":[20,21],"a":{},"sh":[2]}],"outputs":[22],"bodies":{"b0":{"out":3,"nodes":[{"id":0,"op":"input","in":[],"a":{"index":0}},{"id":1,"op":"input","in":[],"a":{"index":1}},{"id":2,"op":"tanh","in":[1],"a":{}},{"id":3,"op":"add","in":[0,2],"a":{}}]},"m0":{"out":2,"nodes":[{"id":0,"op":"input","in":[],"a":{"index":0}},{"id":1,"op":"input","in":[],"a":{"index":1}},{"id":2,"op":"mul","in":[0,1],"a":{}}]},"m1":{"out":3,"nodes":[{"id":0,"op":"input","in":[],"a":{"index":0}},{"id":1,"op":"const","in":[],"a":{"value":-0.1519173452923731}},{"id":2,"op":"add","in":[0,1],"a":{}},{"id":3,"op":"reshape","in":[2],"a":{"shape":[10,2]}}]},"m2":{"out":5,"nodes":[{"id":0,"op":"input","in":[],"a":{"index":0}},{"id":1,"op":"linear","in":[0],"a":{"weight":"p1.w","bias":"p1.b","width":1}},{"id":2,"op":"call","in":[0,1],"a":{"body":"m0"}},{"id":3,"op":"tanh","in":[2],"a":{}},{"id":4,"op":"add","in":[0,3],"a":{}},{"id":5,"op":"tanh","in":[4],"a":{}}]}}},"lineage":["map_split","slice_gather","scan_wrap","insert_call","combine","insert_linear","delete","insert_source","edit_body","insert_call","edit_body","insert_linear","encapsulate","insert_shift","insert_unary","encapsulate","change","slice_gather","edit_body","mutate_rule","map_split","swap_merge","insert_linear","change","self_reduce","combine","delete","share","delete","insert_shift","change","mutate_rule","mutate_rule","mutate_rule","swap_merge","edit_body","share","change","edit_body"]},{"id":"seed492","path":"runs/dev-step34-attention.json","seed":492,"is_rule":false,"cats":["pure-atomic"],"badge":"Pure-Atomic \u00b7 Multi-Head Attention","badge_cls":"purple","title":"Pure-Atomic 3-Head 2-Step Attention (Zero Bilinear Macro)","subtitle":"Seed 492 \u00b7 94.7% unseen keys (min 94.1%) \u00b7 126 parameters","conditions":"Pure-atomic pool (zero bilinear macro), standalone single-primitive insert_matmul, op-name-free archive, 4,000 candidates on content_lookup_keys (512 examples, 32/64 keys strictly held out).","controls":"without_sharing \u2192 31.8% (non-routing ceiling ~41%); default Adam \u2192 94.7%.","why":"First pure-atomic rediscovery of multi-step matmul attention without a supplied (Q@K^T)@V macro: two separate atomic insert_matmul mutations compute query-key scores (node 16), apply a conditional sin-gated residual (nodes 17\u201322), fold channels into 3 heads via reshape([6, 2, 3]) + sum, and contract back against the 6 memory slots (node 27) in 126 parameters.","focus_node":16,"params":126,"total_nodes":37,"score_label":"held-out 94.7% (min 94.1%)","graph":{"nodes":[{"id":0,"op":"input","in":[],"a":{"index":0},"sh":[60]},{"id":1,"op":"const","in":[],"a":{"value":0.016666666666666666},"sh":[]},{"id":2,"op":"param","in":[],"a":{"name":"t0"},"sh":[1]},{"id":3,"op":"reduce","in":[0],"a":{"kind":"mean","axis":0,"keep":true},"sh":[1]},{"id":4,"op":"gather","in":[0],"a":{"axis":0,"indices":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48]},"sh":[49]},{"id":5,"op":"gather","in":[0],"a":{"axis":0,"indices":[49,50,51,52,53,54,55,56,57,58,59]},"sh":[11]},{"id":6,"op":"concat","in":[4,5],"a":{"axis":0},"sh":[60]},{"id":7,"op":"add","in":[6,3],"a":{},"sh":[60]},{"id":8,"op":"reshape","in":[7],"a":{"shape":[6,10]},"sh":[6,10]},{"id":9,"op":"const","in":[],"a":{"value":0.6324228872429967},"sh":[]},{"id":10,"op":"mul","in":[8,9],"a":{},"sh":[6,10]},{"id":11,"op":"permute","in":[10],"a":{"perm":[1,0]},"sh":[10,6]},{"id":12,"op":"permute","in":[11],"a":{"perm":[1,0]},"sh":[6,10]},{"id":13,"op":"linear","in":[12],"a":{"weight":"p2.w","bias":"p2.b","width":6},"sh":[6,6]},{"id":14,"op":"input","in":[],"a":{"index":1},"sh":[6]},{"id":15,"op":"reshape","in":[14],"a":{"shape":[6,1]},"sh":[6,1]},{"id":16,"op":"matmul","in":[13,15],"a":{},"sh":[6,1]},{"id":17,"op":"sin","in":[16],"a":{},"sh":[6,1]},{"id":18,"op":"const","in":[],"a":{"value":0.0},"sh":[]},{"id":19,"op":"where","in":[13,17,18],"a":{},"sh":[6,6]},{"id":20,"op":"linear","in":[19],"a":{"weight":"p3.w","bias":"p3.b","width":1},"sh":[6,1]},{"id":21,"op":"add","in":[16,20],"a":{},"sh":[6,1]},{"id":22,"op":"add","in":[13,21],"a":{},"sh":[6,6]},{"id":23,"op":"reshape","in":[22],"a":{"shape":[6,2,3]},"sh":[6,2,3]},{"id":24,"op":"reduce","in":[23],"a":{"kind":"sum","axis":1},"sh":[6,3]},{"id":25,"op":"permute","in":[24],"a":{"perm":[1,0]},"sh":[3,6]},{"id":26,"op":"permute","in":[11],"a":{"perm":[1,0]},"sh":[6,10]},{"id":27,"op":"matmul","in":[25,26],"a":{},"sh":[3,10]},{"id":28,"op":"reduce","in":[27],"a":{"kind":"mean","axis":0},"sh":[10]},{"id":29,"op":"call","in":[28,1,2],"a":{"body":"m0"},"sh":[4]}],"outputs":[29],"bodies":{"m0":{"out":6,"nodes":[{"id":0,"op":"input","in":[],"a":{"index":0}},{"id":1,"op":"input","in":[],"a":{"index":2}},{"id":2,"op":"linear","in":[0],"a":{"weight":"p0.w","bias":"p0.b","width":4}},{"id":3,"op":"linear","in":[1],"a":{"weight":"p1.w","bias":"p1.b","width":4}},{"id":4,"op":"reshape","in":[3],"a":{"shape":[4,1]}},{"id":5,"op":"add","in":[2,4],"a":{}},{"id":6,"op":"reduce","in":[5],"a":{"kind":"max","axis":0}}]}}},"lineage":["map_split","insert_source","delete","encapsulate","insert_source","delete","self_reduce","map_split","edit_body","edit_body","permute","permute","insert_matmul","mutate_rule","swap_merge","insert_source","insert_matmul","edit_body","map_split","slice_gather","swap_merge","insert_unary","insert_linear","delete","swap_merge","combine","change","edit_body"]},{"id":"seed501","path":"runs/budget-curve-attention-16k.json","seed":501,"is_rule":false,"cats":["pure-atomic"],"badge":"Pure-Atomic \u00b7 Non-Matmul Routing","badge_cls":"purple","title":"Non-Matmul Exponential Elementwise-Gated Attention","subtitle":"Seed 501 \u00b7 99.2% unseen keys (min 98.4%) \u00b7 Discovered before 4,000 evals","conditions":"Pure-atomic pool (zero bilinear macro), op-name-free archive, budget-curve run on content_lookup_keys (broke out < 4,000 evals).","controls":"without_sharing \u2192 35.3%; without_pooling_projected \u2192 36.7%; default Adam \u2192 96.7% (co-evolved rule reached 99.2%).","why":"Demonstrates that evolution can solve content-based key-value lookup to 99.2% on unseen keys without matmul or softmax at all: exp(query) projects to width 10 and multiplicatively gates every memory slot (node 7), passes through a wide shared bottleneck (10\u219260\u219210) + max-pool residual, and feeds an encapsulated call module m0.","focus_node":7,"params":1783,"total_nodes":23,"score_label":"held-out 99.2% (min 98.4%)","graph":{"nodes":[{"id":0,"op":"input","in":[],"a":{"index":0},"sh":[60]},{"id":1,"op":"input","in":[],"a":{"index":1},"sh":[6]},{"id":2,"op":"reshape","in":[0],"a":{"shape":[6,10]},"sh":[6,10]},{"id":3,"op":"linear","in":[2],"a":{"weight":"x0_p1.w","bias":"x0_p1.b","width":13},"sh":[6,13]},{"id":4,"op":"reshape","in":[0],"a":{"shape":[6,10]},"sh":[6,10]},{"id":5,"op":"exp","in":[1],"a":{},"sh":[6]},{"id":6,"op":"linear","in":[5],"a":{"weight":"x0_x0_p1.w","bias":"x0_x0_p1.b","width":10},"sh":[10]},{"id":7,"op":"mul","in":[4,6],"a":{},"sh":[6,10]},{"id":8,"op":"linear","in":[7],"a":{"weight":"x0_p5.w","bias":"x0_p5.b","width":60},"sh":[6,60]},{"id":9,"op":"linear","in":[8],"a":{"weight":"x0_p3.w","bias":"x0_p3.b","width":10},"sh":[6,10]},{"id":10,"op":"reduce","in":[9],"a":{"kind":"max","axis":0},"sh":[10]},{"id":11,"op":"add","in":[4,10],"a":{},"sh":[6,10]},{"id":12,"op":"concat","in":[3,11],"a":{"axis":1},"sh":[6,23]},{"id":13,"op":"permute","in":[12],"a":{"perm":[1,0]},"sh":[23,6]},{"id":14,"op":"call","in":[13],"a":{"body":"m0"},"sh":[8]},{"id":15,"op":"shift","in":[14],"a":{"axis":0,"k":1},"sh":[8]},{"id":16,"op":"linear","in":[15],"a":{"weight":"p6.w","bias":"p6.b","width":8},"sh":[8]},{"id":17,"op":"linear","in":[16],"a":{"weight":"p0.w","bias":"p0.b","width":4},"sh":[4]},{"id":18,"op":"shift","in":[17],"a":{"axis":0,"k":0},"sh":[4]}],"outputs":[18],"bodies":{"m0":{"out":3,"nodes":[{"id":0,"op":"input","in":[],"a":{"index":0}},{"id":1,"op":"permute","in":[0],"a":{"perm":[1,0]}},{"id":2,"op":"reduce","in":[1],"a":{"kind":"mean","axis":0}},{"id":3,"op":"linear","in":[2],"a":{"weight":"p2.w","bias":"p2.b","width":8}}]}}},"lineage":["insert_shift","delete","mutate_rule","mutate_rule","map_split","slice_gather","insert_matmul","insert_linear","slice_gather","insert_call","delete","insert_linear","insert_shift","combine","crossover_merge","insert_unary","delete","insert_linear","insert_matmul","mutate_rule","permute","insert_unary","insert_source","insert_linear","map_split","insert_linear","insert_source","change","change","crossover_splice","insert_source","share","delete","delete","mutate_rule","encapsulate","change","delete","delete","delete","encapsulate","delete"]},{"id":"seed402","path":"runs/frozen-atomic-pattern.json","seed":402,"is_rule":false,"cats":["pure-atomic"],"badge":"Pure-Atomic \u00b7 Oscillating Activation","badge_cls":"blue","title":"Spontaneous Growing Sine Unit (h \u00b7 sin h) + Nested Modules","subtitle":"Seed 402 \u00b7 94.1% unseen positions (min 91.0%) \u00b7 416 parameters","conditions":"Frozen v1 pure-atomic defaults (zero macros, zero op-named niches), 4,000 candidates on flat 20-element pattern_task (128 examples).","controls":"without_sharing \u2192 50.5% (exact chance); without_pooling \u2192 65.6%; default Adam \u2192 91.2%.","why":"Spontaneously composed an oscillating multiplicative activation \u2014 the Growing Sine Unit h \u00b7 sin(h) (nodes 4\u20136) \u2014 alongside a periodic scan step body sin(x + h) (body b0) and nested call modules (m1 calling m0, plus b0 reused outside the scan!). Shows rich non-standard activations emerge directly from minimal arithmetic primitives.","focus_node":6,"params":416,"total_nodes":37,"score_label":"held-out 94.1% (min 91.0%)","graph":{"nodes":[{"id":0,"op":"input","in":[],"a":{"index":0},"sh":[20]},{"id":1,"op":"param","in":[],"a":{"name":"t1"},"sh":[1]},{"id":2,"op":"reshape","in":[0],"a":{"shape":[4,5]},"sh":[4,5]},{"id":3,"op":"call","in":[2],"a":{"body":"m2"},"sh":[20,13]},{"id":4,"op":"linear","in":[3],"a":{"weight":"p3.w","bias":"p3.b","width":23},"sh":[20,23]},{"id":5,"op":"sin","in":[4],"a":{},"sh":[20,23]},{"id":6,"op":"mul","in":[5,4],"a":{},"sh":[20,23]},{"id":7,"op":"permute","in":[6],"a":{"perm":[1,0]},"sh":[23,20]},{"id":8,"op":"const","in":[],"a":{"value":0.0246542647715319},"sh":[]},{"id":9,"op":"where","in":[1,7,8],"a":{},"sh":[23,20]},{"id":10,"op":"permute","in":[9],"a":{"perm":[1,0]},"sh":[20,23]},{"id":11,"op":"reshape","in":[5],"a":{"shape":[20,23,1]},"sh":[20,23,1]},{"id":12,"op":"reduce","in":[11],"a":{"kind":"max","axis":1},"sh":[20,1]},{"id":13,"op":"call","in":[12,10],"a":{"body":"b0"},"sh":[20,23]},{"id":14,"op":"abs","in":[13],"a":{},"sh":[20,23]},{"id":15,"op":"linear","in":[14],"a":{"weight":"p1.w","bias":"p1.b","width":1},"sh":[20,1]},{"id":16,"op":"permute","in":[15],"a":{"perm":[1,0]},"sh":[1,20]},{"id":17,"op":"call","in":[16],"a":{"body":"m1"},"sh":[2]},{"id":18,"op":"shift","in":[17],"a":{"axis":0,"k":1},"sh":[2]}],"outputs":[18],"bodies":{"b0":{"out":3,"nodes":[{"id":0,"op":"input","in":[],"a":{"index":0}},{"id":1,"op":"input","in":[],"a":{"index":1}},{"id":2,"op":"add","in":[0,1],"a":{}},{"id":3,"op":"sin","in":[2],"a":{}}]},"m0":{"out":2,"nodes":[{"id":0,"op":"input","in":[],"a":{"index":0}},{"id":1,"op":"reshape","in":[0],"a":{"shape":[20,1]}},{"id":2,"op":"linear","in":[1],"a":{"weight":"p2.w","bias":"p2.b","width":10}}]},"m1":{"out":5,"nodes":[{"id":0,"op":"input","in":[],"a":{"index":0}},{"id":1,"op":"call","in":[0],"a":{"body":"m0"}},{"id":2,"op":"reduce","in":[1],"a":{"kind":"mean","axis":0}},{"id":3,"op":"linear","in":[2],"a":{"weight":"p0.w","bias":"p0.b","width":2}},{"id":4,"op":"param","in":[],"a":{"name":"t0"}},{"id":5,"op":"mul","in":[3,4],"a":{}}]},"m2":{"out":4,"nodes":[{"id":0,"op":"input","in":[],"a":{"index":0}},{"id":1,"op":"reshape","in":[0],"a":{"shape":[20,1]}},{"id":2,"op":"const","in":[],"a":{"value":0.0}},{"id":3,"op":"linear","in":[1],"a":{"weight":"p4.w","bias":"p4.b","width":13}},{"id":4,"op":"scan","in":[3,2],"a":{"body":"b0","axis":0}}]}}},"lineage":["map_split","scan_wrap","insert_source","encapsulate","edit_body","encapsulate","insert_call","insert_shift","insert_shift","edit_body","insert_source","permute","change","permute","combine","edit_body","edit_body","map_split","insert_linear","insert_shift","mutate_rule","insert_unary","combine","insert_call","delete","edit_body","delete","change","delete","insert_unary","insert_linear","delete","delete","map_split","delete","edit_body","combine","change"]},{"id":"seed60","path":"runs/advantage-02.json","seed":60,"is_rule":false,"cats":["compound"],"badge":"Compound-Op \u00b7 Tropical Algebra","badge_cls":"amber","title":"Tropical (Max-Plus) Coordinate-Difference Network","subtitle":"Seed 60 \u00b7 92.9% unseen long gaps (min 84.4%) \u00b7 618 params \u00b7 Zero nonlinearities!","conditions":"Historical 18-op flat pool with compound neighbourhood/bilinear macros + legacy struct_bucket, 5,000 candidates on pattern_order (256 examples, unseen gaps \u2265 4).","controls":"Zero elementwise activations (no ReLU, tanh, sin, exp), zero RNN scan, zero matmul attention; pure Darwinian inherit_scale = 0.0.","why":"One of the strangest structures evolved in the project: uses an encapsulated call window stem (m0), adds a linear coordinate ramp index/23 to the detector activations, and broadcasts reduce(max, keep=True) across the sequence before global max pooling \u2014 algebraically computing signed coordinate differences (t_A \u2212 t_B) in tropical max-plus arithmetic across arbitrarily long unseen gaps.","focus_node":22,"params":618,"total_nodes":31,"score_label":"held-out 92.9% (min 84.4%)","graph":{"nodes":[{"id":0,"op":"input","in":[],"a":{"index":0},"sh":[23]},{"id":1,"op":"reshape","in":[0],"a":{"shape":[23,1]},"sh":[23,1]},{"id":2,"op":"linear","in":[1],"a":{"weight":"p0.w","bias":"p0.b","width":3},"sh":[23,3]},{"id":3,"op":"shift","in":[2],"a":{"axis":0,"k":1},"sh":[23,3]},{"id":4,"op":"shift","in":[2],"a":{"axis":0,"k":2},"sh":[23,3]},{"id":5,"op":"shift","in":[2],"a":{"axis":0,"k":3},"sh":[23,3]},{"id":6,"op":"reshape","in":[2],"a":{"shape":[23,3,1]},"sh":[23,3,1]},{"id":7,"op":"permute","in":[6],"a":{"perm":[0,2,1]},"sh":[23,1,3]},{"id":8,"op":"reshape","in":[7],"a":{"shape":[23,3]},"sh":[23,3]},{"id":9,"op":"shift","in":[8],"a":{"axis":0,"k":-1},"sh":[23,3]},{"id":10,"op":"concat","in":[8,9],"a":{"axis":1},"sh":[23,6]},{"id":11,"op":"linear","in":[10],"a":{"weight":"p2.w","bias":"p2.b","width":3},"sh":[23,3]},{"id":12,"op":"concat","in":[11,3,4,5],"a":{"axis":1},"sh":[23,12]},{"id":13,"op":"index","in":[12],"a":{"axis":0},"sh":[23,1]},{"id":14,"op":"const","in":[],"a":{"value":0.043478260869565216},"sh":[]},{"id":15,"op":"mul","in":[13,14],"a":{},"sh":[23,1]},{"id":16,"op":"call","in":[12],"a":{"body":"m0"},"sh":[23,36]},{"id":17,"op":"linear","in":[16],"a":{"weight":"p1.w","bias":"p1.b","width":12},"sh":[23,12]},{"id":18,"op":"add","in":[17,15],"a":{},"sh":[23,12]},{"id":19,"op":"shift","in":[18],"a":{"axis":0,"k":1},"sh":[23,12]},{"id":20,"op":"shift","in":[18],"a":{"axis":0,"k":2},"sh":[23,12]},{"id":21,"op":"shift","in":[18],"a":{"axis":0,"k":3},"sh":[23,12]},{"id":22,"op":"reduce","in":[20],"a":{"kind":"max","axis":0,"keep":true},"sh":[1,12]},{"id":23,"op":"add","in":[20,22],"a":{},"sh":[23,12]},{"id":24,"op":"concat","in":[18,19,23,21],"a":{"axis":1},"sh":[23,48]},{"id":25,"op":"linear","in":[24],"a":{"weight":"p3.w","bias":"p3.b","width":3},"sh":[23,3]},{"id":26,"op":"reduce","in":[25],"a":{"kind":"max","axis":0},"sh":[3]}],"outputs":[26],"bodies":{"m0":{"out":3,"nodes":[{"id":0,"op":"input","in":[],"a":{"index":0}},{"id":1,"op":"shift","in":[0],"a":{"axis":0,"k":-1}},{"id":2,"op":"shift","in":[0],"a":{"axis":0,"k":-2}},{"id":3,"op":"concat","in":[0,1,2],"a":{"axis":1}}]}}},"lineage":["map_split","neighbourhood","insert_source","neighbourhood","share","map_split","neighbourhood","self_reduce","permute","share","share","neighbourhood","encapsulate","delete"]},{"id":"seed300","path":"runs/grounded-rel-01.json","seed":300,"is_rule":false,"cats":["compound","language"],"badge":"Compound-Op \u00b7 Zero-Nonlinearity Language","badge_cls":"blue","title":"230-Parameter Zero-Nonlinearity Bilinear Grounder","subtitle":"Seed 300 \u00b7 91.9% unseen combinations \u00b7 89.9% relational \u00b7 Zero activations!","conditions":"Compound bilinear enabled, op-name-free archive, 4,000 candidates on grounded_rel (IID 12-combo valid, 4 unseen diagonal combos held out).","controls":"Shuffled utterance \u2192 24.1% (\u221265.8 pp syntax drop); world-only \u2192 16.3% (chance 16.7%); without_sharing \u2192 29.9%.","why":"Contains zero relu, tanh, sin, exp, or softmax anywhere in its 16 nodes: computes cross-modal inner products A = utt @ S^T (4\u00d76), retrieves per-word scene summaries V = A @ S, mixes word positions linearly into a gate G, and multiplies A \u2299 G \u2014 beating our 9,921-parameter hand-built witness (90.4%) with 43\u00d7 fewer parameters.","focus_node":4,"params":230,"total_nodes":16,"score_label":"held-out 91.9% (min 86.6%)","graph":{"nodes":[{"id":0,"op":"input","in":[],"a":{"index":0},"sh":[4,12]},{"id":1,"op":"input","in":[],"a":{"index":1},"sh":[6,10]},{"id":2,"op":"linear","in":[1],"a":{"weight":"x0_p2.w","bias":"x0_p2.b","width":12},"sh":[6,12]},{"id":3,"op":"permute","in":[2],"a":{"perm":[1,0]},"sh":[12,6]},{"id":4,"op":"matmul","in":[0,3],"a":{},"sh":[4,6]},{"id":5,"op":"matmul","in":[4,2],"a":{},"sh":[4,12]},{"id":6,"op":"linear","in":[5],"a":{"weight":"x0_p0.w","bias":"x0_p0.b","width":6},"sh":[4,6]},{"id":7,"op":"reshape","in":[6],"a":{"shape":[4,1,6]},"sh":[4,1,6]},{"id":8,"op":"reshape","in":[7],"a":{"shape":[4,6]},"sh":[4,6]},{"id":9,"op":"permute","in":[8],"a":{"perm":[1,0]},"sh":[6,4]},{"id":10,"op":"const","in":[],"a":{"value":0.8627925928205015},"sh":[]},{"id":11,"op":"add","in":[9,10],"a":{},"sh":[6,4]},{"id":12,"op":"linear","in":[11],"a":{"weight":"x0_p4.w","bias":"x0_p4.b","width":4},"sh":[6,4]},{"id":13,"op":"permute","in":[12],"a":{"perm":[1,0]},"sh":[4,6]},{"id":14,"op":"mul","in":[4,13],"a":{},"sh":[4,6]},{"id":15,"op":"reduce","in":[14],"a":{"kind":"mean","axis":0},"sh":[6]}],"outputs":[15],"bodies":{}},"lineage":["bilinear","permute","combine","permute","scan_wrap","insert_linear","edit_body","map_split","insert_shift","insert_call","permute","crossover_splice","delete","share","insert_linear","insert_shift","edit_body","crossover_splice"]},{"id":"seed42","path":"runs/attention-02.json","seed":42,"is_rule":false,"cats":["compound"],"badge":"Compound-Op \u00b7 Quadratic Attention","badge_cls":"purple","title":"Quadratic (K \u00b7 Q)\u00b2 Attention (No Softmax, No Exp)","subtitle":"Seed 42 \u00b7 97.4% unseen keys (min 96.4%) \u00b7 572 parameters","conditions":"Historical compound bilinear macro + legacy struct_bucket, 4,000 candidates on content_lookup_keys (512 examples, 32/64 keys held out).","controls":"without_routing \u2192 46.7%; without_sharing \u2192 29.7%; without_pooling_projected \u2192 44.5%.","why":"Instead of evolving softmax, evolution composed bilinear contractions twice: s1 = mem @ q, w1 = mem \u2299 s1, then s2 = w1 @ q = (mem \u00b7 q)\u00b2. Squaring the dot product creates strictly non-negative, 9:1 peak-sharpened attention weights with zero exp or relu, beating hand-built relu_attn (90.6%) and linear_attn (78.4%).","focus_node":13,"params":572,"total_nodes":28,"score_label":"held-out 97.4% (min 96.4%)","graph":{"nodes":[{"id":0,"op":"input","in":[],"a":{"index":0},"sh":[60]},{"id":1,"op":"reshape","in":[0],"a":{"shape":[6,10]},"sh":[6,10]},{"id":2,"op":"input","in":[],"a":{"index":1},"sh":[6]},{"id":3,"op":"linear","in":[2],"a":{"weight":"p2.w","bias":"p2.b","width":10},"sh":[10]},{"id":4,"op":"reshape","in":[3],"a":{"shape":[10,1]},"sh":[10,1]},{"id":5,"op":"reshape","in":[3],"a":{"shape":[10,1]},"sh":[10,1]},{"id":6,"op":"matmul","in":[1,5],"a":{},"sh":[6,1]},{"id":7,"op":"mul","in":[1,6],"a":{},"sh":[6,10]},{"id":8,"op":"matmul","in":[7,4],"a":{},"sh":[6,1]},{"id":9,"op":"abs","in":[0],"a":{},"sh":[60]},{"id":10,"op":"linear","in":[9],"a":{"weight":"p5.w","bias":"p5.b","width":2},"sh":[2]},{"id":11,"op":"linear","in":[10],"a":{"weight":"x0_p0.w","bias":"x0_p0.b","width":60},"sh":[60]},{"id":12,"op":"add","in":[0,11],"a":{},"sh":[60]},{"id":13,"op":"reshape","in":[12],"a":{"shape":[6,10]},"sh":[6,10]},{"id":14,"op":"linear","in":[13],"a":{"weight":"x0_x0_p0.w","bias":"x0_x0_p0.b","width":4},"sh":[6,4]},{"id":15,"op":"concat","in":[1,14],"a":{"axis":1},"sh":[6,14]},{"id":16,"op":"mul","in":[15,8],"a":{},"sh":[6,14]},{"id":17,"op":"linear","in":[16],"a":{"weight":"p0.w","bias":"p0.b","width":4},"sh":[6,4]},{"id":18,"op":"const","in":[],"a":{"value":0.8764222633636112},"sh":[]},{"id":19,"op":"scan","in":[17,18],"a":{"body":"b0","axis":0},"sh":[6,4]},{"id":20,"op":"reduce","in":[19],"a":{"kind":"mean","axis":0},"sh":[4]},{"id":21,"op":"reshape","in":[20],"a":{"shape":[4,1]},"sh":[4,1]},{"id":22,"op":"reshape","in":[21],"a":{"shape":[4]},"sh":[4]},{"id":23,"op":"linear","in":[22],"a":{"weight":"p1.w","bias":"p1.b","width":4},"sh":[4]},{"id":24,"op":"abs","in":[23],"a":{},"sh":[4]}],"outputs":[24],"bodies":{"b0":{"out":2,"nodes":[{"id":0,"op":"input","in":[],"a":{"index":0}},{"id":1,"op":"linear","in":[0],"a":{"weight":"p4.w","bias":"p4.b","width":8}},{"id":2,"op":"linear","in":[1],"a":{"weight":"p3.w","bias":"p3.b","width":4}}]}}},"lineage":["map_split","insert_unary","scan_wrap","delete","map_split","insert_unary","map_split","scan_wrap","delete","insert_linear","delete","bilinear","edit_body","insert_unary","crossover_merge","combine","edit_body","crossover_splice","bilinear","edit_body","insert_linear","change","edit_body"]},{"id":"seed96","path":"runs/rules-03.json","seed":96,"is_rule":true,"cats":["pure-atomic","rule"],"badge":"Pure-Atomic \u00b7 Evolved Optimizer","badge_cls":"green","title":"Zero-Memory Progress-Annealed Sign-to-SGD Learning Rule","subtitle":"Seed 96 \u00b7 83.2% 4-suite mean \u00b7 81.2% zero-shot unseen transfer \u00b7 0 state RAM!","conditions":"Standalone rule evolution from bare vanilla SGD (dw = \u22120.01\u00b7g), meta-trained only on conv/pattern and rnn/pattern (250 steps), evaluated zero-shot on 5 fresh seeds across 4 suites (2 completely unseen).","controls":"Beats start SGD (+27.1 pp), tuned SGD 76.9%, SignSGD 78.7%, RMSProp 79.8%, Momentum 81.3%, and Lion 82.5% on 4-suite mean (still below Adam 86.4%); beats Adam (80.6%) on unseen transfer with zero optimizer state memory.","why":"Discovered the closed-form schedule dw = \u22120.0873 \u00b7 sin(tanh(g / (progress + 0.0369))) encapsulated inside call module m0. Early in training (progress \u2248 0), g / 0.037 saturates tanh into SignSGD to break vanishing RNN gradients; as progress \u2192 1, it smoothly anneals into linear SGD for fine convergence \u2014 with zero per-parameter momentum/variance buffers.","focus_node":7,"params":0,"total_nodes":12,"score_label":"4-suite 83.2% \u00b7 unseen 81.2%","graph":{"nodes":[{"id":0,"op":"input","in":[],"a":{"index":1,"name":"g"},"sh":[1]},{"id":1,"op":"input","in":[],"a":{"index":2,"name":"m"},"sh":[1]},{"id":2,"op":"input","in":[],"a":{"index":5,"name":"progress"},"sh":[1]},{"id":3,"op":"const","in":[],"a":{"value":0.03694618031695131},"sh":[1]},{"id":4,"op":"add","in":[2,3],"a":{},"sh":[1]},{"id":5,"op":"div","in":[0,4],"a":{},"sh":[1]},{"id":6,"op":"tanh","in":[5],"a":{},"sh":[1]},{"id":7,"op":"call","in":[6],"a":{"body":"m0"},"sh":[1]},{"id":8,"op":"call","in":[0],"a":{"body":"m1"},"sh":[1]},{"id":9,"op":"noise","in":[8],"a":{},"sh":[1]},{"id":10,"op":"const","in":[],"a":{"value":0.1},"sh":[1]},{"id":11,"op":"mul","in":[9,10],"a":{},"sh":[1]}],"outputs":[7,1,11],"bodies":{"m0":{"out":3,"nodes":[{"id":0,"op":"input","in":[],"a":{"index":0}},{"id":1,"op":"const","in":[],"a":{"value":-0.08728579706558996}},{"id":2,"op":"sin","in":[0],"a":{}},{"id":3,"op":"mul","in":[1,2],"a":{}}]},"m1":{"out":2,"nodes":[{"id":0,"op":"input","in":[],"a":{"index":0}},{"id":1,"op":"const","in":[],"a":{"value":-0.08728579706558996}},{"id":2,"op":"add","in":[1,0],"a":{}}]}}},"lineage":["change","insert_unary","encapsulate","change","insert_call","crossover_splice","crossover_splice","insert_unary","combine","edit_body","change","encapsulate","insert_source"]}]</script>
+<script>
+(() => {
+  const ITEMS = JSON.parse(document.getElementById("noteworthy-data").textContent);
+  let activeCat = "all";
+  let activeId = ITEMS[0].id;
+
+  const COLORS = {
+    source: { fill: "#dbeafe", stroke: "#3b82f6", text: "#1e3a8a" },
+    shape:  { fill: "#fef3c7", stroke: "#d97706", text: "#78350f" },
+    linear: { fill: "#d1fae5", stroke: "#059669", text: "#064e3b" },
+    nonlin: { fill: "#ede9fe", stroke: "#7c3aed", text: "#4c1d95" },
+    route:  { fill: "#ffe4e6", stroke: "#e11d48", text: "#881337" },
+    pool:   { fill: "#e0e7ff", stroke: "#4338ca", text: "#312e81" }
+  };
+
+  function roleOf(op) {
+    if (op === "input" || op === "const" || op === "param" || op === "index" || op === "noise") return "source";
+    if (op === "reshape" || op === "shift" || op === "concat" || op === "gather" || op === "permute") return "shape";
+    if (op === "linear") return "linear";
+    if (op === "matmul" || op === "scan" || op === "call") return "route";
+    if (op === "reduce") return "pool";
+    return "nonlin";
+  }
+
+  function nodeLabel(n) {
+    const a = n.a || {};
+    if (n.op === "input") return a.name ? `in(${a.name})` : `input(${a.index ?? 0})`;
+    if (n.op === "const") return `const ${Number(a.value).toFixed(2)}`;
+    if (n.op === "param") return `param ${a.name}`;
+    if (n.op === "reshape") return `[${(a.shape || []).join("×")}]`;
+    if (n.op === "shift") return `shift k=${a.k > 0 ? "+" + a.k : a.k}`;
+    if (n.op === "concat") return `concat ax${a.axis}`;
+    if (n.op === "permute") return `perm [${(a.perm || []).join(",")}]`;
+    if (n.op === "linear") return `linear →${a.width}`;
+    if (n.op === "reduce") return `${a.kind} ax${a.axis}${a.keep ? "·k" : ""}`;
+    if (n.op === "scan") return `scan(${a.body})`;
+    if (n.op === "call") return `call(${a.body})`;
+    if (n.op === "gather") return `gather ax${a.axis}`;
+    return n.op;
+  }
+
+  function explainNode(n, item) {
+    const a = n.a || {};
+    const sh = n.sh && n.sh.length ? `[${n.sh.join(", ")}]` : "scalar";
+    if (n.op === "input") return `Raw input stream #${a.index ?? 0}${a.name ? " (" + a.name + ")" : ""} of shape <code>${sh}</code>.`;
+    if (n.op === "const") return `Constant scalar <code>${Number(a.value).toPrecision(5)}</code>.`;
+    if (n.op === "param") return `Learned parameter tensor <code>${a.name}</code> of shape <code>${sh}</code>.`;
+    if (n.op === "linear") return `${n.sh.length >= 2 ? "<strong>Shared linear layer</strong> applied across leading axes" : "Linear projection"} (<code>${a.weight}</code>, width <code>${a.width}</code>, output shape <code>${sh}</code>).`;
+    if (n.op === "matmul") return `<strong>Matrix contraction</strong> multiplying node ${n.in[0]} by node ${n.in[1]} &rarr; shape <code>${sh}</code>.`;
+    if (n.op === "reduce") return `<strong>Reduction</strong> taking <code>${a.kind}</code> over axis ${a.axis}${a.keep ? " (keepdim=True for broadcasting)" : ""} &rarr; shape <code>${sh}</code>.`;
+    if (n.op === "call" || n.op === "scan") {
+      const b = item.graph.bodies[a.body];
+      const chain = b ? b.nodes.map(bn => `${bn.id}:${bn.op}${bn.in.length ? "(" + bn.in.join(",") + ")" : ""}`).join(" &rarr; ") : "";
+      return `<strong>${n.op === "scan" ? "Recurrent scan" : "Callable module"}</strong> invoking body <code>${a.body}</code> &rarr; shape <code>${sh}</code>.<br>Body internals: <code>${chain}</code>`;
+    }
+    if (n.op === "where") return `Conditional gate: chooses node ${n.in[1]} where node ${n.in[0]} &gt; 0, else node ${n.in[2]} &rarr; shape <code>${sh}</code>.`;
+    return `Operation <code>${n.op}</code> on input(s) [${n.in.join(", ")}] &rarr; shape <code>${sh}</code>.`;
+  }
+
+  function renderDAG(item) {
+    const nodes = item.graph.nodes;
+    const depth = new Array(nodes.length).fill(0);
+    for (let i = 0; i < nodes.length; i++) {
+      if (nodes[i].in.length) depth[i] = Math.max(...nodes[i].in.map(j => depth[j])) + 1;
+    }
+    const maxD = Math.max(...depth, 0);
+    const cols = Array.from({ length: maxD + 1 }, () => []);
+    nodes.forEach((n, i) => cols[depth[i]].push(i));
+
+    const colW = 144, rowH = 56, padX = 18, padY = 20, boxW = 118, boxH = 40;
+    const maxRows = Math.max(...cols.map(c => c.length), 1);
+    const W = (maxD + 1) * colW + padX * 2;
+    const H = Math.max(180, maxRows * rowH + padY * 2);
+
+    const pos = {};
+    cols.forEach((col, c) => {
+      const totalH = col.length * rowH;
+      const startY = (H - totalH) / 2 + (rowH - boxH) / 2;
+      col.forEach((idx, r) => { pos[idx] = { x: padX + c * colW, y: startY + r * rowH }; });
+    });
+
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("width", W); svg.setAttribute("height", H); svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    const defs = document.createElementNS(svgNS, "defs");
+    defs.innerHTML = `<marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1 L10 5 L0 9 z" fill="#94a3b8"/></marker>`;
+    svg.appendChild(defs);
+
+    nodes.forEach((n, i) => {
+      n.in.forEach(src => {
+        const p1 = pos[src], p2 = pos[i];
+        const x1 = p1.x + boxW, y1 = p1.y + boxH / 2, x2 = p2.x - 2, y2 = p2.y + boxH / 2;
+        const dx = Math.max(22, (x2 - x1) * 0.45);
+        const path = document.createElementNS(svgNS, "path");
+        path.setAttribute("d", `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`);
+        path.setAttribute("fill", "none"); path.setAttribute("stroke", "#94a3b8"); path.setAttribute("stroke-width", "1.5");
+        path.setAttribute("marker-end", "url(#arr)");
+        svg.appendChild(path);
+      });
+    });
+
+    const insp = document.getElementById("node-inspector");
+    function selectNode(idx) {
+      const safeIdx = Math.min(Math.max(idx, 0), nodes.length - 1);
+      svg.querySelectorAll(".dag-node").forEach(el => el.classList.toggle("selected", Number(el.dataset.idx) === safeIdx));
+      const n = nodes[safeIdx];
+      insp.innerHTML = `<strong>Node ${n.id} · <code>${nodeLabel(n)}</code></strong> &nbsp;<span class="chip blue">shape [${(n.sh || []).join(", ")}]</span><br>${explainNode(n, item)}`;
+    }
+
+    nodes.forEach((n, i) => {
+      const p = pos[i];
+      const col = COLORS[roleOf(n.op)];
+      const g = document.createElementNS(svgNS, "g");
+      g.setAttribute("class", "dag-node"); g.dataset.idx = i; g.setAttribute("tabindex", "0"); g.setAttribute("role", "button");
+
+      const rect = document.createElementNS(svgNS, "rect");
+      rect.setAttribute("x", p.x); rect.setAttribute("y", p.y);
+      rect.setAttribute("width", boxW); rect.setAttribute("height", boxH); rect.setAttribute("rx", "8");
+      rect.setAttribute("fill", col.fill); rect.setAttribute("stroke", col.stroke); rect.setAttribute("stroke-width", "1.5");
+      g.appendChild(rect);
+
+      const t1 = document.createElementNS(svgNS, "text");
+      t1.setAttribute("x", p.x + boxW / 2); t1.setAttribute("y", p.y + 16);
+      t1.setAttribute("text-anchor", "middle"); t1.setAttribute("font-size", "11"); t1.setAttribute("font-weight", "700"); t1.setAttribute("fill", col.text);
+      t1.textContent = `${i}: ${nodeLabel(n)}`;
+      g.appendChild(t1);
+
+      const t2 = document.createElementNS(svgNS, "text");
+      t2.setAttribute("x", p.x + boxW / 2); t2.setAttribute("y", p.y + 31);
+      t2.setAttribute("text-anchor", "middle"); t2.setAttribute("font-size", "9.5"); t2.setAttribute("fill", "#475569");
+      t2.textContent = n.sh && n.sh.length ? `[${n.sh.join("×")}]` : "scalar";
+      g.appendChild(t2);
+
+      g.addEventListener("click", () => selectNode(i));
+      g.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectNode(i); } });
+      svg.appendChild(g);
+    });
+
+    const box = document.getElementById("dag-container");
+    box.innerHTML = "";
+    box.appendChild(svg);
+    selectNode(item.focus_node ?? nodes.length - 1);
+  }
+
+  function renderStage(id) {
+    activeId = id;
+    const item = ITEMS.find(x => x.id === id) || ITEMS[0];
+    document.querySelectorAll(".pick-card").forEach(el =>
+      el.setAttribute("aria-pressed", String(el.dataset.id === item.id))
+    );
+    const badge = document.getElementById("stage-badge");
+    badge.className = "chip " + item.badge_cls;
+    badge.textContent = item.badge;
+    document.getElementById("stage-title").textContent = item.title;
+    document.getElementById("stage-subtitle").textContent = item.subtitle;
+    document.getElementById("stage-meta").innerHTML = `<code>${item.path}</code> · ${item.total_nodes} total nodes · ${item.params.toLocaleString()} params`;
+    document.getElementById("stage-cond").textContent = item.conditions;
+    document.getElementById("stage-ctrl").textContent = item.controls;
+    document.getElementById("stage-why").textContent = item.why;
+    renderDAG(item);
+  }
+
+  function renderCards() {
+    const visible = activeCat === "all" ? ITEMS : ITEMS.filter(x => x.cats.includes(activeCat));
+    const grid = document.getElementById("selector-grid");
+    grid.innerHTML = visible.map(item => `
+      <button type="button" class="pick-card" data-id="${item.id}" aria-pressed="${item.id === activeId}">
+        <span class="chip ${item.badge_cls}">${item.badge}</span>
+        <h3>${item.title}</h3>
+        <div class="meta">${item.score_label} · ${item.params.toLocaleString()} params</div>
+      </button>
+    `).join("");
+    grid.querySelectorAll(".pick-card").forEach(btn =>
+      btn.addEventListener("click", () => renderStage(btn.dataset.id))
+    );
+    if (!visible.some(x => x.id === activeId) && visible.length) {
+      renderStage(visible[0].id);
+    } else {
+      renderStage(activeId);
+    }
+  }
+
+  document.querySelectorAll(".pill").forEach(btn =>
+    btn.addEventListener("click", () => {
+      activeCat = btn.dataset.cat;
+      document.querySelectorAll(".pill").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.cat === activeCat)));
+      renderCards();
+    })
+  );
+
+  renderCards();
+})();
+</script>
+</body>
+</html>

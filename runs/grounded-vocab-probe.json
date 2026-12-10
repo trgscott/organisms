@@ -1,0 +1,1012 @@
+[
+ {
+  "seed": 0,
+  "task": "grounded_vocab",
+  "selection": true,
+  "trainings": 1,
+  "candidates": 1952,
+  "trainings_used": 2000,
+  "top_k": 12,
+  "policy": "genome",
+  "archive_mode": "generic",
+  "atomic_only": false,
+  "crossover_rate": 0.15,
+  "adaptive_ops": true,
+  "evolve_inheritance": true,
+  "evolve_rule": true,
+  "early_stop": true,
+  "verify_trainings": 5,
+  "finalists": 12,
+  "parsimony": 0.0005,
+  "steps": 600,
+  "examples": 1024,
+  "winner": {
+   "id": 1932,
+   "parent": 1875,
+   "operator": "mutate_rule",
+   "evals": 5,
+   "max_valid_loss": 1.7922016382217407,
+   "innov_age": 12,
+   "valid_loss": 1.7918044567108153,
+   "valid_accuracy": 0.1648000031709671,
+   "held_out_accuracy": 0.17240000069141387,
+   "nodes": 9,
+   "parameters": 18,
+   "rule_nodes": 34,
+   "rule_states": 1,
+   "struct": 1,
+   "max_rank": 2,
+   "join_bin": 2,
+   "behavior": 2,
+   "inherit_scale": 0.002,
+   "selection_score": 1.796503047466278
+  },
+  "winner_genome": {
+   "schema_version": 1,
+   "kind": "tensor-graph",
+   "input_shapes": [
+    [
+     8,
+     32
+    ],
+    [
+     8,
+     10
+    ],
+    [
+     32
+    ],
+    [
+     6,
+     10
+    ]
+   ],
+   "nodes": [
+    [
+     "input",
+     [],
+     {
+      "index": 2
+     }
+    ],
+    [
+     "reshape",
+     [
+      0
+     ],
+     {
+      "shape": [
+       16,
+       2
+      ]
+     }
+    ],
+    [
+     "linear",
+     [
+      1
+     ],
+     {
+      "weight": "p2.w",
+      "bias": "p2.b",
+      "width": 6
+     }
+    ],
+    [
+     "reduce",
+     [
+      2
+     ],
+     {
+      "kind": "mean",
+      "axis": 0,
+      "keep": false
+     }
+    ],
+    [
+     "const",
+     [],
+     {
+      "value": 0.13109352855078096
+     }
+    ],
+    [
+     "mul",
+     [
+      2,
+      4
+     ],
+     {}
+    ],
+    [
+     "shift",
+     [
+      5
+     ],
+     {
+      "axis": 1,
+      "k": 1
+     }
+    ],
+    [
+     "mul",
+     [
+      6,
+      3
+     ],
+     {}
+    ],
+    [
+     "reduce",
+     [
+      7
+     ],
+     {
+      "kind": "max",
+      "axis": 0
+     }
+    ]
+   ],
+   "outputs": [
+    8
+   ],
+   "params": {
+    "p2.w": [
+     [
+      2,
+      6
+     ],
+     0.7071067811865476,
+     0.0
+    ],
+    "p2.b": [
+     [
+      6
+     ],
+     0.0,
+     0.0
+    ]
+   },
+   "bodies": {},
+   "inherit_scale": 0.002,
+   "rule": {
+    "schema_version": 1,
+    "kind": "tensor-graph",
+    "input_shapes": [
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ]
+    ],
+    "nodes": [
+     [
+      "input",
+      [],
+      {
+       "index": 1
+      }
+     ],
+     [
+      "input",
+      [],
+      {
+       "index": 2
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.0
+      }
+     ],
+     [
+      "input",
+      [],
+      {
+       "index": 6
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.9
+      }
+     ],
+     [
+      "mul",
+      [
+       4,
+       2
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.09999999999999998
+      }
+     ],
+     [
+      "tanh",
+      [
+       6
+      ],
+      {}
+     ],
+     [
+      "mul",
+      [
+       7,
+       0
+      ],
+      {}
+     ],
+     [
+      "add",
+      [
+       5,
+       8
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.999
+      }
+     ],
+     [
+      "mul",
+      [
+       10,
+       3
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.0010000000000000009
+      }
+     ],
+     [
+      "mul",
+      [
+       0,
+       0
+      ],
+      {}
+     ],
+     [
+      "mul",
+      [
+       12,
+       13
+      ],
+      {}
+     ],
+     [
+      "add",
+      [
+       11,
+       14
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 1.0
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -0.10536051565782628
+      }
+     ],
+     [
+      "add",
+      [
+       1,
+       17
+      ],
+      {}
+     ],
+     [
+      "exp",
+      [
+       18
+      ],
+      {}
+     ],
+     [
+      "sub",
+      [
+       16,
+       19
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 1.0
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -0.0010005003335835344
+      }
+     ],
+     [
+      "mul",
+      [
+       1,
+       22
+      ],
+      {}
+     ],
+     [
+      "exp",
+      [
+       23
+      ],
+      {}
+     ],
+     [
+      "sub",
+      [
+       21,
+       24
+      ],
+      {}
+     ],
+     [
+      "div",
+      [
+       9,
+       20
+      ],
+      {}
+     ],
+     [
+      "div",
+      [
+       15,
+       25
+      ],
+      {}
+     ],
+     [
+      "sqrt",
+      [
+       27
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 1e-08
+      }
+     ],
+     [
+      "add",
+      [
+       28,
+       29
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -0.01
+      }
+     ],
+     [
+      "div",
+      [
+       26,
+       30
+      ],
+      {}
+     ],
+     [
+      "mul",
+      [
+       31,
+       32
+      ],
+      {}
+     ]
+    ],
+    "outputs": [
+     33,
+     15
+    ],
+    "params": {},
+    "bodies": {},
+    "op_weights": {
+     "add_rule_state": 1.021,
+     "change": 1.021,
+     "combine": 1.021,
+     "crossover": 1.021,
+     "delete": 0.8448,
+     "drop_rule_state": 1.021,
+     "edit_body": 1.021,
+     "encapsulate": 1.021,
+     "insert_call": 1.021,
+     "insert_linear": 1.021,
+     "insert_shift": 1.021,
+     "insert_source": 1.021,
+     "insert_unary": 1.021,
+     "map_split": 1.021,
+     "permute": 0.7982,
+     "self_reduce": 1.021,
+     "share": 1.021,
+     "slice_gather": 1.021,
+     "swap_merge": 1.021
+    }
+   },
+   "op_weights": {
+    "bilinear": 0.9185,
+    "change": 1.0067,
+    "combine": 1.0067,
+    "crossover": 1.0067,
+    "delete": 1.0067,
+    "edit_body": 1.0067,
+    "encapsulate": 1.1688,
+    "insert_call": 0.8076,
+    "insert_linear": 1.0067,
+    "insert_shift": 1.0067,
+    "insert_source": 1.0067,
+    "insert_unary": 1.0067,
+    "map_split": 1.0067,
+    "mutate_rule": 1.4565,
+    "neighbourhood": 1.0067,
+    "permute": 1.0067,
+    "scan_wrap": 0.5408,
+    "self_reduce": 1.0067,
+    "share": 1.0067,
+    "slice_gather": 1.0067,
+    "swap_merge": 1.0067
+   }
+  },
+  "winner_lineage": [
+   "map_split",
+   "mutate_rule",
+   "delete",
+   "insert_shift",
+   "delete",
+   "change",
+   "mutate_rule",
+   "delete",
+   "self_reduce",
+   "change",
+   "change",
+   "insert_source",
+   "insert_shift",
+   "delete",
+   "change",
+   "mutate_rule"
+  ],
+  "curve": [
+   {
+    "candidates": 100,
+    "valid_loss": 1.80652916431427,
+    "held_out_accuracy": 0.18000000715255737
+   },
+   {
+    "candidates": 200,
+    "valid_loss": 1.7917847633361816,
+    "held_out_accuracy": 0.18799999356269836
+   },
+   {
+    "candidates": 300,
+    "valid_loss": 1.7909400463104248,
+    "held_out_accuracy": 0.1679999977350235
+   },
+   {
+    "candidates": 400,
+    "valid_loss": 1.7907124757766724,
+    "held_out_accuracy": 0.16599999368190765
+   },
+   {
+    "candidates": 500,
+    "valid_loss": 1.7898775339126587,
+    "held_out_accuracy": 0.1679999977350235
+   },
+   {
+    "candidates": 600,
+    "valid_loss": 1.789122462272644,
+    "held_out_accuracy": 0.16599999368190765
+   },
+   {
+    "candidates": 700,
+    "valid_loss": 1.789122462272644,
+    "held_out_accuracy": 0.16599999368190765
+   },
+   {
+    "candidates": 800,
+    "valid_loss": 1.789122462272644,
+    "held_out_accuracy": 0.16599999368190765
+   },
+   {
+    "candidates": 900,
+    "valid_loss": 1.789122462272644,
+    "held_out_accuracy": 0.16599999368190765
+   },
+   {
+    "candidates": 1000,
+    "valid_loss": 1.7867473363876343,
+    "held_out_accuracy": 0.1809999942779541
+   },
+   {
+    "candidates": 1100,
+    "valid_loss": 1.7867473363876343,
+    "held_out_accuracy": 0.1809999942779541
+   },
+   {
+    "candidates": 1200,
+    "valid_loss": 1.7862658500671387,
+    "held_out_accuracy": 0.1809999942779541
+   },
+   {
+    "candidates": 1300,
+    "valid_loss": 1.7862658500671387,
+    "held_out_accuracy": 0.1809999942779541
+   },
+   {
+    "candidates": 1400,
+    "valid_loss": 1.7862658500671387,
+    "held_out_accuracy": 0.1809999942779541
+   },
+   {
+    "candidates": 1500,
+    "valid_loss": 1.7862658500671387,
+    "held_out_accuracy": 0.1809999942779541
+   },
+   {
+    "candidates": 1600,
+    "valid_loss": 1.7862658500671387,
+    "held_out_accuracy": 0.1809999942779541
+   },
+   {
+    "candidates": 1700,
+    "valid_loss": 1.7862658500671387,
+    "held_out_accuracy": 0.1809999942779541
+   },
+   {
+    "candidates": 1800,
+    "valid_loss": 1.7862658500671387,
+    "held_out_accuracy": 0.1809999942779541
+   },
+   {
+    "candidates": 1900,
+    "valid_loss": 1.7862658500671387,
+    "held_out_accuracy": 0.1809999942779541
+   }
+  ],
+  "archive_cells": 51,
+  "archive_by_struct": {
+   "1": 36,
+   "3": 9,
+   "2": 6
+  },
+  "inherit_scales": {
+   "0.0": 885,
+   "0.34": 1,
+   "0.269": 2,
+   "0.119": 1,
+   "1.0": 426,
+   "0.098": 2,
+   "0.044": 12,
+   "0.202": 1,
+   "0.204": 3,
+   "0.259": 4,
+   "0.707": 1,
+   "0.227": 9,
+   "0.796": 4,
+   "0.051": 3,
+   "0.245": 1,
+   "0.095": 1,
+   "0.384": 1,
+   "0.15": 1,
+   "0.912": 3,
+   "0.151": 2,
+   "0.045": 2,
+   "0.053": 3,
+   "0.109": 1,
+   "0.21": 11,
+   "0.052": 1,
+   "0.958": 6,
+   "0.125": 23,
+   "0.263": 3,
+   "0.922": 1,
+   "0.18": 1,
+   "0.047": 2,
+   "0.378": 1,
+   "0.785": 1,
+   "0.301": 1,
+   "0.123": 1,
+   "0.266": 2,
+   "0.574": 2,
+   "0.2": 2,
+   "0.305": 1,
+   "0.033": 13,
+   "0.107": 91,
+   "0.173": 1,
+   "0.852": 1,
+   "0.745": 13,
+   "0.693": 21,
+   "0.027": 1,
+   "0.934": 1,
+   "0.238": 1,
+   "0.011": 2,
+   "0.037": 2,
+   "0.155": 19,
+   "0.601": 1,
+   "0.746": 2,
+   "0.875": 1,
+   "0.161": 1,
+   "0.115": 13,
+   "0.814": 17,
+   "0.023": 1,
+   "0.192": 1,
+   "0.286": 1,
+   "0.966": 1,
+   "0.736": 1,
+   "0.046": 81,
+   "0.184": 1,
+   "0.449": 2,
+   "0.13": 2,
+   "0.313": 3,
+   "0.366": 1,
+   "0.07": 2,
+   "0.24": 2,
+   "0.96": 2,
+   "0.351": 1,
+   "0.859": 26,
+   "0.12": 1,
+   "0.006": 1,
+   "0.029": 1,
+   "0.17": 5,
+   "0.33": 1,
+   "0.075": 1,
+   "0.076": 2,
+   "0.902": 3,
+   "0.131": 1,
+   "0.604": 1,
+   "0.154": 1,
+   "0.1": 1,
+   "0.799": 2,
+   "0.497": 1,
+   "0.703": 1,
+   "0.395": 1,
+   "0.854": 12,
+   "0.995": 1,
+   "0.967": 2,
+   "0.721": 1,
+   "0.332": 1,
+   "0.021": 1,
+   "0.205": 1,
+   "0.825": 1,
+   "0.306": 1,
+   "0.041": 2,
+   "0.101": 1,
+   "0.16": 1,
+   "0.215": 1,
+   "0.651": 1,
+   "0.139": 1,
+   "0.112": 1,
+   "0.673": 3,
+   "0.061": 1,
+   "0.461": 1,
+   "0.665": 1,
+   "0.038": 1,
+   "0.926": 2,
+   "0.867": 1,
+   "0.989": 1,
+   "0.478": 1,
+   "0.664": 1,
+   "0.298": 1,
+   "0.418": 1,
+   "0.887": 28,
+   "0.988": 4,
+   "0.116": 1,
+   "0.998": 1,
+   "0.168": 2,
+   "0.141": 1,
+   "0.915": 1,
+   "0.959": 1,
+   "0.692": 1,
+   "0.274": 1,
+   "0.008": 2,
+   "0.794": 1,
+   "0.826": 4,
+   "0.346": 1,
+   "0.562": 1,
+   "0.195": 1,
+   "0.344": 1,
+   "0.159": 18,
+   "0.097": 2,
+   "0.755": 2,
+   "0.997": 1,
+   "0.04": 10,
+   "0.898": 1,
+   "0.504": 1,
+   "0.174": 1,
+   "0.293": 7,
+   "0.74": 7,
+   "0.138": 1,
+   "0.308": 1,
+   "0.924": 3,
+   "0.927": 1,
+   "0.002": 7,
+   "0.984": 1,
+   "0.583": 1,
+   "0.082": 1,
+   "0.092": 1,
+   "0.128": 1,
+   "0.932": 1,
+   "0.942": 1,
+   "0.065": 1,
+   "0.234": 1,
+   "0.165": 1,
+   "0.716": 1,
+   "0.626": 1
+  },
+  "operators": {
+   "start": 1,
+   "share": 29,
+   "change": 125,
+   "permute": 101,
+   "insert_linear": 77,
+   "mutate_rule": 140,
+   "neighbourhood": 108,
+   "bilinear": 119,
+   "encapsulate": 133,
+   "map_split": 151,
+   "delete": 128,
+   "insert_unary": 117,
+   "scan_wrap": 93,
+   "self_reduce": 110,
+   "insert_shift": 121,
+   "combine": 96,
+   "slice_gather": 97,
+   "insert_source": 109,
+   "swap_merge": 49,
+   "edit_body": 25,
+   "insert_call": 23
+  },
+  "operator_weights": {
+   "insert_unary": 1.0067,
+   "insert_linear": 1.0067,
+   "insert_source": 1.0067,
+   "insert_shift": 1.0067,
+   "combine": 1.0067,
+   "self_reduce": 1.0067,
+   "delete": 1.0067,
+   "change": 1.0067,
+   "map_split": 1.0067,
+   "permute": 1.0067,
+   "slice_gather": 1.0067,
+   "swap_merge": 1.0067,
+   "neighbourhood": 1.0067,
+   "bilinear": 0.9185,
+   "scan_wrap": 0.5408,
+   "share": 1.0067,
+   "encapsulate": 1.1688,
+   "insert_call": 0.8076,
+   "edit_body": 1.0067,
+   "mutate_rule": 1.4565,
+   "crossover": 1.0067
+  },
+  "finalist_results": [
+   {
+    "id": 664,
+    "evals": 5,
+    "nodes": 9,
+    "parameters": 120,
+    "valid_loss": 1.794972825050354,
+    "valid_accuracy": 0.1742000013589859,
+    "held_out_accuracy": 0.17179999947547914,
+    "selection_score": 1.8014673514366148
+   },
+   {
+    "id": 905,
+    "evals": 5,
+    "nodes": 7,
+    "parameters": 54,
+    "valid_loss": 1.7931549072265625,
+    "valid_accuracy": 0.16859999895095826,
+    "held_out_accuracy": 0.17419999837875366,
+    "selection_score": 1.798074534893036
+   },
+   {
+    "id": 1835,
+    "evals": 5,
+    "nodes": 9,
+    "parameters": 54,
+    "valid_loss": 1.7911744832992553,
+    "valid_accuracy": 0.18540000021457673,
+    "held_out_accuracy": 0.16959999799728392,
+    "selection_score": 1.7968810839653016
+   },
+   {
+    "id": 1886,
+    "evals": 5,
+    "nodes": 12,
+    "parameters": 140,
+    "valid_loss": 1.7980603218078612,
+    "valid_accuracy": 0.16520000100135804,
+    "held_out_accuracy": 0.17039999961853028,
+    "selection_score": 1.8104639945030212
+   },
+   {
+    "id": 327,
+    "evals": 5,
+    "nodes": 9,
+    "parameters": 120,
+    "valid_loss": 1.7929307699203492,
+    "valid_accuracy": 0.17820000052452087,
+    "held_out_accuracy": 0.17479999959468842,
+    "selection_score": 1.7987452073097228
+   },
+   {
+    "id": 1932,
+    "evals": 5,
+    "nodes": 9,
+    "parameters": 18,
+    "valid_loss": 1.7918044567108153,
+    "valid_accuracy": 0.1648000031709671,
+    "held_out_accuracy": 0.17240000069141387,
+    "selection_score": 1.796503047466278
+   },
+   {
+    "id": 1068,
+    "evals": 5,
+    "nodes": 18,
+    "parameters": 170,
+    "valid_loss": 1.803024697303772,
+    "valid_accuracy": 0.1666000008583069,
+    "held_out_accuracy": 0.1664000004529953,
+    "selection_score": 1.8212734069824217
+   },
+   {
+    "id": 1865,
+    "evals": 5,
+    "nodes": 17,
+    "parameters": 140,
+    "valid_loss": 1.7935833215713501,
+    "valid_accuracy": 0.17559999823570252,
+    "held_out_accuracy": 0.1754000037908554,
+    "selection_score": 1.8035330615043639
+   },
+   {
+    "id": 1760,
+    "evals": 5,
+    "nodes": 10,
+    "parameters": 12,
+    "valid_loss": 1.7919279336929321,
+    "valid_accuracy": 0.1656000018119812,
+    "held_out_accuracy": 0.16639999747276307,
+    "selection_score": 1.797149245738983
+   },
+   {
+    "id": 1940,
+    "evals": 5,
+    "nodes": 10,
+    "parameters": 12,
+    "valid_loss": 1.791692590713501,
+    "valid_accuracy": 0.17080000340938567,
+    "held_out_accuracy": 0.16579999923706054,
+    "selection_score": 1.7967337894439697
+   },
+   {
+    "id": 1509,
+    "evals": 5,
+    "nodes": 15,
+    "parameters": 192,
+    "valid_loss": 1.8005991458892823,
+    "valid_accuracy": 0.1770000010728836,
+    "held_out_accuracy": 0.15920000076293944,
+    "selection_score": 1.8111200046539306
+   },
+   {
+    "id": 1655,
+    "evals": 5,
+    "nodes": 11,
+    "parameters": 12,
+    "valid_loss": 1.7937262773513794,
+    "valid_accuracy": 0.16200000047683716,
+    "held_out_accuracy": 0.17399999499320984,
+    "selection_score": 1.799971836090088
+   }
+  ],
+  "confirmation": {
+   "winner": {
+    "valid_mean": 0.161599999666214,
+    "held_out_mean": 0.17039999663829802,
+    "held_out_min": 0.1599999964237213,
+    "nodes": 9,
+    "parameters": 18,
+    "rule_nodes": 34,
+    "rule_states": 1,
+    "control_no_context_mean": 0.16459999978542328
+   },
+   "with_default_adam": {
+    "valid_mean": 0.16180000007152556,
+    "held_out_mean": 0.17119999527931212,
+    "held_out_min": 0.1599999964237213,
+    "nodes": 9,
+    "parameters": 18
+   },
+   "without_pooling": null,
+   "without_pooling_projected": {
+    "valid_mean": 0.15920000076293944,
+    "held_out_mean": 0.17560000121593475,
+    "held_out_min": 0.1550000011920929,
+    "nodes": 11,
+    "parameters": 1182
+   },
+   "without_sharing": {
+    "valid_mean": 0.16399999856948852,
+    "held_out_mean": 0.1778000056743622,
+    "held_out_min": 0.1720000058412552,
+    "nodes": 11,
+    "parameters": 3168
+   },
+   "without_routing": null,
+   "operations": {
+    "input": 1,
+    "reshape": 1,
+    "linear": 1,
+    "reduce": 2,
+    "const": 1,
+    "mul": 2,
+    "shift": 1
+   },
+   "bodies": 0,
+   "calls": 0,
+   "has_rule": true,
+   "rule_nodes": 34,
+   "linear_over_elements": 1,
+   "reductions": [
+    "mean",
+    "max"
+   ]
+  }
+ }
+]

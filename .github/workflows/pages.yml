@@ -1,0 +1,55 @@
+name: Deploy Noteworthy Gallery to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "examples/noteworthy.html"
+      - "examples/explainer.html"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+      - name: Build static site
+        env:
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}/blob/main
+        run: |
+          python3 - << 'EOF'
+          import os
+          from pathlib import Path
+
+          repo_url = os.environ["REPO_URL"]
+          site = Path("_site")
+          site.mkdir(parents=True, exist_ok=True)
+
+          for src_name, dst_name in [("noteworthy.html", "index.html"), ("explainer.html", "explainer.html")]:
+              html = (Path("examples") / src_name).read_text(encoding="utf-8")
+              html = html.replace('href="../', f'href="{repo_url}/')
+              (site / dst_name).write_text(html, encoding="utf-8")
+          (site / ".nojekyll").write_text("", encoding="utf-8")
+          EOF
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,521 @@
+# Results reporting (chronological record)
+
+[Project overview](../README.md) | [Design & principles](design.md) | [Design progression](design_progression.md) | [Noteworthy architectures](../examples/noteworthy.html)
+
+This document is the single chronological record of every empirical
+check, reachability ladder, declared confirmation run, negative result,
+ablation, baseline audit, and retraction. All raw run archives live under
+[runs/](../runs/). Every result explicitly notes **which configuration** ran it
+(legacy op-named archive vs. op-name-free archive; compound coupling macros on
+vs. pure-atomic defaults).
+
+---
+
+## 1. Expressiveness & Reachability Ladders (Hand-Built Witnesses)
+
+Hand-built witnesses establish **expressiveness**, never evolutionary
+discovery. None is ever supplied to search.
+
+### 1.1 Architecture & optimizer witnesses (`tests/test_substrate.py`)
+
+- **Architecture witnesses** ([witnesses.py](../substrate/witnesses.py)):
+  MLP, convolution, recurrent `scan`, dot-product attention, and layer
+  normalization match PyTorch reference outputs and pass numerical gradient
+  checks. On a 4-slot lookup sanity check, the attention witness hit **100.0%**
+  vs **64%** for a dense MLP.
+- **Optimizer witnesses** ([rules.py](../substrate/rules.py)):
+  9 optimizers expressed as ordinary tensor `Graph`s — `SGD (K=0)`,
+  `SignSGD (K=0)`, `LARS (K=0)`, `Momentum (K=1)`, `RMSProp (K=1)`,
+  `Lion (K=1)`, `Adam (K=2)`, `AdamW (K=2)`, and `LAMB (K=2)` — match PyTorch /
+  reference implementations to **`< 1e-10` in `float64`**. Compiled `adam_rule`
+  runs at **`0.86×`** the CPU wall time of `torch.optim.Adam`.
+
+### 1.2 Weight-sharing reachability (`pattern_task`, 256 examples, 10 seeds)
+
+Flat length-20 `±1` vector; detect 5-element pattern `[+1, +1, -1, +1, -1]`.
+Half of the 16 positions appear in `train`/`valid`; the other 8 are held out.
+
+| Hand-built structure | Params | Validation | Unseen positions |
+|---|---:|---:|---:|
+| Linear | 42 | 59.6% | 45.9% |
+| Dense hidden layer | 370 | 66.2% | 47.3% |
+| Four blocks, shared detector | 226 | 73.4% | 51.2% |
+| Four blocks, shared detector, max-pooled | 130 | 67.8% | 62.1% |
+| Every window, shared detector | 738 | 85.5% | 49.4% |
+| Every window, shared detector, max-pooled (`conv`) | 130 | 96.1% | **96.2%** |
+| Recurrent `scan` | 338 | 95.1% | 88.2% |
+
+**Finding:** Under scarce data (`128–256` examples), a strictly increasing
+validation path exists from flat linear to convolution. At `1,024` examples the
+unpooled detector memorizes seen positions (`99.7%` valid, chance unseen).
+
+---
+
+## 2. Weight-Sharing Rediscovery (`rediscovery-01..04.json`)
+
+**Declared criterion:** ≥ 95.0% mean unseen-position accuracy over 5 fresh
+from-scratch retrainings in at least 2 of 3 fresh seeds, beating no-selection
+controls, with sharing and pooling ablations collapsing toward chance.
+*(All four runs used the early compound-op pool including `neighbourhood` and
+legacy archive.)*
+
+| Run | Seeds | Budget / arm | Config | Archive search (unseen) | Control | Met? |
+|---|---|---:|---|---|---|---|
+| `rediscovery-01.json` | 0–2 | 2,000 | Basic MAP-Elites, 1 training/cand | 98.7%, 94.0%, 72.3% *(mean 88.3%)* | 88.7%, 49.3%, 57.6% *(mean 65.2%)* | **No (1/3)** |
+| `rediscovery-02.json` | 3–5 | 2,000 / 6,000 | 1 training vs mean of 3 trainings | 1-tr: 94.7%, 86.2%, 78.9% · 3-tr: 81.7%, 91.7%, 79.7% | — | **No (0/3)** |
+| `rediscovery-03.json` | 10–12 | 2,000 | Crossover + verification + Boltzmann `T=0.05` | 62.6%, 53.8%, 67.1% *(mean 61.2%)* | 48.6%, 56.0%, 59.1% *(mean 54.6%)* | **No (0/3)** — premature `[4,5]` lock-in |
+| **`rediscovery-04.json`** | **20–22** | **4,000** | **Two-regime archive + reliability score + crossover + compound ops** | **99.9%, 96.1%, 94.5% *(mean 96.8%)*** | **66.8%, 61.5%, 77.5% *(mean 68.6%)*** | **Yes (2/3 ≥ 95%; 3rd = 94.5%)** |
+
+- **Baselines on Seeds 20–22:** `mlp_16` `45.3%`, `conv_16` `93.1%`, `conv_32` `95.2%`.
+- **Ablations on `rediscovery-04`:**
+  - Seed 20 (99.9%, 16 nodes, 758p two-layer conv): `without_sharing` → **48.7%**, `without_pooling_projected` → **51.6%**.
+  - Seed 21 (96.1%, 33 nodes, 240p crossover multi-scale): `without_sharing` → **49.2%**, `without_pooling` → **54.2%**.
+  - Seed 22 (94.5%, 23 nodes, 1,154p multiplicative `scan`, 100% on pos 1–15 / 0% on boundary pos 0): `without_sharing` → **45.3%**, `without_pooling` → **46.8%**.
+
+---
+
+## 3. Content-Routing / Attention Rediscovery (`attention-01..02.json`)
+
+### 3.1 Attention reachability (`content_lookup_task`, 512 examples, 5 seeds)
+
+6 slots of `(6-bit ±1 key, 4-class ±1 value)` + 6-bit query.
+
+| Hand-built structure | Params | Validation (seen slots) | Unseen slots |
+|---|---:|---:|---:|
+| `linear` / `mlp_64` | 268 / 4,548 | 52.9% / 51.6% | 25.3% / 25.9% |
+| `split_sum` (pool before query) | 884 | 40.8% | 41.0% |
+| `elem_gate` (`relu(slot * query)`) | 356 | 43.1% | 45.1% |
+| `linear_attn` (`(Q @ K^T) @ V`) | 484 | 82.2% | 83.8% |
+| `relu_attn` (`relu(Q @ K^T) @ V`) | 484 | 91.2% | 91.2% |
+| `attention` (`softmax(Q @ K^T) @ V`) | 484 | 100.0% | **100.0%** |
+
+**Finding:** Clear cliff before dot-product routing (`split_sum` and `elem_gate`
+score *worse* on validation than a flat linear model), followed by a smooth
+climb once `(Q @ K^T) @ V` is reached.
+
+### 3.2 Confirmation runs (legacy `struct_bucket` + compound `bilinear` macro)
+
+- **`attention-01.json` (seeds 30–32, unseen-slot holdout, 4,000 evals/arm — Not met, 0/3):**
+  Archive hit `97.7%, 56.5%, 92.9%` validation but **`28.4%, 25.2%, 25.1%`** unseen
+  slots (control `26.2%, 23.9%, 26.1%`). **Exploit caught:** because the 3 unseen
+  slots were pure distractors on 100% of train/valid examples, evolution invented
+  ReLU attention and then learned a position mask zeroing out the 3 unseen slots.
+- **`attention-02.json` (seeds 40–42, `content_lookup_keys` — all 6 slots queried
+  equally, 32/64 binary keys strictly held out; 4,000 evals/arm — Met 3/3 under
+  legacy `struct_bucket` + compound `bilinear`):**
+
+| Seed | Archive search (min) | Control | `mlp_64` | `elem_gate` | `linear_attn` | `relu_attn` | `attention` |
+|-----:|---------------------:|--------:|---------:|------------:|--------------:|------------:|------------:|
+| 40 | **99.9%** (99.5%) | 45.8% | 40.9% | 38.9% | 80.4% | 92.2% | 100.0% |
+| 41 | **98.4%** (93.2%) | 83.2% | 37.7% | 37.9% | 71.5% | 86.9% | 99.8% |
+| 42 | **97.4%** (96.4%) | 32.5% | 40.7% | 42.2% | 83.3% | 92.6% | 100.0% |
+| Mean | **98.6%** | 53.8% | 39.8% | 39.7% | 78.4% | 90.6% | 99.9% |
+
+- **Ablations on `attention-02`:** `without_routing` dropped all three to
+  **36.7%, 39.2%, 46.7%**; `without_sharing` dropped them to **37.7%, 29.8%, 29.7%**.
+  *(Note: later Category A ablations in Section 6 showed this 3/3 reliability
+  depended strongly on both the compound `bilinear` macro and a ~30× `struct_bucket`
+  niche subsidy.)*
+
+---
+
+## 4. Sequence-Order Benchmark (`pattern_order`, `advantage-01..03.json`) — Milestone 4 Retracted
+
+3-class flat length-23 `±1` task: single pattern (`0`) vs `A before B` (`1`) vs
+`B before A` (`2`); train/valid have short gaps `≤ 3`, `held_out` tests unseen
+long gaps `≥ 4` (256 examples, 1,000 steps). Runs used the 18-op flat pool with
+compound ops (`neighbourhood`, `bilinear`) + per-genome `call` modules + legacy
+`struct_bucket`.
+
+- **`advantage-01.json` (seeds 50–52, 4,000 evals — 0/3: 66.0%, 36.7%, 45.4%):**
+  Exposed FIFO challenger starvation stranding Seed 52's 93.2% breakthrough.
+- **`advantage-02.json` (seeds 60–62, 5,000 evals, priority challengers — 1/3: 92.9%, 45.2%, 34.8%):**
+  Seed 60 evolved a **618-param Tropical (Max-Plus) Coordinate-Difference Network**
+  (**92.9%**, zero elementwise activations, zero RNN, zero attention).
+- **`advantage-03.json` (seeds 70–72, 6,000 evals, always-on 65/35 archive focus):**
+  Evolved **95.6%, 83.1% (255p), 96.2%** (**3-seed mean 91.6%**) vs control
+  **49.2%**, all 3 winners using `call` modules.
+
+### Baseline audit & Milestone 4 retraction
+
+Initially, `advantage-03` (`91.6%`) appeared to beat 10 untuned hand-built
+baselines (`conv_32_max` `65.6%`, `rnn_32` `65.5%`, `conv_index_16` `68.7%`,
+`conv_tf_32` `68.2%`, `tf_2L` `40.4%`). A subsequent fair validation-tuned
+hyperparameter sweep over PyTorch baselines on the exact same seeds `70–72`
+(256 examples, 1,000 AdamW steps) **retracted Milestone 4**:
+
+| Architecture (`pattern_order`, Seeds 70–72) | Params | Seed 70 | Seed 71 | Seed 72 | **3-Seed Mean** |
+|---|---:|---:|---:|---:|---:|
+| **Tuned PyTorch `tuned_conv_tf`** (`d=32, L=2, lr=1e-2, wd=1e-2`) | 18,115 | 90.8% | **97.0%** | 95.1% | **94.3%** |
+| **Tuned PyTorch `tuned_conv_idx`** (`d=32, lr=3e-2`) | 387 | 93.8% | 92.8% | 93.4% | **93.4%** |
+| Evolved `advantage-03` *(compound ops + legacy archive, 6k evals)* | 255–16,919 | **95.6%** | 83.1% | **96.2%** | **91.6%** |
+| Tuned PyTorch `tuned_conv_gru` (`d=64, L=2, lr=1e-2, wd=1e-2`) | 50,499 | 90.5% | 88.4% | 86.9% | 88.6% |
+| Tuned PyTorch `tuned_gru` (`d=64, L=1, lr=1e-2`, best single-paradigm) | 13,059 | 83.7% | 70.5% | 71.8% | 75.4% |
+| Untuned Graph hybrids `conv_index_16` / `conv_tf_32` | 147 / 4,099 | 71.9% / 74.7% | 65.8% / 64.6% | 68.4% / 65.4% | 68.7% / 68.2% |
+| No-selection control (`advantage-03`) | 23–324 | 42.2% | 58.6% | 46.8% | 49.2% |
+
+**Status: Milestone 4 is NOT met.** `advantage-03` beat tuned single-paradigm
+baselines (`75.4%`) but fell short of properly tuned hybrids (`93.4–94.3%`).
+
+---
+
+## 5. Evolvable Learning Rules (`rules-01..04.json`, `categoryA-rules.json`, `step45-rules.json`)
+
+Meta-trained from bare `sgd_rule(1e-2)` (`dw = -0.01 * g`) strictly on
+`pattern_task` validation loss across `convolution` and `recurrent` (250 steps),
+then evaluated zero-shot across 4 suites (5 fresh seeds `100..104`), including
+two completely unseen architectures/tasks (`attn/keys`, `conv_idx/order`):
+
+| Rule | `conv/pat` | `rnn/pat` | `attn/keys` *(unseen)* | `order` *(unseen)* | **4-Suite Mean** | **Unseen Transfer** |
+|---|---:|---:|---:|---:|---:|---:|
+| `sgd_1e-2` *(start)* | 84.2% | 51.2% | 38.0% | 51.0% | 56.1% | 44.5% |
+| `sgd_1e-1` *(best fixed SGD)* | 98.9% | 50.8% | 99.4% | 58.5% | 76.9% | 78.9% |
+| `sign_sgd_3e-3` / `rmsprop_1e-2` | 93.1% / 97.3% | 67.3% / 65.0% | 100.0% / 99.9% | 54.5% / 56.9% | 78.7% / 79.8% | 77.3% / 78.4% |
+| `momentum_1e-2` / `lion_3e-3` | 98.9% / 95.2% | 63.1% / 72.8% | 99.2% / 97.9% | 63.8% / 63.9% | 81.3% / 82.5% | 81.5% / 80.9% |
+| `adam_1e-2` / `adamw_1e-2` | 97.1% / 97.1% | **87.2%** / 86.9% | 100.0% / 100.0% | 61.2% / 60.8% | **86.4%** / 86.2% | 80.6% / 80.4% |
+| **Evolved `rules-03` Seed 96** *(0 state RAM)* | 97.4% | 73.1% | 99.9% | 62.4% | **83.2%** | **81.2%** |
+| Evolved `rules-04` Seed 110 / 112 ctrl | 99.0% / 95.7% | 64.2% / 75.7% | 99.5% / 100.0% | 59.3% / 51.2% | 80.5% / 80.6% | 79.4% / 75.6% |
+
+- **Highlights & honest limit:** Seed 96 invented a stateless **Progress-Annealed
+  Sign-to-SGD** rule (`-0.0873 * sin(tanh(g / (progress + 0.0369)))`, 0 state
+  RAM) beating Lion on 4-suite mean (`83.2% vs 82.5%`). **However, standalone
+  learning-rule evolution did NOT beat Adam (`86.4%`), and `rules-04` missed its
+  declared `rnn >= 70%` in 2/3 archive seeds criterion (`64.2%, 62.9%, 59.6%`).**
+- **Variable-state (`K=0..4`) + RMS-norm (`w_rms`, `g_rms`) rule runs:**
+  - `categoryA-rules.json` (seeds `220–222`, 800 evals): **77.3%, 78.5%, 78.5%**
+    mean4 (`98.9–99.6%` unseen attention; max RNN `57.8%`).
+  - `step45-rules.json` (age-layered, seeds `220–222`, 800 evals): **78.2%,
+    78.8%, 72.8%** mean4 (max RNN `65.2%`; Seed 222 evolved an L1 state
+    accumulator `s0 + |g + 0.1*noise|`). Stateless schedules still out-raced
+    spontaneous stateful EMA discovery at 800 evals.
+
+---
+
+## 6. Category A Un-Hardcoding, Pure-Atomic Ablations & Step 4.5 (`categoryA-*`, `ablation-*`, `step45-*`)
+
+All runs below used **4,000 candidates** (except `categoryA-v2-attention-8k` at
+8,000) to measure the true cost of removing hand-named `struct_bucket`,
+centralized bandits, discrete `WIDTHS`, and compound macros (`neighbourhood`,
+`bilinear`, `scan_wrap`):
+
+### 6.1 Weight sharing (`pattern_task`, 3 seeds each)
+
+| Run | Config | Seeds | Held-out accuracy | Mean | Finding |
+|---|---|---|---:|---:|---|
+| `ablation-legacy-pattern.json` | Legacy `struct_bucket` + bandit, 19 ops | 200–202 | 61.2%, **99.7%**, 91.9% | **84.3%** | 19-op dilution vs `rediscovery-04` (96.8%) |
+| `categoryA-pattern.json` | Op-name-free archive + `genome` policy + cont. widths | 200–202 | 45.7%, 60.6%, **100.0%** | **68.8%** | Seed 202 hit 100.0% (`width=18`, 2 `call`s) |
+| `step45-pattern.json` | + behavioral hash + age layers + lexicase + `evolve_rule` | 200–202 | **98.2%**, 58.2%, 58.7% | **71.7%** | Solved Seed 200 (`98.2%`); Seeds 201–202 flooded age strata |
+| `ablation-atomic-pattern.json` | `--atomic-only` (Cat A) | 230–232 | **74.6%**, 43.5%, 45.6% | **54.6%** | Seed 230 built shift sharing from `insert_shift` |
+| `step45-atomic-pattern.json` | `--atomic-only` (Step 4.5) | 230–232 | 60.3%, 45.3%, 58.1% | **54.6%** | Macros clearly load-bearing at 4k evals |
+
+### 6.2 Content routing (`content_lookup_keys`, 3 seeds each)
+
+| Run | Config | Seeds | Held-out accuracy | Mean | Finding |
+|---|---|---|---:|---:|---|
+| `ablation-legacy-attention.json` | Legacy `struct_bucket` + bandit, 19 ops | 250–252 | 82.3%, 77.1%, **95.9%** | **85.1%** | 19-op dilution vs `attention-02` (98.6%) |
+| `categoryA-attention.json` | Fine op-name-free archive + `genome` policy | 210–212 | **99.0%**, 43.2%, 43.7% | **62.0%** | Exposed ~30× `struct_bucket` niche subsidy (~45 VIP `matmul` cells vs 1) |
+| `categoryA-v2-attention.json` | Coarse archive + 1-per-op niches + `genome` | 250–252 | **99.2%**, 42.6%, 49.4% | **63.7%** | 1 slot for `matmul` = 1.3% parent share vs ~35% |
+| `categoryA-v2-attention-8k.json` | Same, doubled to 8,000 evals | 251–252 | 44.6%, 53.6% | **49.1%** | Proved gap wasn't simple 2× budget |
+| `step45-attention.json` | + behavioral hash + age layers + lexicase + `evolve_rule` | 250–252 | **97.2%**, **87.2%**, 46.1% | **76.8%** | **+13.1 pp**; solved Seed 251 (failed even at 8k before) |
+| `ablation-atomic-attention.json` | `--atomic-only` (no `bilinear`) | 240–242 | 0.0%, 46.4%, 48.5% | **31.6%** | Pure-atomic 0/3 before `insert_matmul` fix |
+
+---
+
+## 7. Milestone 5a: Grounded Relational Language & Unseen Vocabularies (`grounded-*.json`)
+
+### 7.1 `grounded_rel` baselines & fair learning-signal comparison (3-way disjoint combos, 1,000 steps, 5 seeds)
+
+| Model (`substrate/grounded.py`) | Params | `valid` | **`held_out`** | **`ho_rel`** | `shuf_utt` *(syntax)* | `world_only` *(leakage)* |
+|---|---:|---:|---:|---:|---:|---:|
+| Hand-built `witness_rel` (Graph witness) | 9,921 | 75.1% | **69.2%** | **70.9%** | 21.8% | 7.2% |
+| **Tuned `mm_tf_grounded`** *(Multimodal Transformer, grounded loss)* | 39,949 | 63.7% | **56.3%** | **57.8%** | 17.4% | 8.9% |
+| Hand-built `rnn_cross` | 5,985 | 61.1% | 49.4% | 52.8% | 18.2% | 12.2% |
+| **Tuned `mm_tf_next_tok_joint`** *(80% next-token + 20% action)* | 39,949 | 60.0% | **48.8%** | 54.4% | 16.9% | 7.5% |
+| Hand-built `bow_cross` (Bag-of-Words) | 1,857 | 33.8% | 30.1% | 28.7% | 28.8% | 7.6% |
+| **Tuned `mm_tf_next_tok_pre`** *(800 next-token pretrain + 200 action)* | 39,949 | 41.9% | **29.2%** | 36.0% | 14.8% | 8.5% |
+| Serialized `grounded_transformer` / `next_tok_transformer` | 19,868 | 28.1% / 22.8% | 26.3% / 22.7% | 31.8% / 25.2% | 21.8% / 20.9% | (n/a) |
+| `mlp_64` / `next_tok_gru` / `linear_start` | 144–15.5k | 17–24% | 15–19% | 15–23% | 15–17% | 12–16% |
+
+**Fair learning-signal finding:** On the exact same tuned permutation-equivariant
+`MultimodalTransformer` that actually learns the task, **grounded action loss
+(`56.3%`) outperforms joint next-token LM (`48.8%`, -7.5 pp) and next-token
+pretraining (`29.2%`, -27.1 pp)**.
+
+### 7.2 `grounded_rel` compound-op evolution (`grounded-rel-01..02.json`, 4,000 evals/arm)
+
+- **`grounded-rel-01.json` (IID 12-combo `valid`, seeds 300–302):** Seed 300
+  evolved a **230-param, 16-node, zero-nonlinearity** bilinear cross-attention
+  network hitting **91.9%** held-out (**89.9%** rel, `shuf = 24.1%`, `world = 16.3%`),
+  while Seeds 301–302 exposed IID bigram memorization (`valid = 100%`, `ho = 37–48%`).
+- **`grounded-rel-02.json` (strict 3-way disjoint combos, seeds 310–312, compound
+  `bilinear` enabled):**
+  - Selection: **78.0%, 40.5%, 85.3%** (mean **67.9%**; `ho_rel` = **75.4%, 45.3%, 83.5%**;
+    `shuf_utt` = `27.6%, 23.4%, 34.2%`; `world_only` = `14.3%, 16.0%, 10.4%`).
+    Seed 312 (306 params) used `call` + `scan` + `matmul`.
+  - No-selection control: **66.5%, 57.7%, 56.9%** (mean **60.4%**), **0/3
+    learned word-order syntax** (`ho_rel = 47.6%` vs `shuf_utt = 48.5%`).
+  - **Honest rule audit:** Fixed Adam averaged **72.4%** on these 3 winners vs
+    **67.9%** with co-evolved `Graph.rule` (`79.2 vs 78.0%`, `53.4 vs 40.5%`,
+    `84.5 vs 85.3%`) — co-evolving the rule hurt overall on `grounded-rel-02`.
+
+### 7.3 `grounded_vocab` unseen-vocabulary acquisition (`grounded-vocab-01..04.json`)
+
+Strict 3-way token disjointness (`train` `0..7`, `valid` `8..11`, `held_out`
+strictly untouched `12..15` + untouched diagonal combinations):
+
+- **Baselines (`substrate/grounded.py`):** 320-param pure-`Graph` zero-embedding
+  `witness_vocab` hits **`100.0%` valid / `100.0%` held-out** (`no_ctx = 16.5%`,
+  `no_lang = 18.6%`), while `cross_attn_emb` collapses to **`1.1%`** and
+  `next_tok_transformer` / `grounded_transformer` stay at chance (**`16.5% / 17.4%`**).
+- **`grounded-vocab-01.json` (seeds 320–322):** Seed 322 hit `96.8%` while
+  **ignoring both language inputs** — catching a subtle `ctx_obj + scene`
+  co-occurrence asymmetry! Fixing `scene` to draw strictly from the 8 isomorphic
+  un-demonstrated pairs `U` + adding `control_no_language` dropped Seed 322's
+  leaky genome from `96.8% → 0.0%` while preserving `witness_vocab` at `100.0%`.
+- **`grounded-vocab-02.json` (seeds 330–332, leakage-free, 100% scrambled):**
+  `16.9%, 17.3%, 0.0%` (0/3) — isolated the flat 2-hop induction-head plateau.
+- **`grounded-vocab-03.json` (seeds 340–342, natural fast-mapping mix + opt-in
+  aligned K/V `bilinear`, 4,000 evals/arm):** Seed 340 (1,191p) evolved a
+  zero-word-embedding 2-hop induction head hitting **`99.9%` (min `99.5%`) on
+  strictly untouched tokens `12..15`** and **`59.8%` on untouched tokens +
+  untouched diagonal combos** (`no_ctx = 11.4%`, `no_lang = 10.4%`,
+  `without_routing = 0.0%`; vs control `15.5%`); Seed 341 hit **`43.6%`** vs
+  `0.0%` control; Seed 342 stayed at `17.3%` vs `0.8%`.
+- **`grounded-vocab-04.json` (seeds 350–352, doubly-disjoint unseen tokens +
+  unseen combos on `valid`):** `15.6%, 17.8%, 15.4%` (0/3 at 4,000 evals).
+
+---
+
+## 8. Purist Pure-Atomic Audits & Frozen Replications (`frozen-*`, `budget-curve-*`)
+
+Following independent critical reviews, we switched the default operator pool to
+**Purist Option B** (removing compound `neighbourhood` and `bilinear` macros,
+verifying 28/28 pure-atomic primitive reachability) and ran **three frozen
+5-seed confirmation suites** under pre-declared numeric pass bars (`4,000`
+candidates/arm, zero code changes between runs):
+
+### 8.1 Frozen v1 — First Pure-Atomic 5-Seed Audit (`frozen-atomic-*.json`, no control arm)
+
+| Benchmark (4k evals, 5 fresh seeds) | Per-Seed Held-Out | 5-Seed Mean | Pre-Declared Bar (≥ 3/5) | Peak Pure-Atomic Discovery |
+|---|---|---:|---|---|
+| `pattern` (`400..404`) | 56.4, 53.0, **94.1**, 51.4, 58.1% | **62.6%** | **No (0/5 ≥ 95%)** | Seed 402 (416p, `94.1%`): Growing Sine Unit `h·sin(h)` + `scan` + nested `call` (`without_sharing` → 50.5%) |
+| `content_lookup_keys` (`410..414`) | 37.3, 45.1, 43.0, 45.7, 46.9% | **43.6%** | **No (0/5 ≥ 90%)** | None crossed the atomic attention cliff |
+| `pattern_order` (`420..424`) | 36.1, 44.3, 52.9, 45.0, 38.4% | **43.4%** | **No (0/5 > 94.3%)** | Below tuned hybrids (`93.4–94.3%`) |
+| `grounded_rel` (`430..434`) | 48.2, 16.8, 44.5, 35.4, **87.5%** | **46.5%** | **No (1/5 ≥ 75%)** | Seed 434 (197p, `87.5%`, `ho_rel 85.5%`, `shuf 38.3%`, `world 13.8%`) |
+
+### 8.2 Steps 1–5 Measurement-First Pure-Atomic Diagnosis (Dev Tasks Only; `grounded_rel` Held Unseen)
+
+- **Step 1 (Valley measurement on `content_lookup_keys`):** Steps `0 → 3`
+  (`split mem → proj k → split q`) are strictly downhill (`1.440 → 1.201`),
+  followed by a **1-step valley** at Step 4 (`matmul(k, q)` alone: `1.455`), then
+  a sharp drop at Step 5 (`mul(m, scores)`: `0.520`, `79.5%`) and `0.0004` (`100%`)
+  at Step 7. Residual wrapping (`k + alpha * matmul(k, q)`) erased the valley.
+- **Step 2 (Proposal & `evolve_rule` audit):** `combine` proposed **0/4,000 valid
+  `matmul`s** on `content_lookup_keys`! On `pattern` (`diag-pattern-norule.json`
+  vs `diag-pattern-withrule.json`, seeds `450–452`, 2k evals), `--no-evolve-rule`
+  (`49.2%`) and `evolve_rule=True` (`52.5%`) were essentially tied.
+- **Steps 3–4 (Pure-atomic `insert_matmul` + lean residuals + horizontal `call`
+  transfer, dev runs):** Unlocked pure-atomic dev breakthroughs — `dev-step34-pattern`
+  Seed 480 hit **`99.4%` (`min 97.1%`) with 15 parameters**, and
+  `dev-step34-attention` Seed 492 assembled 3-head 2-step attention from two
+  separate `insert_matmul` edits hitting **`94.7%` (`min 94.1%`) with 126
+  parameters** (`without_sharing` → `31.8%`).
+- **Step 5 (4k → 16k budget curve on `content_lookup_keys`,
+  `budget-curve-attention-16k.json`, seeds `500–502`):** Seed 501 hit **`99.2%`
+  before 4k** (elementwise-gated non-`matmul` routing), while Seeds 500 & 502
+  stayed trapped at `47.7% / 45.1%` for 12,000 more evaluations — proving
+  **archive basin entrenchment**, not simple 4× rarity.
+
+### 8.3 Frozen v2 — Pure-Atomic Defaults With Matching Control Arms (`frozen-v2-*.json`)
+
+| Benchmark (5 fresh seeds, 4k/arm) | Selection Mean *(per seed)* | Control Mean *(per seed)* | Pass Bar (≥ 3/5 & sel > ctrl) |
+|---|---:|---:|---|
+| `pattern` (`510..514`, dev) | **56.0%** *(50.7, 54.8, 73.0, 49.6, 51.8%)* | **53.4%** *(52.6, 52.5, 55.5, 55.5, 51.1%)* | **No (0/5)** |
+| `content_lookup_keys` (`520..524`, dev) | **43.9%** *(45.2, 37.9, 45.0, 45.0, 46.3%)* | **42.9%** *(47.6, 46.4, 42.9, 30.2, 47.2%)* | **No (0/5)** |
+| `grounded_rel` (`530..534`, UNSEEN) | **56.2%** *(61.2, 37.7, **79.8**, 44.2, 58.4%)* | **66.8%** *(58.4, **82.8**, 63.6, 64.0, 65.2%)* | **No (1/5; LOST to control by -10.6 pp)** |
+
+**Critical diagnosis from Frozen v2:** Adding control arms exposed both **archive
+basin entrenchment** (static archive locked onto 38-node local optima while
+random drift kept sampling shallow graphs near `start`) and **unbounded CE logit
+inflation** (a 92.4%-unseen-accuracy RNN scored raw validation CE `1.019` — worse
+than `start`'s `0.748` — and was discarded by selection!).
+
+### 8.4 Frozen v3 — True ALPS MAP-Elites + Strictly Proper Brier Score + Vector-`h0` `scan_wrap` (`frozen-v3-*.json`)
+
+`grounded_rel` remained strictly unseen during all ALPS/Brier development:
+
+| Benchmark (5 fresh seeds, 4k/arm) | Selection Mean *(per seed)* | Control Mean *(per seed)* | Delta vs v2 | Pass Bar (≥ 3/5 & sel > ctrl) |
+|---|---:|---:|---|---|
+| `pattern` (`640..644`, dev) | **57.7%** *(55.0, 55.1, **76.1**, 51.7, 50.4%)* | **51.8%** *(60.0, 54.4, 42.7, 59.3, 42.4%)* | `+1.7 pp` (**+5.9 pp** > ctrl) | **No (0/5 ≥ 95%)** |
+| `content_lookup_keys` (`650..654`, dev) | **53.3%** *(**83.8**, 40.8, 48.8, 47.9, 45.2%)* | **44.9%** *(46.0, 41.3, 45.3, 46.2, 45.8%)* | `+9.4 pp` (**+8.4 pp** > ctrl) | **No (0/5 ≥ 90%; peak 83.8% w/ `without_routing` 37.2%)** |
+| `grounded_rel` (`660..664`, UNSEEN) | **66.9%** *(**79.7**, **82.8**, 70.7, 43.9, 57.4%)* | **70.4%** *(**81.1**, 67.1, 64.9, 64.7, 74.2%)* | **`+10.7 pp`** (**+10.6 pp** > tuned 40k `mm_tf_grounded`!) | **No (2/5 vs 3/5; ctrl +3.5 pp overall, but sel > ctrl on rel 66.9 vs 62.3% & syntax +27.8 vs +19.6 pp)** |
+
+- **Rule check in Frozen v3:** Co-evolving `Graph.rule` stopped dragging down
+  accuracy, slightly edging fixed PyTorch Adam on all three benchmarks within
+  noise (`57.7 vs 56.9%`, `53.3 vs 52.7%`, `66.9 vs 66.5%`).
+
+### 8.5 Frozen v4 — Equal-Step-Budget Multi-Fidelity Screening (`screen_steps = 250`) & Cross-Task Exaptation (`frozen-v4-*.json`)
+
+**Pre-declared before running (code frozen, zero edits between runs):**
+- Exact same pure-atomic defaults (`allow_compound=False`, 18 atomic ops +
+  `mutate_rule`, True ALPS MAP-Elites + viable behavioral novelty, strictly
+  proper Brier score, `evolve_rule=True`).
+- **Equal gradient-step budget:** `4,000,000` total gradient steps per arm
+  (`candidates = 4000, steps = 1000, screen_steps = 250`), allowing ~14,500–15,700
+  screened pure-atomic candidates + full `1,000`-step × 5 from-scratch finalist
+  verification for **both** selection and matching no-selection control arms.
+- **Cross-task exaptation A/B on strictly unseen `grounded_rel`:** After
+  completing `frozen-v4-pattern.json` and `frozen-v4-attention.json`,
+  `harvest_library()` deterministically extracts all unique non-trivial `Body`
+  modules from their `selection=True` winners (zero human curation, topology
+  only) into `runs/frozen-v4-dev-library.json`, then tests zero-shot transfer
+  on unseen `grounded_rel` (`seeds 720..724`) against empty-library selection
+  and empty-library no-selection controls at the exact same step budget.
+
+| Benchmark (5 fresh seeds, 4M steps/arm) | Fresh Seeds | Pre-Declared Pass Bar (≥ 3/5 selection seeds AND selection mean > control mean) |
+|---|---|---|
+| `pattern` (`runs/frozen-v4-pattern.json`) | `700..704` | Mean unseen-position accuracy **≥ 95.0%** with sharing/pooling ablations collapsing toward chance |
+| `content_lookup_keys` (`runs/frozen-v4-attention.json`) | `710..714` | Mean unseen-key accuracy **≥ 90.0%** with routing/sharing ablations collapsing toward chance |
+| `grounded_rel` empty lib (`runs/frozen-v4-grounded.json`) *(UNSEEN)* | `720..724` | Mean held-out **≥ 75.0%** AND relational-only **≥ 70.0%** AND syntax drop `ho_rel - shuf_utt ≥ 30 pp` AND `world_only ≤ 22%` |
+| `grounded_rel` dev-harvested lib (`runs/frozen-v4-grounded-lib.json`) *(UNSEEN A/B)* | `720..724` | Same 4-part bar; also compared directly against empty-library selection on the exact same seeds |
+
+- **Bug caught on `frozen-v4-pattern.json` (seeds `700..704`, recorded as failed diagnostic run):**
+  Selection scored `45.8%, 52.9%, 49.2%, 56.0%, 50.0%` (mean `50.8%` vs control
+  `54.7%`), exposing two bugs: (1) `evaluate()` ignored `math.nan` returned by
+  `train()` on broken mutated rules, evaluating unmodified `inherit_scale=1.0`
+  parent weights as if they trained cleanly (`s704` got `screen_loss=0.104` on a
+  `NaN` rule!), and (2) mid-search full-step verification didn't overwrite stale
+  `screen_loss`, letting inherited frauds stay #1 in `hall_of_fame`.
+- **Clean Frozen v4b pre-declaration (after fixing both bugs, brand-new fresh
+  seeds, zero edits between runs):**
+  - `pattern`: `runs/frozen-v4b-pattern.json` (`seeds 730..734`)
+  - `content_lookup_keys`: `runs/frozen-v4b-attention.json` (`seeds 740..744`)
+  - `grounded_rel` (UNSEEN, empty lib vs. dev-harvested lib `runs/frozen-v4b-dev-library.json`):
+    `runs/frozen-v4b-grounded.json` and `runs/frozen-v4b-grounded-lib.json` (`seeds 750..754`)
+  - Same exact `4,000,000` gradient-step budget per arm (`screen_steps = 250`,
+    ~13,050–15,760 screened candidates + full `1,000`-step × 5 verification) and
+    same pre-declared pass bars.
+
+#### Frozen v4b results (exact 5-seed confirmation & matching control arms)
+
+| Benchmark (5 fresh seeds, 4M steps/arm) | Selection Mean *(per seed)* | Control Mean *(per seed)* | With Default Adam *(sel mean)* | Pass Bar (≥ 3/5 & sel > ctrl) |
+|---|---:|---:|---:|---|
+| `pattern` (`730..734`, dev) | **54.0%** *(52.7, 51.2, 52.1, 64.6, 49.3%)* | **55.7%** *(53.3, 61.6, 53.6, 60.4, 49.8%)* | 56.7% | **No (0/5 ≥ 95%; -1.7 pp vs ctrl)** |
+| `content_lookup_keys` (`740..744`, dev) | **61.1%** *(44.4, 47.5, 44.4, **74.8**, **94.4%**)* | **45.0%** *(43.2, 49.3, 44.7, 45.3, 42.6%)* | 63.1% | **No (1/5 ≥ 90%; +16.1 pp > ctrl; peak 94.4% min 88.7%)** |
+| `grounded_rel` empty lib (`750..754`, UNSEEN) | **61.1%** *(**89.7**, 17.7, **99.9**, **80.1**, 18.0%)* | **78.9%** *(**86.6**, **84.5**, 66.7, 67.1, **89.5%**)* | **81.1%** | **No (3/5 individual strict passes, but sel mean -17.8 pp < ctrl due to 2 dead-rule parasites)** |
+| `grounded_rel` dev lib (`750..754`, UNSEEN A/B) | **58.4%** *(14.4, **99.4**, 14.8, 72.2, **91.1%**)* | *(shared empty-lib ctrl: 78.9%)* | **85.5%** | **No (2/5 strict passes; null library transfer; 5/5 architectures hit 74.6–99.4% w/ Adam)** |
+
+#### Full `grounded_rel` syntax & leakage diagnostics (3 fresh trainings per winner)
+
+| Arm (`seeds 750..754`) | `held_out` | `ho_rel` | `shuf_utt` | Syntax drop (`rel - shuf`) | `world_only` | Individual strict passes (`ho ≥ 75%, rel ≥ 70%, drop ≥ 30 pp, wo ≤ 22%`) |
+|---|---:|---:|---:|---:|---:|---|
+| Empty-lib Selection | 61.6% | 61.2% | 30.4% | **+30.8 pp** | 18.9% | **3/5** (Seeds 750, **752 [100.0% rel]**, 753) |
+| Empty-lib Control (`sel=False`) | **75.6%** | **70.1%** | 43.4% | +26.7 pp | 18.0% | **3/5** (Seeds 750, 751, 754) |
+| Dev-harvested Library Selection | 60.8% | 60.8% | 30.1% | **+30.7 pp** | 17.2% | **2/5** (Seeds **751 [99.2% rel]**, **754 [88.6% rel]**) |
+
+#### Three critical scientific findings from Frozen v4b
+
+1. **Lamarckian dead-rule parasites explain 100% of the `grounded_rel` selection
+   collapse (4/10 seeds):** Every single collapsed selection seed — `751`
+   (`17.7% → 65.5%` Adam), `754` (`18.0% → 70.1%` Adam), `750-lib`
+   (`14.4% → 82.7%` Adam), and `752-lib` (`14.8% → 91.1%` Adam) — had
+   `inherit_scale = 1.00`, ended in a burst of `mutate_rule` edits that dropped
+   optimizer states (`r_st = 0` or `1`) or shrank step sizes ~100×, survived the
+   250-step screen *without `NaN`-ing* by coasting on already-converged parent
+   weights, and flooded all 5 Hall-of-Fame slots with near-identical clones that
+   failed from-scratch verification. Evaluated with default Adam, the exact same
+   evolved architectures averaged **81.1%** (empty lib) and **85.5%** (dev lib;
+   5/5 between `74.6%` and `99.4%`, +29.2 pp above the tuned 40k-param
+   `MultimodalTransformer`!). Notice that `selection=False` never suffered this
+   because random walks don't select for `inherit_scale = 1.0`.
+2. **Cross-task zero-shot `call` library transfer was a clean null result:**
+   `harvest_library()` extracted 16 unique `Body` modules from `frozen-v4b-pattern`
+   and `frozen-v4b-attention` (4 of which had nested sibling-body references and
+   were safely rejected by `check()`). None of the 5 `frozen-v4b-grounded-lib`
+   winners actually retained a non-trivial dev-library module (only matching
+   trivial `add(in0, in1)` from `scan_wrap`), largely because the harvested 1D
+   pattern/flat-attention modules didn't match `grounded_rel`'s 2D `(4, 12)` and
+   `(6, 10)` tensor ranks.
+3. **Pure-atomic multi-fidelity evolution unlocked major architectural & rule
+   breakthroughs:**
+   - **`attention` (`+16.1 pp` over control, `+7.8 pp` over Frozen v3):**
+     Seed 744 hit **`94.4%` (`min 88.7%`)** with a pure-atomic additive
+     DeepSets/Bahdanau MLP (`without_pooling → 33.6%`, `without_sharing → 37.3%`,
+     zero `matmul`), and Seed 743 hit `74.8%` (`84.7%` w/ Adam; finalist `#11888`
+     reached `95.5%`).
+   - **Unseen `grounded_rel` Seed 752 (empty lib):** **332 params, 19 nodes,
+     `99.9%` (`min 99.9%`) held-out / `100.0%` relational-only (`+59.6 pp`
+     syntax drop, `19.8%` world-only)** — independently discovered a **residual
+     MLP-Mixer** word-order block (`permute → linear_4 → permute`), a **second-order
+     utterance outer-product** `matmul(H^T, U)` of shape `(10, 12)`, and a
+     **12-head permutation-equivariant scene grounding `matmul`**.
+   - **Unseen `grounded_rel` Seed 751 (dev lib):** **960 params, 21 nodes,
+     `99.4%` (`min 98.9%`) held-out / `99.2%` relational-only (`+57.9 pp` syntax
+     drop, `19.2%` world-only)** — independently discovered a **Level-2 Path
+     Signature** (`cumsum` prefix `scan` + causal outer-product
+     `matmul(cumsum(U)^T, U)`) + `sin` + 4-head scene `matmul`, trained by an
+     evolved **zero-memory warmed-up SignSGD** (`lr(t) ≈ 0.0316 * sqrt(1 - 0.999^t)`)
+     that **beat PyTorch Adam by +11.3 pp (`99.4%` vs `88.1%`)**.
+
+### 8.6 Frozen v5 — Anti-Parasite Fresh-Init on Rule Edits + Topology-Deduplicated Finalists (`frozen-v5-*.json`)
+
+**Pre-declared before results (code frozen, zero edits between runs):**
+- Exact same pure-atomic defaults and `4,000,000` gradient-step budget per arm
+  (`screen_steps = 250`, full `1,000`-step × 5 from-scratch verification,
+  matching no-selection control arms), plus two domain-agnostic anti-parasite
+  fixes: (1) any child whose learning rule differs from its weight-donor parent
+  (`_rule_sig` mismatch, including constant/LR tweaks and rule crossovers) is
+  forced to evaluate from scratch (`parent_params = None`), and (2) `hall_of_fame`,
+  mid-search verification, and final `finalist_ids` are deduplicated by
+  architecture topology (`_topo_sig`) so clones of a single lineage cannot crowd
+  out distinct architectures.
+- Brand-new fresh seeds & same pre-declared pass bars (`≥ 3/5` selection seeds
+  passing AND selection mean > control mean):
+  - `grounded_rel` (`runs/frozen-v5-grounded.json`, `seeds 820..824`, `examples=1024`)
+  - `content_lookup_keys` (`runs/frozen-v5-attention.json`, `seeds 810..814`, `examples=512`)
+  - `pattern` (`runs/frozen-v5-pattern.json`, `seeds 800..804`, `examples=128`)
+
+#### Frozen v5 results (exact 5-seed confirmation & matching control arms)
+
+| Benchmark (5 fresh seeds, 4M steps/arm) | Selection Mean *(per seed)* | Control Mean *(per seed)* | Sel w/ Default Adam | Pass Bar (`≥ 3/5` & `sel > ctrl`) |
+|---|---:|---:|---:|---|
+| **`grounded_rel`** (`820..824`, UNSEEN) | **81.5%** *(**77.0, 78.2, 90.0, 76.9, 85.5%**)* | **70.2%** *(64.9, 64.4, 63.4, **89.4**, 68.7%)* | 81.6% | **PASS (5/5 strict vs 1/5 ctrl; +11.3 pp overall, +20.3 pp rel-only, +37.3 pp syntax drop!)** |
+| **`content_lookup_keys`** (`810..814`) | **72.5%** *(**91.0, 98.9**, 47.5, **99.1**, 26.3%)* | **44.9%** *(44.4, 47.1, 47.3, 42.7, 43.2%)* | 72.6% | **PASS (3/5 ≥ 90% vs 0/5 ctrl; +27.6 pp > ctrl; all 3 ablations collapse to 34–40%)** |
+| `pattern` (`800..804`) | **52.9%** *(48.6, 51.1, 52.9, 47.6, 64.2%)* | **52.7%** *(55.8, 43.5, 58.2, 42.6, 63.2%)* | 52.6% | **No (0/5 ≥ 95%; +0.2 pp vs ctrl — IID `valid` split rewards dense non-sharing memorizers)** |
+
+#### Full Frozen v5 `grounded_rel` syntax & leakage diagnostics (3 fresh trainings per winner)
+
+| Arm (`seeds 820..824`) | Conf `held_out` | `ho_rel` | `shuf_utt` | Syntax drop (`rel - shuf`) | `world_only` | Strict 4-part passes (`ho ≥ 75%, rel ≥ 70%, drop ≥ 30 pp, wo ≤ 22%`) |
+|---|---:|---:|---:|---:|---:|---|
+| **Selection (`sel=True`)** | **81.5%** | **80.0%** | **32.8%** | **+47.2 pp** *(all +40.2 to +61.8 pp)* | **14.8%** *(all ≤ 19.3%)* | **5 / 5** (Seeds `820..824`; median 162 params!) |
+| Control (`sel=False`) | 70.2% | 59.7% | 49.8% | +9.9 pp *(4/5 bag-of-words)* | 17.8% | 1 / 5 (Seed `823` only) |
+
+#### Key findings from Frozen v5
+
+1. **100% elimination of Lamarckian dead-rule parasites:** Across all 15
+   selection seeds, evolved learning rules matched PyTorch Adam within 0.1–0.3 pp
+   (`81.5 vs 81.6%`, `72.5 vs 72.6%`, `52.9 vs 52.6%`) with **0/15** dead-rule
+   collapses (vs 4/10 on `grounded_rel` in Frozen v4b).
+2. **First pure-atomic reliability clears on BOTH grounded relational language
+   (`5/5`) and content-based attention (`3/5`):**
+   - On `grounded_rel`, pure-atomic evolution (zero `bilinear`, zero
+     `neighbourhood`, zero op-named niches) averaged **81.5%** (`+25.2 pp` above
+     our tuned 39,949-parameter `MultimodalTransformer` at `56.3%` and `+12.3 pp`
+     above our hand-built 9,921-parameter `witness_rel` at `69.2%`), with a
+     median of **162 parameters** (247× smaller than the Transformer) and a
+     **+37.3 pp** syntax-drop advantage over random-walk controls.
+   - On `content_lookup_keys`, pure-atomic evolution cleared **3/5 ≥ 90%**
+     (`+27.6 pp` over control), discovering two clean zero-softmax mechanisms:
+     **Seed 813 (`99.1%`, min `97.5%`, 16 nodes, 224 params)** — **Tropical
+     (Max-Plus) Attention** `max_i (W m_i + β(m_i · q))` (`without_routing → 35.7%`,
+     `without_sharing → 35.6%`) — and **Seed 811 (`98.9%`, min `98.6%`, zero
+     `matmul`)** — **Piecewise-Linear L1 Hard-Max Routing** using `|K + Q|` and
+     `|K + Q| - (K + Q) = 2·ReLU(-(K + Q))` (`without_sharing → 34.6%`).
+3. **Honest remaining gap (`pattern` = 0/5):** Unlike `content_lookup_keys`
+   (unseen keys in `valid`) and `grounded_rel` (unseen combos in `valid`),
+   `pattern`'s `valid` split uses positions `1..13` (IID with `train`), allowing
+   dense non-sharing MLPs to lower `valid_loss` to `0.168` without discovering
+   multi-step pure-atomic shift windows.
+
+
+

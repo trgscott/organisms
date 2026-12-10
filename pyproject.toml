@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "organisms"
+version = "0.1.0"
+description = "Evolving neural network structures from generic parts"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = ["numpy", "torch"]
+
+[tool.setuptools]
+packages = ["substrate", "examples"]
+
+[tool.setuptools.package-data]
+examples = ["*.html"]

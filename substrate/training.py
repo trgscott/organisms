@@ -1,0 +1,211 @@
+"""Gradient training of a graph genome's parameters, with default Adam or an evolvable rule Graph."""
+from __future__ import annotations
+
+import math
+from typing import Callable
+
+import torch
+
+from substrate.graph import (
+    RULE_BASE_INPUTS, Graph, compile_graph, inherit_params, init_params,
+)
+
+
+def _as_inputs(x: torch.Tensor | list[torch.Tensor] | tuple[torch.Tensor, ...]) -> list[torch.Tensor]:
+    return list(x) if isinstance(x, (list, tuple)) else [x]
+
+
+def _default_loss(outputs: list[torch.Tensor], targets: torch.Tensor) -> torch.Tensor:
+    return torch.nn.functional.cross_entropy(outputs[0].expand(len(targets), -1), targets)
+
+
+def _rule_uses_rms(rule: Graph) -> tuple[bool, bool]:
+    ins = {n.attrs["index"] for n in rule.nodes if n.op == "input"}
+    for body in rule.bodies.values():
+        ins.update(n.attrs["index"] for n in body.nodes if n.op == "input")
+    return (4 in ins), (5 in ins)
+
+
+def _per_tensor_rms(tensors: list[torch.Tensor], sizes: list[int], dtype: torch.dtype) -> torch.Tensor:
+    parts = [torch.full((sz,), math.sqrt(float((t * t).mean().item())), dtype=dtype)
+             for t, sz in zip(tensors, sizes)]
+    return torch.cat(parts).unsqueeze(1)
+
+
+def train(graph: Graph, x: torch.Tensor | list[torch.Tensor] | tuple[torch.Tensor, ...],
+          y: torch.Tensor, *, steps: int, lr: float = 1e-2, batch: int = 64, seed: int = 0,
+          params: dict[str, torch.Tensor] | None = None,
+          parent_params: dict[str, torch.Tensor] | None = None,
+          rule: Graph | None = None,
+          loss_fn: Callable[[list[torch.Tensor], torch.Tensor], torch.Tensor] | None = None,
+          early_stop: bool = False):
+    """Train parameters on `loss_fn` (default: cross entropy on output 0).
+
+    Uses `rule` if explicitly passed, else `graph.rule` if attached to the genome,
+    else PyTorch Adam (`lr`). A `Graph` rule takes `(w, g, step, progress, w_rms, g_rms, *states)`
+    and returns `(dw, *next_states)` for any `K >= 0` state slots.
+    """
+    generator = torch.Generator().manual_seed(seed)
+    xs = _as_inputs(x)
+    n_examples = len(y)
+    objective = _default_loss if loss_fn is None else loss_fn
+    if params is None:
+        params = inherit_params(graph, parent_params, generator)
+    active_rule = rule if rule is not None else graph.rule
+    plist = list(params.values())
+    optimizer = None
+    run_rule = None
+    rule_params: dict[str, torch.Tensor] = {}
+    shapes: list[tuple[int, ...]] = []
+    sizes: list[int] = []
+    total_p = 0
+    s_bufs: list[torch.Tensor] = []
+    use_w_rms = use_g_rms = False
+    zeros_rms: torch.Tensor | None = None
+    if plist:
+        if active_rule is None:
+            optimizer = torch.optim.Adam(plist, lr=lr)
+        else:
+            run_rule = compile_graph(active_rule)
+            dtype = plist[0].dtype
+            rule_params = init_params(active_rule, torch.Generator().manual_seed(0), dtype=dtype)
+            shapes = [tuple(p.shape) for p in plist]
+            sizes = [p.numel() for p in plist]
+            total_p = sum(sizes)
+            n_states = len(active_rule.input_shapes) - RULE_BASE_INPUTS
+            s_bufs = [torch.zeros(total_p, 1, dtype=dtype) for _ in range(n_states)]
+            use_w_rms, use_g_rms = _rule_uses_rms(active_rule)
+            zeros_rms = torch.zeros(1, 1, dtype=dtype)
+
+    run = compile_graph(graph)
+    last_loss = math.nan
+    check_step = min(steps // 4, 250) if (early_stop and loss_fn is None and steps >= 400) else -1
+    min_loss = math.inf
+    recent: list[float] = []
+    for step in range(steps):
+        chosen = torch.randint(n_examples, (batch,), generator=generator)
+        batch_xs = [t[chosen] for t in xs]
+        outputs = run(params, batch_xs, generator)
+        value = objective(outputs, y[chosen])
+        last_loss = float(value.detach())
+        if not math.isfinite(last_loss):
+            return params, math.nan
+        # A graph whose output ignores every parameter has nothing to learn.
+        if (optimizer is None and run_rule is None) or not value.requires_grad:
+            if early_stop:
+                return params, last_loss
+            continue
+        if optimizer is not None:
+            optimizer.zero_grad(set_to_none=True)
+            value.backward()
+            optimizer.step()
+        else:
+            for p in plist:
+                p.grad = None
+            value.backward()
+            with torch.no_grad():
+                w_list = [p.detach() for p in plist]
+                g_list = [p.grad if p.grad is not None else torch.zeros_like(p) for p in plist]
+                flat_w = torch.cat([t.reshape(-1) for t in w_list]).unsqueeze(1)
+                flat_g = torch.cat([t.reshape(-1) for t in g_list]).unsqueeze(1)
+                dtype = flat_w.dtype
+                t_t = torch.tensor([[float(step + 1)]], dtype=dtype)
+                prog_t = torch.tensor([[float(step + 1) / float(max(steps, 1))]], dtype=dtype)
+                w_rms = _per_tensor_rms(w_list, sizes, dtype) if use_w_rms else zeros_rms
+                g_rms = _per_tensor_rms(g_list, sizes, dtype) if use_g_rms else zeros_rms
+                rule_outs = run_rule(rule_params, [flat_w, flat_g, t_t, prog_t, w_rms, g_rms, *s_bufs],
+                                     generator)
+                if any(not torch.isfinite(o).all() for o in rule_outs):
+                    return params, math.nan
+                dw_flat = rule_outs[0].expand(total_p, 1).squeeze(1)
+                s_bufs = [o.expand(total_p, 1) for o in rule_outs[1:]]
+                off = 0
+                for p, sz, sh in zip(plist, sizes, shapes):
+                    p.add_(dw_flat[off:off + sz].reshape(sh))
+                    off += sz
+        if check_step > 0:
+            if last_loss < min_loss:
+                min_loss = last_loss
+            if step >= check_step - 20:
+                recent.append(last_loss)
+            if step == check_step:
+                chance = math.log(max(outputs[0].shape[-1], 2))
+                if (sum(recent) / len(recent)) >= 0.99 * chance and min_loss >= 0.97 * chance:
+                    return params, last_loss
+                recent.clear()
+    return params, last_loss
+
+
+def loss(graph: Graph, params: dict[str, torch.Tensor],
+         x: torch.Tensor | list[torch.Tensor] | tuple[torch.Tensor, ...],
+         y: torch.Tensor, seed: int = 0,
+         loss_fn: Callable[[list[torch.Tensor], torch.Tensor], torch.Tensor] | None = None) -> float:
+    """Mean objective loss (default: cross entropy); a non-finite value is reported as 1e9."""
+    xs = _as_inputs(x)
+    objective = _default_loss if loss_fn is None else loss_fn
+    run = compile_graph(graph)
+    with torch.no_grad():
+        outputs = run(params, xs, torch.Generator().manual_seed(seed))
+        value = float(objective(outputs, y))
+    return value if math.isfinite(value) else 1e9
+
+
+def bounded_loss(graph: Graph, params: dict[str, torch.Tensor],
+                 x: torch.Tensor | list[torch.Tensor] | tuple[torch.Tensor, ...],
+                 y: torch.Tensor, seed: int = 0,
+                 loss_fn: Callable[[list[torch.Tensor], torch.Tensor], torch.Tensor] | None = None) -> float:
+    """Strictly proper, bounded validation score for selection (`[0, 1]` Brier score for
+    classification; objective `loss_fn` otherwise). Unlike unbounded cross-entropy, Brier
+    score is uniquely minimized by true calibrated probabilities (cannot reward class
+    collapse) while preventing overconfident logit outliers from discarding 85-90%-accurate
+    expressive stepping stones in favor of underfitting chance models."""
+    if loss_fn is not None:
+        return loss(graph, params, x, y, seed=seed, loss_fn=loss_fn)
+    xs = _as_inputs(x)
+    n = len(y)
+    run = compile_graph(graph)
+    with torch.no_grad():
+        logits = run(params, xs, torch.Generator().manual_seed(seed))[0].expand(n, -1)
+        if not torch.isfinite(logits).all():
+            return 1e9
+        probs = torch.nn.functional.softmax(logits, dim=-1)
+        oh = torch.nn.functional.one_hot(y, num_classes=logits.shape[-1]).to(probs.dtype)
+        val = float(0.5 * ((probs - oh) ** 2).sum(-1).mean())
+    return val if math.isfinite(val) else 1e9
+
+
+def example_losses(graph: Graph, params: dict[str, torch.Tensor],
+                   x: torch.Tensor | list[torch.Tensor] | tuple[torch.Tensor, ...],
+                   y: torch.Tensor, *, limit: int = 64, seed: int = 0,
+                   loss_fn: Callable[[list[torch.Tensor], torch.Tensor], torch.Tensor] | None = None) -> list[float]:
+    """Per-example validation losses on up to `limit` examples for op-name-free behavioral niching."""
+    xs = _as_inputs(x)
+    n = min(len(y), limit)
+    sub_xs = [t[:n] for t in xs]
+    sub_y = y[:n]
+    run = compile_graph(graph)
+    with torch.no_grad():
+        outputs = run(params, sub_xs, torch.Generator().manual_seed(seed))
+        if loss_fn is None:
+            logits = outputs[0].expand(n, -1)
+            if not torch.isfinite(logits).all():
+                return [1e9] * n
+            per = torch.nn.functional.cross_entropy(logits, sub_y, reduction="none")
+            return [float(v) if math.isfinite(float(v)) else 1e9 for v in per.tolist()]
+        vals: list[float] = []
+        for i in range(n):
+            v = float(loss_fn([o[i:i + 1] for o in outputs], sub_y[i:i + 1]))
+            vals.append(v if math.isfinite(v) else 1e9)
+        return vals
+
+
+def accuracy(graph: Graph, params: dict[str, torch.Tensor],
+             x: torch.Tensor | list[torch.Tensor] | tuple[torch.Tensor, ...],
+             y: torch.Tensor, seed: int = 0) -> float:
+    xs = _as_inputs(x)
+    run = compile_graph(graph)
+    with torch.no_grad():
+        logits = run(params, xs, torch.Generator().manual_seed(seed))[0]
+    if not torch.isfinite(logits).all():
+        return 0.0
+    return float((logits.argmax(-1) == y).float().mean())
