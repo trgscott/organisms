@@ -51,20 +51,22 @@ Active development lives in [substrate/](substrate/):
 - **Expressiveness is verified:** All 5 canonical architecture families and 9
   textbook optimizers (including `AdamW`, `Lion`, `LARS`, and `LAMB`) are
   hand-built as witnesses from the same 28 primitives and verified to `< 1e-10`.
-- **Pure-atomic reliability clears on grounded language & attention (`pattern` still open):**
+- **Pure-atomic reliability clears on 5a grounded language & attention; Milestone 5b underway:**
   In Frozen v5 (pure-atomic defaults, zero macros, zero op-named niches, equal
-  4M-step budget with matching control arms), evolution cleared **`5/5` strict
+  4M-step budget with matching controls), evolution cleared **`5/5` strict
   passes on unseen `grounded_rel`** (**81.5%** vs **70.2%** control, **+47.2 pp**
   vs **+9.9 pp** syntax drop, median **162 parameters** — 247× smaller and
   +25.2 pp higher than our tuned 40k-parameter `MultimodalTransformer`) and
   **`3/5 ≥ 90%` on content-based attention** (**72.5%** vs **44.9%** control,
-  discovering 16-node **Tropical Max-Plus Attention** at `99.1%` and zero-`matmul`
-  L1 hard-max routing at `98.9%`). Pure-atomic `pattern` weight sharing remains
-  unsolved (`0/5`, `52.9%` vs `52.7%` control) due to IID validation rewarding
-  dense memorizers. Notable individual discoveries also include a 15-parameter
-  shift-scan detector (`99.4%`), spontaneous Growing Sine Units (`h · sin h`),
-  zero-memory warmed-up SignSGD (+11.3 pp over Adam), and a 332-parameter
-  MLP-Mixer + second-order outer-product grounder (`99.9%`).
+  discovering 16-node **Tropical Max-Plus Attention** at `99.1%`). In
+  **Milestone 5b** (same frozen search untouched), pure-atomic multi-output
+  evolution on 2-turn state-changing interactive repair (`grounded_dialogue`)
+  beat both controls (**65.3%** vs **44.9%**, `+43.0 pp` vs `+8.3 pp` memory
+  drop) and a 40k `MultiTurnTransformer` (`55.8%`), discovering an 836-param
+  **Bayesian Belief-State Filter** (`93.3%`, `91.0%` repair-only), while
+  communicative language production (`grounded_prod`) produced a 100%-grammatical
+  relational speaker (`59.0%` with zero target text) though 5-seed reliability
+  (`34.8%` vs `35.3%` ctrl) and IID-validated `pattern` (`0/5`) remain open.
 
 Explore the full documentation:
 

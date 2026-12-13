@@ -31,6 +31,8 @@ Two tasks share one perceptual `SceneWorld`:
 """
 from __future__ import annotations
 
+import math
+
 import torch
 
 
@@ -457,3 +459,430 @@ def serialize_grounded_vocab_tokens(ctx_utt: torch.Tensor, ctx_obj: torch.Tensor
     seq[:, pos + 2] = SEP_ACT
     seq[:, pos + 3] = targets + 24
     return seq, 34
+
+
+# =============================================================================
+# Milestone 5b-1: Grounded Relational Production (`grounded_prod_task`)
+# =============================================================================
+
+DIALOGUE_STATE_DIM = 8
+PROD_LISTENER_BETA = 10.0
+
+
+def grounded_prod_listener_scores(utt_probs: torch.Tensor, scenes: torch.Tensor) -> torch.Tensor:
+    """Exact differentiable semantic grounded listener for the 4-token relational language.
+
+    Inputs:
+      - `utt_probs`: `(B, 4, 12)` token distributions (soft softmax during training; exact
+        hard one-hot `argmax` tokens during validation/held-out evaluation).
+      - `scenes`:    `(B, 6, 10)` perceived object features (`4 color + 4 shape + x + y`).
+
+    Grammar (exact same 12-token vocabulary as `grounded_rel`):
+      1. Compositional attribute utterance `[PICK, C, S, PAD]`
+      2. Order-sensitive relational utterance `[ATTR_t, LEFT_OF/RIGHT_OF, C_ref, S_ref]`
+
+    Returns per-object semantic satisfaction scores in `[0, 1]` of shape `(B, 6)`.
+    """
+    obj_c = (scenes[..., :N_COLORS] > 0.0).to(utt_probs.dtype)           # (B, 6, 4)
+    obj_s = (scenes[..., N_COLORS:N_COLORS + N_SHAPES] > 0.0).to(utt_probs.dtype)  # (B, 6, 4)
+    obj_attr = torch.cat([obj_c, obj_s], dim=-1)                         # (B, 6, 8)
+    x = scenes[..., N_COLORS + N_SHAPES]                                 # (B, 6)
+
+    # Branch 1: [PICK, C, S, PAD]
+    m_c = (obj_c * utt_probs[:, 1:2, :N_COLORS]).sum(-1)
+    m_s = (obj_s * utt_probs[:, 2:3, N_COLORS:N_COLORS + N_SHAPES]).sum(-1)
+    score_pick = (utt_probs[:, 0:1, TOK_PICK] * utt_probs[:, 3:4, TOK_PAD]) * m_c * m_s
+
+    # Branch 2: [ATTR_t, LEFT_OF/RIGHT_OF, C_ref, S_ref]
+    m_tgt = (obj_attr * utt_probs[:, 0:1, :N_COLORS + N_SHAPES]).sum(-1)
+    m_ref = ((obj_c * utt_probs[:, 2:3, :N_COLORS]).sum(-1)
+             * (obj_s * utt_probs[:, 3:4, N_COLORS:N_COLORS + N_SHAPES]).sum(-1))
+    is_left = (x.unsqueeze(2) < x.unsqueeze(1)).to(utt_probs.dtype)      # (B, 6, 6): x_i < x_j
+    is_right = (x.unsqueeze(2) > x.unsqueeze(1)).to(utt_probs.dtype)     # (B, 6, 6): x_i > x_j
+    # Smooth noisy-OR over landmark slots: exact boolean OR on hard one-hot tokens, smooth in [0, 1].
+    left_sup = 1.0 - torch.prod(1.0 - is_left * m_ref.unsqueeze(1), dim=-1)
+    right_sup = 1.0 - torch.prod(1.0 - is_right * m_ref.unsqueeze(1), dim=-1)
+    m_rel = utt_probs[:, 1:2, TOK_LEFT] * left_sup + utt_probs[:, 1:2, TOK_RIGHT] * right_sup
+    score_rel = m_tgt * m_rel
+    return score_pick + score_rel
+
+
+def _hard_listener_accuracy(utt_logits: torch.Tensor, scenes: torch.Tensor, targets: torch.Tensor,
+                            *, shuffle_tokens: bool = False, seed: int = 0) -> float:
+    """Exact expected communicative accuracy of a discrete listener with uniform tie-breaking."""
+    if not torch.isfinite(utt_logits).all():
+        return 0.0
+    toks = utt_logits.argmax(-1)  # (B, 4)
+    if shuffle_tokens:
+        gen = torch.Generator().manual_seed(seed + 4242)
+        # Apply a random non-identity permutation to each example's 4 tokens.
+        perms = torch.stack([torch.randperm(REL_UTT_LEN, generator=gen) for _ in range(len(toks))])
+        toks = toks.gather(1, perms)
+    hard_p = torch.nn.functional.one_hot(toks, num_classes=REL_VOCAB_SIZE).float()
+    scores = grounded_prod_listener_scores(hard_p, scenes)  # (B, 6)
+    max_s = scores.max(dim=-1, keepdim=True).values
+    is_top = scores >= (max_s - 1e-6)
+    n_top = is_top.sum(dim=-1).float().clamp(min=1.0)
+    hit = is_top.gather(1, targets.unsqueeze(1)).squeeze(1).float()
+    return float((hit / n_top).mean())
+
+
+def _sample_prod_scene(gen: torch.Generator, pair_pool: list[tuple[int, int]]):
+    """Sample a 6-object referential scene: 2 twin pairs (A, A, B, B) + 2 unique landmarks (L1, L2).
+
+    Every twin pair has at least one unique landmark strictly between its two copies in `x`,
+    so ALL 6 objects are 100% uniquely describable while 4/6 objects (66.7%) require
+    order-sensitive relational syntax (`[ATTR, LEFT/RIGHT, C_ref, S_ref]`).
+    """
+    while True:
+        perm4 = torch.randperm(len(pair_pool), generator=gen)[:4].tolist()
+        pA, pB, pL1, pL2 = [pair_pool[k] for k in perm4]
+        x_perm = torch.randperm(N_OBJECTS, generator=gen).tolist()
+        xs_raw = [X_SLOTS[k] for k in x_perm]
+        # Indices in raw list: 0,1 = A twins; 2,3 = B twins; 4 = L1; 5 = L2
+        a_lo, a_hi = min(xs_raw[0], xs_raw[1]), max(xs_raw[0], xs_raw[1])
+        b_lo, b_hi = min(xs_raw[2], xs_raw[3]), max(xs_raw[2], xs_raw[3])
+        if (a_lo < xs_raw[4] < a_hi or a_lo < xs_raw[5] < a_hi) and (
+            b_lo < xs_raw[4] < b_hi or b_lo < xs_raw[5] < b_hi
+        ):
+            raw_pairs = [pA, pA, pB, pB, pL1, pL2]
+            raw_is_twin = [True, True, True, True, False, False]
+            slot_perm = torch.randperm(N_OBJECTS, generator=gen).tolist()
+            ys = (torch.rand(N_OBJECTS, generator=gen) * 2.0 - 1.0).tolist()
+            objs = [raw_pairs[slot_perm[i]] for i in range(N_OBJECTS)]
+            xs = [xs_raw[slot_perm[i]] for i in range(N_OBJECTS)]
+            is_twin = [raw_is_twin[slot_perm[i]] for i in range(N_OBJECTS)]
+            return objs, xs, ys, is_twin
+
+
+def _canonical_prod_utterance(objs: list[tuple[int, int]], xs: list[float],
+                              is_twin: list[bool], target_idx: int) -> list[int]:
+    """Produce one canonical valid teacher utterance (used ONLY for the supervised LM baseline)."""
+    tc, ts = objs[target_idx]
+    if not is_twin[target_idx]:
+        return [TOK_PICK, tc, N_COLORS + ts, TOK_PAD]
+    # Find twin partner and a unique landmark strictly between target and partner.
+    partner = next(j for j in range(N_OBJECTS) if j != target_idx and objs[j] == (tc, ts))
+    lo, hi = min(xs[target_idx], xs[partner]), max(xs[target_idx], xs[partner])
+    lm = next(j for j in range(N_OBJECTS) if not is_twin[j] and lo < xs[j] < hi)
+    rel = TOK_LEFT if xs[target_idx] < xs[lm] else TOK_RIGHT
+    lc, ls = objs[lm]
+    return [tc, rel, lc, N_COLORS + ls]
+
+
+def _make_grounded_prod_split(seed: int, n_examples: int, *,
+                              pair_pool: list[tuple[int, int]],
+                              ambig_only: bool = False,
+                              zero_goal: bool = False) -> tuple[list[torch.Tensor], torch.Tensor, torch.Tensor]:
+    gen = torch.Generator().manual_seed(seed)
+    scenes = torch.zeros(n_examples, N_OBJECTS, OBJECT_FEAT_DIM)
+    goals = torch.zeros(n_examples, N_OBJECTS, 1)
+    targets = torch.zeros(n_examples, dtype=torch.long)
+    canonical = torch.zeros(n_examples, REL_UTT_LEN, dtype=torch.long)
+
+    for i in range(n_examples):
+        objs, xs, ys, is_twin = _sample_prod_scene(gen, pair_pool)
+        candidates = [j for j in range(N_OBJECTS) if is_twin[j]] if ambig_only else list(range(N_OBJECTS))
+        t_idx = candidates[int(torch.randint(len(candidates), (1,), generator=gen).item())]
+        for slot, ((c, s), x_p, y_p) in enumerate(zip(objs, xs, ys)):
+            scenes[i, slot] = torch.tensor(_encode_object(c, s, x_p, y_p))
+        if not zero_goal:
+            goals[i, t_idx, 0] = 1.0
+        targets[i] = t_idx
+        canonical[i] = torch.tensor(_canonical_prod_utterance(objs, xs, is_twin, t_idx), dtype=torch.long)
+    return [scenes, goals], targets, canonical
+
+
+def _make_grounded_prod_env() -> dict:
+    """Objective-agnostic training & evaluation hooks for `grounded_prod`."""
+    def train_loss(run, params, batch_xs, batch_y, generator) -> torch.Tensor:
+        utt_logits = run(params, batch_xs, generator)[0]
+        utt_logits = utt_logits.expand(len(batch_y), REL_UTT_LEN, REL_VOCAB_SIZE)
+        probs = torch.nn.functional.softmax(utt_logits, dim=-1)
+        scores = grounded_prod_listener_scores(probs, batch_xs[0])
+        # Listener includes a 7th "unintelligible / reject" option (`score_null = 0.25`) in log-space:
+        # prevents shared grammatical tokens (`PICK`, `PAD`, `LEFT/RIGHT`) from cancelling in softmax
+        # while eliminating the (1/V)^3 vanishing saddle at uniform init. Zero token supervision!
+        null_col = torch.full((len(batch_y), 1), math.log(0.25), dtype=scores.dtype)
+        logits7 = 3.0 * torch.cat([torch.log(scores.clamp(min=1e-5)), null_col], dim=-1)
+        return torch.nn.functional.cross_entropy(logits7, batch_y)
+
+    def valid_brier(run, params, xs, y, generator) -> float:
+        with torch.no_grad():
+            utt_logits = run(params, xs, generator)[0].expand(len(y), REL_UTT_LEN, REL_VOCAB_SIZE)
+            if not torch.isfinite(utt_logits).all():
+                return 1e9
+            oh = torch.nn.functional.one_hot(y, num_classes=N_OBJECTS).float()
+            soft_p = torch.nn.functional.softmax(utt_logits, dim=-1)
+            hard_p = torch.nn.functional.one_hot(utt_logits.argmax(-1), num_classes=REL_VOCAB_SIZE).float()
+            p_soft = torch.nn.functional.softmax(PROD_LISTENER_BETA * grounded_prod_listener_scores(soft_p, xs[0]), dim=-1)
+            p_hard = torch.nn.functional.softmax(PROD_LISTENER_BETA * grounded_prod_listener_scores(hard_p, xs[0]), dim=-1)
+            b_soft = float(0.5 * ((p_soft - oh) ** 2).sum(-1).mean())
+            b_hard = float(0.5 * ((p_hard - oh) ** 2).sum(-1).mean())
+            val = 0.5 * b_soft + 0.5 * b_hard
+        return val if math.isfinite(val) else 1e9
+
+    def eval_accuracy(run, params, xs, y, generator, *, shuffle_tokens: bool = False) -> float:
+        with torch.no_grad():
+            utt_logits = run(params, xs, generator)[0].expand(len(y), REL_UTT_LEN, REL_VOCAB_SIZE)
+        return _hard_listener_accuracy(utt_logits, xs[0], y, shuffle_tokens=shuffle_tokens)
+
+    def eval_cases(run, params, xs, y, generator, *, limit: int = 64) -> list[float]:
+        n = min(len(y), limit)
+        sub_xs = [t[:n] for t in xs]
+        sub_y = y[:n]
+        with torch.no_grad():
+            utt_logits = run(params, sub_xs, generator)[0].expand(n, REL_UTT_LEN, REL_VOCAB_SIZE)
+            if not torch.isfinite(utt_logits).all():
+                return [1e9] * n
+            soft_p = torch.nn.functional.softmax(utt_logits, dim=-1)
+            scores = grounded_prod_listener_scores(soft_p, sub_xs[0])
+            per = torch.nn.functional.cross_entropy(PROD_LISTENER_BETA * scores, sub_y, reduction="none")
+            return [float(v) if math.isfinite(float(v)) else 1e9 for v in per.tolist()]
+
+    return {
+        "input_shapes": [(N_OBJECTS, OBJECT_FEAT_DIM), (N_OBJECTS, 1)],
+        "output_shapes": [(REL_UTT_LEN, REL_VOCAB_SIZE)],
+        "train_loss": train_loss,
+        "valid_brier": valid_brier,
+        "accuracy": eval_accuracy,
+        "example_losses": eval_cases,
+    }
+
+
+def grounded_prod_task(seed: int, *, train_examples: int = 1024, eval_examples: int = 1000) -> dict:
+    """Milestone 5b-1: Grounded compositional & relational language production via communicative success.
+
+    Zero token-level supervision during training: the agent receives `(scene (6, 10), goal (6, 1))`,
+    emits a 4-token utterance `(4, 12)`, and learns strictly from whether a grounded listener picks
+    the intended target object!
+
+    Strict 3-way disjoint `(color, shape)` split with 100% within-split symmetry:
+      - `train`:    all 4 scene pairs drawn from the 8 train pairs `(c - s) % 4 in {1, 2}`
+      - `valid`:    all 4 scene pairs are the 4 disjoint valid pairs `(c - s) % 4 == 3`
+      - `held_out`: all 4 scene pairs are the 4 untouched diagonal pairs `(c - s) % 4 == 0`
+      - `held_out_ambig_only`: 100% twin targets (non-relational `[PICK C S]` strictly capped at 50%)
+      - `control_zero_goal`: goal pointer zeroed (exact 1/6 = 16.7% ceiling)
+    """
+    tr_x, tr_y, tr_can = _make_grounded_prod_split(seed * 1000 + 21, train_examples,
+                                                   pair_pool=sorted(TRAIN_COMBOS_DISJOINT))
+    va_x, va_y, va_can = _make_grounded_prod_split(seed * 1000 + 22, eval_examples,
+                                                   pair_pool=sorted(VALID_COMBOS))
+    ho_x, ho_y, ho_can = _make_grounded_prod_split(seed * 1000 + 23, eval_examples,
+                                                   pair_pool=sorted(HELD_OUT_COMBOS))
+    am_x, am_y, am_can = _make_grounded_prod_split(seed * 1000 + 24, eval_examples,
+                                                   pair_pool=sorted(HELD_OUT_COMBOS), ambig_only=True)
+    zg_x, zg_y, _ = _make_grounded_prod_split(seed * 1000 + 25, eval_examples,
+                                              pair_pool=sorted(HELD_OUT_COMBOS), zero_goal=True)
+    return {
+        "train": (tr_x, tr_y),
+        "valid": (va_x, va_y),
+        "held_out": (ho_x, ho_y),
+        "held_out_ambig_only": (am_x, am_y),
+        "control_zero_goal": (zg_x, zg_y),
+        "canonical": {"train": tr_can, "valid": va_can, "held_out": ho_can, "held_out_ambig_only": am_can},
+        "env": _make_grounded_prod_env(),
+    }
+
+
+# =============================================================================
+# Milestone 5b-2: Multi-Turn State-Changing World & Interactive Repair (`grounded_dialogue_task`)
+# =============================================================================
+
+
+def _sample_dialogue_scene(gen: torch.Generator, *, split: str):
+    """Sample a 6-object scene where the queried attribute (50% color, 50% shape) appears on
+    EXACTLY 2 objects (`target` and `twin`), and all 3 values of that attribute in the scene
+    appear exactly twice (100% symmetry -> exact 16.7% world-only & 50.0% Turn-1 ceilings!).
+    """
+    ask_color = int(torch.randint(2, (1,), generator=gen).item()) == 0
+    if split == "train":
+        # Every color and every shape appears exactly twice in TRAIN_COMBOS_DISJOINT (8 pairs).
+        vals = torch.randperm(N_COLORS, generator=gen)[:3].tolist()
+        pairs = []
+        for v in vals:
+            matching = [p for p in sorted(TRAIN_COMBOS_DISJOINT) if p[0 if ask_color else 1] == v]
+            pairs.extend(matching)
+        chosen_val = vals[int(torch.randint(3, (1,), generator=gen).item())]
+        matching_idx = [i for i, p in enumerate(pairs) if p[0 if ask_color else 1] == chosen_val]
+        target_raw = matching_idx[int(torch.randint(2, (1,), generator=gen).item())]
+    else:
+        special = sorted(VALID_COMBOS if split == "valid" else HELD_OUT_COMBOS)
+        # Pick 3 distinct values of the queried kind; for EACH value pick 1 special pair + 1 train pair
+        # (so all 3 pairs have identical 1-special + 1-train structure -> exact 1/6 symmetry!).
+        vals = torch.randperm(N_COLORS, generator=gen)[:3].tolist()
+        pairs = []
+        for v in vals:
+            sp = next(p for p in special if p[0 if ask_color else 1] == v)
+            tr_cands = [p for p in sorted(TRAIN_COMBOS_DISJOINT) if p[0 if ask_color else 1] == v]
+            tr_p = tr_cands[int(torch.randint(len(tr_cands), (1,), generator=gen).item())]
+            pairs.extend([sp, tr_p])
+        chosen_val = vals[int(torch.randint(3, (1,), generator=gen).item())]
+        matching_idx = [i for i, p in enumerate(pairs) if p[0 if ask_color else 1] == chosen_val]
+        # On valid: fair 50/50 coin flip (prevents selecting "pick novel combo" on Turn 1).
+        # On held_out: 100% special diagonal combo (unseen in train & valid; still 50/50 unpredictable from train).
+        target_raw = matching_idx[int(torch.randint(2, (1,), generator=gen).item())] if split == "valid" else matching_idx[0]
+
+    slot_perm = torch.randperm(N_OBJECTS, generator=gen).tolist()
+    x_perm = torch.randperm(N_OBJECTS, generator=gen).tolist()
+    ys = (torch.rand(N_OBJECTS, generator=gen) * 2.0 - 1.0).tolist()
+    objs = [pairs[slot_perm[i]] for i in range(N_OBJECTS)]
+    xs = [X_SLOTS[x_perm[i]] for i in range(N_OBJECTS)]
+    target_slot = slot_perm.index(target_raw)
+    tc, ts = objs[target_slot]
+    utt1_toks = [TOK_PICK, tc, TOK_PAD, TOK_PAD] if ask_color else [TOK_PICK, TOK_PAD, N_COLORS + ts, TOK_PAD]
+    return objs, xs, ys, target_slot, utt1_toks
+
+
+def _make_grounded_dialogue_split(seed: int, n_examples: int, *, split: str,
+                                  zero_utt1: bool = False,
+                                  zero_feedback: bool = False) -> tuple[list[torch.Tensor], torch.Tensor]:
+    """Build episodes for the 2-turn state-changing interactive repair world.
+
+    Stored inputs `xs = [utt1 (N, 4, 12), scene1 (N, 6, 10), resp_table (N, 6, 4, 12)]`:
+    note `resp_table` is the environment's private conditional teacher table (NEVER fed to the
+    agent; the agent only receives `(utt_t (4, 12), scene_t (6, 10), state_{t-1} (8,))` per turn!).
+    """
+    gen = torch.Generator().manual_seed(seed)
+    utt1 = torch.zeros(n_examples, REL_UTT_LEN, REL_VOCAB_SIZE)
+    scene1 = torch.zeros(n_examples, N_OBJECTS, OBJECT_FEAT_DIM)
+    resp_table = torch.zeros(n_examples, N_OBJECTS, REL_UTT_LEN, REL_VOCAB_SIZE)
+    targets = torch.zeros(n_examples, dtype=torch.long)
+
+    for i in range(n_examples):
+        objs, xs, ys, t_slot, toks = _sample_dialogue_scene(gen, split=split)
+        if not zero_utt1:
+            for pos, tok in enumerate(toks):
+                utt1[i, pos, tok] = 1.0
+        for slot, ((c, s), x_p, y_p) in enumerate(zip(objs, xs, ys)):
+            scene1[i, slot] = torch.tensor(_encode_object(c, s, x_p, y_p))
+        if not zero_feedback:
+            x_t = xs[t_slot]
+            for j in range(N_OBJECTS):
+                if j == t_slot:
+                    fb = [TOK_PICK, TOK_PAD, TOK_PAD, TOK_PAD]
+                elif x_t < xs[j]:
+                    fb = [TOK_LEFT, TOK_PAD, TOK_PAD, TOK_PAD]
+                else:
+                    fb = [TOK_RIGHT, TOK_PAD, TOK_PAD, TOK_PAD]
+                for pos, tok in enumerate(fb):
+                    resp_table[i, j, pos, tok] = 1.0
+        targets[i] = t_slot
+    return [utt1, scene1, resp_table], targets
+
+
+def grounded_dialogue_rollout(run, params, xs: list[torch.Tensor], generator, *,
+                              hard_only: bool = False,
+                              zero_state: bool = False) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Unroll one cell `G(utt_t, scene_t, state_{t-1}) -> (action_logits_t, state_t)` across 2 turns.
+
+    Turn 1: agent perceives `(utt1, scene1, 0)` and picks object `a1 = argmax(logits1)`.
+    World state changes: object `a1` is physically lifted (`y[a1] += 2.0`), creating `scene2`.
+    Teacher reacts dynamically to `a1`: emits conditional feedback `utt2` (`YES`, `LEFT_OF`, or `RIGHT_OF`).
+    Turn 2: the EXACT SAME cell perceives `(utt2, scene2, state1)` and produces final `logits2`.
+    """
+    utt1, scene1, resp_table = xs[0], xs[1], xs[2]
+    bsz = len(utt1)
+    h0 = torch.zeros(bsz, DIALOGUE_STATE_DIM, dtype=utt1.dtype)
+
+    out1 = run(params, [utt1, scene1, h0], generator)
+    logits1 = out1[0].expand(bsz, N_OBJECTS)
+    state1 = out1[1].expand(bsz, DIALOGUE_STATE_DIM)
+    if zero_state:
+        state1 = torch.zeros_like(state1)
+
+    a1 = logits1.argmax(-1)
+    hard_a1 = torch.nn.functional.one_hot(a1, num_classes=N_OBJECTS).to(utt1.dtype)
+    if hard_only:
+        a1_oh = hard_a1
+    else:
+        p1 = torch.nn.functional.softmax(logits1, dim=-1)
+        a1_oh = hard_a1 + p1 - p1.detach()
+
+    # Physical world state change: lifted object `a1` rises by +2.0 in `y` (channel 9).
+    lift = torch.zeros_like(scene1)
+    lift[:, :, N_COLORS + N_SHAPES + 1] = 2.0 * a1_oh
+    scene2 = scene1 + lift
+
+    # Conditional teacher feedback `utt2` given the agent's actual Turn-1 action `a1`.
+    utt2 = (a1_oh[:, :, None, None] * resp_table).sum(dim=1)
+
+    out2 = run(params, [utt2, scene2, state1], generator)
+    logits2 = out2[0].expand(bsz, N_OBJECTS)
+    return logits1, logits2, a1
+
+
+def _make_grounded_dialogue_env() -> dict:
+    """Objective-agnostic 2-turn interactive hooks for `grounded_dialogue`."""
+    def train_loss(run, params, batch_xs, batch_y, generator) -> torch.Tensor:
+        logits1, logits2, _ = grounded_dialogue_rollout(run, params, batch_xs, generator, hard_only=False)
+        # Goal completion at every turn: Turn 1 is mathematically capped at 50% (ambiguous twin pair),
+        # teaching the agent to grasp a valid matching candidate so Turn 2 repair is uniquely solvable.
+        return 0.5 * torch.nn.functional.cross_entropy(logits1, batch_y) + torch.nn.functional.cross_entropy(logits2, batch_y)
+
+    def valid_brier(run, params, xs, y, generator) -> float:
+        with torch.no_grad():
+            _, logits2, _ = grounded_dialogue_rollout(run, params, xs, generator, hard_only=True)
+            if not torch.isfinite(logits2).all():
+                return 1e9
+            probs = torch.nn.functional.softmax(logits2, dim=-1)
+            oh = torch.nn.functional.one_hot(y, num_classes=N_OBJECTS).float()
+            val = float(0.5 * ((probs - oh) ** 2).sum(-1).mean())
+        return val if math.isfinite(val) else 1e9
+
+    def eval_accuracy(run, params, xs, y, generator, *,
+                      zero_state: bool = False, repair_only: bool = False) -> float:
+        with torch.no_grad():
+            _, logits2, a1 = grounded_dialogue_rollout(run, params, xs, generator,
+                                                       hard_only=True, zero_state=zero_state)
+            if not torch.isfinite(logits2).all():
+                return 0.0
+            correct = (logits2.argmax(-1) == y).float()
+            if repair_only:
+                mask = (a1 != y)
+                if not bool(mask.any()):
+                    return 0.0
+                return float(correct[mask].mean())
+            return float(correct.mean())
+
+    def eval_cases(run, params, xs, y, generator, *, limit: int = 64) -> list[float]:
+        n = min(len(y), limit)
+        sub_xs = [t[:n] for t in xs]
+        sub_y = y[:n]
+        with torch.no_grad():
+            _, logits2, _ = grounded_dialogue_rollout(run, params, sub_xs, generator, hard_only=True)
+            if not torch.isfinite(logits2).all():
+                return [1e9] * n
+            per = torch.nn.functional.cross_entropy(logits2, sub_y, reduction="none")
+            return [float(v) if math.isfinite(float(v)) else 1e9 for v in per.tolist()]
+
+    return {
+        "input_shapes": [(REL_UTT_LEN, REL_VOCAB_SIZE), (N_OBJECTS, OBJECT_FEAT_DIM), (DIALOGUE_STATE_DIM,)],
+        "output_shapes": [(N_OBJECTS,), (DIALOGUE_STATE_DIM,)],
+        "train_loss": train_loss,
+        "valid_brier": valid_brier,
+        "accuracy": eval_accuracy,
+        "example_losses": eval_cases,
+    }
+
+
+def grounded_dialogue_task(seed: int, *, train_examples: int = 1024, eval_examples: int = 1000) -> dict:
+    """Milestone 5b-2: 2-turn state-changing world & interactive repair with persistent state.
+
+    The exact same evolved cell `G(utt_t, scene_t, state_{t-1}) -> (action_logits_t, state_t)`
+    acts on Turn 1, physically changes the world (`scene1 -> scene2`), receives conditional
+    teacher feedback (`YES`, `LEFT_OF`, or `RIGHT_OF` relative to its Turn-1 pick), and must
+    combine Turn 1's remembered attribute (carried in `state1`) with Turn 2's spatial repair.
+    """
+    return {
+        "train": _make_grounded_dialogue_split(seed * 1000 + 31, train_examples, split="train"),
+        "valid": _make_grounded_dialogue_split(seed * 1000 + 32, eval_examples, split="valid"),
+        "held_out": _make_grounded_dialogue_split(seed * 1000 + 33, eval_examples, split="held_out"),
+        "control_no_feedback": _make_grounded_dialogue_split(seed * 1000 + 34, eval_examples,
+                                                             split="held_out", zero_feedback=True),
+        "control_world_only": _make_grounded_dialogue_split(seed * 1000 + 35, eval_examples,
+                                                            split="held_out", zero_utt1=True,
+                                                            zero_feedback=True),
+        "env": _make_grounded_dialogue_env(),
+    }
+

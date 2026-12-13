@@ -900,6 +900,87 @@ class SubstrateTests(unittest.TestCase):
         self.assertLessEqual(accuracy(w_vocab, p_v, *vdata["control_no_context"]), 0.25)
         self.assertLessEqual(accuracy(w_vocab, p_v, *vdata["control_no_language"]), 0.25)
 
+    def test_milestone5b_grounded_production_and_multiturn_dialogue(self):
+        from substrate.grounded import (
+            eval_multiturn_transformer, eval_speaker_transformer,
+            grounded_dialogue_witness, grounded_prod_witness,
+        )
+        from substrate.search import confirm
+        from substrate.world import (
+            DIALOGUE_STATE_DIM, HELD_OUT_COMBOS, N_COLORS, N_OBJECTS, N_SHAPES,
+            OBJECT_FEAT_DIM, REL_UTT_LEN, REL_VOCAB_SIZE, TRAIN_COMBOS_DISJOINT,
+            VALID_COMBOS, grounded_dialogue_task, grounded_prod_listener_scores,
+            grounded_prod_task,
+        )
+
+        # 1. grounded_prod: strict 3-way combo disjointness, listener exactness, 2D-output search & confirm.
+        pdata = grounded_prod_task(0, train_examples=64, eval_examples=64)
+        penv = pdata["env"]
+        for split, allowed in (("train", TRAIN_COMBOS_DISJOINT),
+                               ("valid", VALID_COMBOS),
+                               ("held_out", HELD_OUT_COMBOS)):
+            (sc, gl), tgt = pdata[split]
+            self.assertEqual(tuple(sc.shape), (64, N_OBJECTS, OBJECT_FEAT_DIM))
+            self.assertEqual(tuple(gl.shape), (64, N_OBJECTS, 1))
+            for i in range(64):
+                for j in range(N_OBJECTS):
+                    c = int(sc[i, j, :N_COLORS].argmax())
+                    s = int(sc[i, j, N_COLORS:N_COLORS + N_SHAPES].argmax())
+                    self.assertIn((c, s), allowed)
+        self.assertEqual(float(pdata["control_zero_goal"][0][1].abs().sum()), 0.0)
+
+        # Canonical utterances achieve exact 100.0% hard discrete listener accuracy!
+        ho_sc = pdata["held_out"][0][0]
+        ho_can = torch.nn.functional.one_hot(pdata["canonical"]["held_out"], num_classes=REL_VOCAB_SIZE).float()
+        scores = grounded_prod_listener_scores(ho_can, ho_sc)
+        self.assertEqual(float((scores.argmax(-1) == pdata["held_out"][1]).float().mean()), 1.0)
+
+        # 2D-output start graph, witness, mutations, crossover, and bounded search + confirm.
+        g_prod = start(penv["input_shapes"], output_shapes=penv["output_shapes"])
+        self.assertEqual(check(g_prod), [(REL_UTT_LEN, REL_VOCAB_SIZE)])
+        self.assertEqual(check(grounded_prod_witness(16)), [(REL_UTT_LEN, REL_VOCAB_SIZE)])
+        rng = random.Random(11)
+        pop_p = [g_prod]
+        for _ in range(15):
+            res = mutate(rng, rng.choice(pop_p))
+            self.assertIsNotNone(res)
+            self.assertEqual(check(res[0]), [(REL_UTT_LEN, REL_VOCAB_SIZE)])
+            pop_p.append(res[0])
+        p_run = search(0, candidates=16, workers=1, steps=8, examples=32, task="grounded_prod")
+        self.assertEqual(check(decode(p_run["winner_genome"])), [(REL_UTT_LEN, REL_VOCAB_SIZE)])
+        p_conf = confirm(p_run["winner_genome"], 0, steps=8, examples=32, trainings=2, task="grounded_prod")
+        self.assertIn("control_shuffled_utt_mean", p_conf["winner"])
+        self.assertIn("control_zero_goal_mean", p_conf["winner"])
+
+        spk_res = eval_speaker_transformer(pdata, mode="communicative", d_model=16, n_layers=1, steps=5, seeds=1)
+        self.assertIn("held_out_ambig_only", spk_res)
+
+        # 2. grounded_dialogue: multi-output cell, world controls, mutations, search & confirm.
+        ddata = grounded_dialogue_task(0, train_examples=64, eval_examples=64)
+        denv = ddata["env"]
+        self.assertEqual(float(ddata["control_no_feedback"][0][2].abs().sum()), 0.0)
+        self.assertEqual(float(ddata["control_world_only"][0][0].abs().sum()), 0.0)
+        self.assertEqual(float(ddata["control_world_only"][0][2].abs().sum()), 0.0)
+
+        g_dlg = start(denv["input_shapes"], output_shapes=denv["output_shapes"])
+        self.assertEqual(check(g_dlg), [(N_OBJECTS,), (DIALOGUE_STATE_DIM,)])
+        self.assertEqual(check(grounded_dialogue_witness(16)), [(N_OBJECTS,), (DIALOGUE_STATE_DIM,)])
+        pop_d = [g_dlg]
+        for _ in range(15):
+            res = mutate(rng, rng.choice(pop_d))
+            self.assertIsNotNone(res)
+            self.assertEqual(check(res[0]), [(N_OBJECTS,), (DIALOGUE_STATE_DIM,)])
+            pop_d.append(res[0])
+        d_run = search(0, candidates=16, workers=1, steps=8, examples=32, task="grounded_dialogue")
+        self.assertEqual(check(decode(d_run["winner_genome"])), [(N_OBJECTS,), (DIALOGUE_STATE_DIM,)])
+        d_conf = confirm(d_run["winner_genome"], 0, steps=8, examples=32, trainings=2, task="grounded_dialogue")
+        self.assertIn("held_out_repair_only_mean", d_conf["winner"])
+        self.assertIn("control_zero_state_mean", d_conf["winner"])
+        self.assertIn("control_world_only_mean", d_conf["winner"])
+
+        mt_res = eval_multiturn_transformer(ddata, d_model=16, n_layers=1, steps=5, seeds=1)
+        self.assertIn("control_zero_state_repair", mt_res)
+
 
 if __name__ == "__main__":
     unittest.main()

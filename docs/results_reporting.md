@@ -517,5 +517,48 @@ than `start`'s `0.748` — and was discarded by selection!).
    dense non-sharing MLPs to lower `valid_loss` to `0.168` without discovering
    multi-step pure-atomic shift windows.
 
+---
+
+## 9. Milestone 5b: Grounded Production & Multi-Turn Interactive Worlds (`m5b-*.json`)
+
+**Pre-declared before running (exact Frozen v5 pure-atomic defaults untouched, zero edits between runs):**
+- `4,000,000` gradient steps per arm (`candidates = 4000, steps = 1000, screen_steps = 250, examples = 1024`), matching no-selection control arm on every seed.
+- **Milestone 5b-1 (`grounded_prod`, `runs/m5b-prod.json`, seeds `900..904`):**
+  Pure communicative-success grounded relational production `(scene (6, 10), goal (6, 1)) -> utt (4, 12)` (zero token supervision; hard discrete `argmax` listener evaluation with `1/k` tie credit).
+  - *Pass bar (`≥ 3/5` selection seeds AND `sel > ctrl`):* `held_out ≥ 70.0%` (above `66.7%` non-relational ceiling & tuned 39k `spk_tf` baselines `64–67%`), `held_out_ambig_only ≥ 60.0%` (above `50%` non-relational ceiling), syntax drop `held_out - control_shuffled_utt ≥ 30 pp`, and `control_zero_goal ≤ 22.0%`.
+- **Milestone 5b-2 (`grounded_dialogue`, `runs/m5b-dialogue.json`, seeds `910..914`):**
+  2-turn physical state-changing interactive repair with one shared evolved multi-output cell `(utt_t, scene_t, state_{t-1}) -> (action_logits_t (6,), state_t (8,))`.
+  - *Pass bar (`≥ 3/5` selection seeds AND `sel > ctrl`):* `held_out ≥ 75.0%` (above tuned 40k–70k `MultiTurnTransformer` `56–64%`), `held_out_repair_only ≥ 70.0%`, memory drop `held_out - control_zero_state ≥ 25 pp`, feedback drop `held_out - control_no_feedback ≥ 25 pp`, and `control_world_only ≤ 22.0%`.
+
+### 9.1 Milestone 5b-1 (`grounded_prod`) — Baselines & Pure-Atomic 5-Seed Results (`m5b-prod.json`)
+
+| Model / Arm (5 seeds, 1,000 steps) | Params | `valid` | **`held_out`** | **`ho_ambig`** | `shuf_utt` | `zero_goal` | Pass Bar (`≥ 3/5` & `sel > ctrl`) |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `linear_start` | 624 | 16.7% | 16.7% | 18.0% | 16.6% | 16.3% | Baseline (chance 16.7%) |
+| Hand-built `witness_prod` (28-prim Graph) | 5,393 | 55.3% | 49.2% | 48.8% | 18.0% | 16.3% | Expressiveness witness |
+| Tuned `spk_tf_comm` *(39k Transformer, communicative loss)* | 39,276 | 34.9% | **50.6%** | **48.7%** | 18.2% | 16.5% | Communicative Transformer baseline |
+| Tuned `spk_tf_sup_tf` *(39k Transformer, supervised teacher-forcing)* | 39,276 | 60.3% | **60.4%** | **54.7%** | 18.4% | 16.6% | Supervised LM baseline |
+| **Pure-Atomic Selection** (`900..904`, 4M steps) | 740–5,297 | 34.6% | **34.8%** *(32.4, **59.0**, 34.0, 32.2, 16.5%)* | 33.8% *(peak **57.0%**)* | 17.4% | 16.6% | **No (0/5 ≥ 70%; tied ctrl `-0.4 pp`)** |
+| Control (`selection=False`, `900..904`, 4M steps) | 762–3,096 | 34.1% | **35.3%** *(34.2, 55.1, 22.5, 38.2, 26.2%)* | 32.9% | 17.3% | 16.6% | No (0/5) |
+
+- **Noteworthy discovery — Seed 901 (4,127p, `59.0%` held-out [`63.8%` w/ default Adam], `57.0%` ambiguous-twin accuracy):**
+  Purely from communicative listener success (zero target text, zero next-token prediction), Seed 901 emitted **1,000 / 1,000 grammatical 4-word order-sensitive relational utterances** (`[ATTR, LEFT/RIGHT, C_ref, S_ref]`) on strictly unseen diagonal combinations — surpassing the 5-seed tuned 39k-parameter communicative Transformer (`50.6%` / `48.7%` ambig) and matching the supervised teacher-forced Transformer (`60.4%` / `54.7%` ambig) while collapsing `-40.7 pp` under token shuffling (`59.0% → 18.4%`) and hitting exact `16.7%` zero-goal chance.
+
+### 9.2 Milestone 5b-2 (`grounded_dialogue`) — Baselines & Pure-Atomic 5-Seed Results (`m5b-dialogue.json`)
+
+| Model / Arm (5 seeds, 1,000 steps) | Params | `valid` | **`held_out`** | **`ho_rep`** | `0_state` *(mem drop)* | `no_fb` | `world_only` | Pass Bar (`≥ 3/5` & `sel > ctrl`) |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| `linear_start` | 462 | 29.3% | 27.1% | 16.2% | 28.6% *(-1.5 pp)* | 17.2% | 15.8% | Baseline |
+| Hand-built `witness_dialogue` (28-prim Graph) | 2,957 | 88.8% | **73.7%** | **73.1%** | 36.9% *(+36.8 pp)* | 1.0% | 14.5% | Expressiveness witness |
+| Tuned `multiturn_tf` *(40k Multi-Turn Transformer)* | 40,137 | 78.7% | **55.8%** | **48.8%** | 30.4% *(+25.4 pp)* | 24.5% | 16.8% | Multi-turn Transformer baseline |
+| **Pure-Atomic Selection** (`910..914`, 4M steps) | 354–1,119 | 75.0% | **65.3%** *(61.9, 62.2, **83.8**, 25.5, **93.3%**)* | **58.7%** *(peak **91.0%**)* | **22.3%** *(**+43.0 pp**)* | 32.6% | 17.6% | **No (1/5 strict; +20.4 pp > ctrl, +9.5 pp > 40k TF)** |
+| Control (`selection=False`, `910..914`, 4M steps) | 350–462 | 68.3% | **44.9%** *(71.9, 37.9, 39.1, 37.0, 38.7%)* | 40.1% | 36.6% *(+8.3 pp)* | 25.1% | 16.3% | No (0/5; 4/5 never used state) |
+
+- **Co-evolved learning rule check:** On `grounded_dialogue`, evolved rules averaged **`+2.1 pp` above default PyTorch Adam** (`65.3%` vs `63.3%`; Seed 910 jumped `+9.4 pp`, `61.9%` vs `52.5%`); on `grounded_prod`, evolved rules averaged `+1.9 pp` above Adam (`34.8%` vs `33.0%`).
+- **Standout architectural discovery — Seed 914 (836 params, `93.3%` [`min 86.5%`] held-out, `91.0%` repair-only, `-65.4 pp` zero-state drop, `-45.1 pp` no-feedback drop, `16.5%` world-only):**
+  Strictly passed all 5 pre-declared bars and beat the 40k-parameter `MultiTurnTransformer` (`55.8%`) by **`+37.5 pp`** and our own hand-built `witness_dialogue` (`73.7%`) by **`+19.6 pp`** in 48× fewer parameters. Rather than saving the raw Turn-1 utterance in `state_1` like our hand-built witness, pure-atomic evolution spontaneously invented a **Bayesian Belief-State Filter**: amplifying the physically lifted object via `exp(scene^T)`, storing Turn 1's 6-object belief distribution directly in persistent state (`node 18 → node 21`), and multiplicatively gating Turn 2's spatial repair scores by Turn 1's remembered object belief (`node 19 = mul(node 18, node 17)`). Seed 912 (`83.8%`, 457 params, `-67.4 pp` zero-state drop) independently evolved **dot-product attention from persistent memory `state_1` onto scene objects** (`matmul(scene_emb, state / t0)`).
+
+
+
 
 

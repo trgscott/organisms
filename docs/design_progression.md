@@ -258,4 +258,33 @@ both **`grounded_rel` (`5/5` strict passes, `81.5%` vs `70.2%` control, `+47.2 p
 vs `+9.9 pp` syntax drop)** and **`content_lookup_keys` (`3/5 ≥ 90%`, `72.5%` vs
 `44.9%` control)** — while honestly leaving IID-validated `pattern` (`0/5`) open.
 
+### Stage 12 — Milestone 5b: objective-agnostic interactive & communicative environments
+
+With the pure-atomic Frozen v5 search algorithm left **completely untouched**,
+we generalized [training.py](../substrate/training.py) and
+[search.py](../substrate/search.py) to support an optional `env` hook and
+arbitrary output shapes (`start(..., output_shapes=...)`) — enabling two brand-new
+interactive grounded-language worlds in [world.py](../substrate/world.py):
+
+1. **2D-output communicative production (`grounded_prod`):** Agents receive
+   `(scene (6, 10), goal (6, 1))`, emit a 4-word utterance `(4, 12)`, and learn
+   strictly from communicative success through a differentiable Bayesian grounded
+   listener (with a 7th "unintelligible" reject option to prevent shared grammar
+   tokens from cancelling in softmax, and strict hard discrete `argmax` evaluation
+   with `1/k` tie credit — zero target text or next-token loss).
+2. **Multi-output cross-turn state worlds (`grounded_dialogue`):** A single
+   evolved cell `G(utt_t, scene_t, state_{t-1}) -> (action_logits_t (6,), state_t (8,))`
+   acts on Turn 1, physically lifts its chosen object in the world (`y[a_1] += 2.0`),
+   receives dynamic conditional teacher feedback (`YES`, `LEFT_OF`, or `RIGHT_OF`),
+   and runs again on Turn 2 using its own evolvable persistent memory `state_1`.
+
+Under frozen pure-atomic defaults, `grounded_dialogue` beat both random-walk
+controls (`65.3%` vs `44.9%`, `+20.4 pp`) and our 40k-param `MultiTurnTransformer`
+(`55.8%`) — discovering an 836-param **Bayesian Belief-State Filter** (`93.3%`,
+`91.0%` repair-only, `-65.4 pp` zero-state drop) — while `grounded_prod` showed
+5-seed reliability is still open (`34.8%` vs `35.3%` ctrl) despite Seed 901
+discovering a `100%`-grammatical relational speaker (`59.0%`, `63.8%` Adam)
+purely from communicative success.
+
+
 

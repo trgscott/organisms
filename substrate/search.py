@@ -26,7 +26,9 @@ from substrate.tasks import (
     pattern_task, pattern_xor_task, unsegmented_lookup_task,
 )
 from substrate.training import accuracy, bounded_loss, example_losses, train
-from substrate.world import grounded_rel_task, grounded_vocab_task
+from substrate.world import (
+    grounded_dialogue_task, grounded_prod_task, grounded_rel_task, grounded_vocab_task,
+)
 
 
 _DATA: dict = {}
@@ -59,6 +61,10 @@ def _data(seed: int, examples: int, task: str = "pattern") -> dict:
             _DATA[key] = grounded_rel_task(seed, train_examples=examples)
         elif task == "grounded_vocab":
             _DATA[key] = grounded_vocab_task(seed, train_examples=examples)
+        elif task == "grounded_prod":
+            _DATA[key] = grounded_prod_task(seed, train_examples=examples)
+        elif task == "grounded_dialogue":
+            _DATA[key] = grounded_dialogue_task(seed, train_examples=examples)
         else:
             raise ValueError(f"unknown task {task!r}")
     return _DATA[key]
@@ -193,23 +199,24 @@ def evaluate(job) -> dict:
          parent_params, early_stop, return_params) = job
     torch.set_num_threads(1)
     graph, data = decode(genome), _data(data_seed, examples, task)
+    env = data.get("env")
     totals = {"valid_loss": 0.0, "valid_accuracy": 0.0, "held_out_accuracy": 0.0}
     last_params = None
     agg_cases: list[float] | None = None
     for k in range(trainings):
         init_parent = parent_params if (k == 0 and parent_params is not None) else None
         params, tr_loss = train(graph, *data["train"], steps=steps, seed=train_seed + 7_919_000 * k,
-                                parent_params=init_parent, early_stop=early_stop)
+                                parent_params=init_parent, env=env, early_stop=early_stop)
         if not math.isfinite(tr_loss):
             max_rank, join_bin = generic_descriptor(graph)
             return {"valid_loss": 1e9, "valid_accuracy": 0.0, "held_out_accuracy": 0.0,
                     **graph.complexity(), "struct": struct_bucket(graph),
                     "max_rank": max_rank, "join_bin": join_bin, "behavior": 0, "_cases": [],
                     "inherit_scale": float(graph.inherit_scale)}
-        totals["valid_loss"] += bounded_loss(graph, params, *data["valid"]) / trainings
-        totals["valid_accuracy"] += accuracy(graph, params, *data["valid"]) / trainings
-        totals["held_out_accuracy"] += accuracy(graph, params, *data["held_out"]) / trainings
-        cases = example_losses(graph, params, *data["valid"], limit=64)
+        totals["valid_loss"] += bounded_loss(graph, params, *data["valid"], env=env) / trainings
+        totals["valid_accuracy"] += accuracy(graph, params, *data["valid"], env=env) / trainings
+        totals["held_out_accuracy"] += accuracy(graph, params, *data["held_out"], env=env) / trainings
+        cases = example_losses(graph, params, *data["valid"], limit=64, env=env)
         agg_cases = cases if agg_cases is None else [a + b for a, b in zip(agg_cases, cases)]
         last_params = params
     mean_cases = [v / trainings for v in agg_cases] if agg_cases else []
@@ -225,23 +232,46 @@ def evaluate(job) -> dict:
 
 
 def start(length: int | list[tuple[int, ...]] | tuple[tuple[int, ...], ...] = 20,
-          n_out: int = 2) -> Graph:
-    """The smallest valid graph: one linear layer per input (mean-pooled if rank >= 2) summing to output logits."""
-    if isinstance(length, int):
-        b = Builder((length,))
-        return b.graph(b.linear(b.input(), "p0", length, n_out))
-    shapes = [tuple(s) for s in length]
+          n_out: int = 2,
+          output_shapes: list[tuple[int, ...]] | None = None) -> Graph:
+    """The smallest valid graph: one linear layer per input (mean-pooled if rank >= 2) summing
+    to each required output shape (supporting 1D logits, 2D sequence outputs, and multi-output cells)."""
+    if output_shapes is None:
+        if isinstance(length, int):
+            b = Builder((length,))
+            return b.graph(b.linear(b.input(), "p0", length, n_out))
+        shapes = [tuple(s) for s in length]
+        b = Builder(*shapes)
+        terms = []
+        for i, s in enumerate(shapes):
+            h = b.linear(b.input(i), f"p{i}", s[-1], n_out)
+            for _ in range(len(s) - 1):
+                h = b.add("reduce", h, kind="mean", axis=0)
+            terms.append(h)
+        out = terms[0]
+        for term in terms[1:]:
+            out = b.add("add", out, term)
+        return b.graph(out)
+
+    shapes = [(length,)] if isinstance(length, int) else [tuple(s) for s in length]
     b = Builder(*shapes)
-    terms = []
-    for i, s in enumerate(shapes):
-        h = b.linear(b.input(i), f"p{i}", s[-1], n_out)
-        for _ in range(len(s) - 1):
-            h = b.add("reduce", h, kind="mean", axis=0)
-        terms.append(h)
-    out = terms[0]
-    for term in terms[1:]:
-        out = b.add("add", out, term)
-    return b.graph(out)
+    outs = []
+    for o_idx, out_sh in enumerate(output_shapes):
+        flat_out = math.prod(out_sh)
+        terms = []
+        for i, s in enumerate(shapes):
+            pname = f"p{i}" if o_idx == 0 else f"p{o_idx}_{i}"
+            h = b.linear(b.input(i), pname, s[-1], flat_out)
+            for _ in range(len(s) - 1):
+                h = b.add("reduce", h, kind="mean", axis=0)
+            terms.append(h)
+        summed = terms[0]
+        for term in terms[1:]:
+            summed = b.add("add", summed, term)
+        if len(out_sh) > 1:
+            summed = b.add("reshape", summed, shape=list(out_sh))
+        outs.append(summed)
+    return b.graph(*outs)
 
 
 def cell(metrics: dict, archive_mode: str = "generic") -> tuple[int, int, int]:
@@ -438,12 +468,16 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
     trained_params: dict[int, dict[str, torch.Tensor]] = {}
     case_losses: dict[int, list[float]] = {}
     sample = _data(seed, examples, task)
+    env = sample.get("env")
     train_x, train_y = sample["train"]
-    n_out = int(train_y.max().item()) + 1
-    if isinstance(train_x, (list, tuple)):
-        init_graph = start([tuple(t.shape[1:]) for t in train_x], n_out)
+    if env is not None:
+        init_graph = start(env["input_shapes"], output_shapes=env["output_shapes"])
     else:
-        init_graph = start(int(train_x.shape[1]), n_out)
+        n_out = int(train_y.max().item()) + 1
+        if isinstance(train_x, (list, tuple)):
+            init_graph = start([tuple(t.shape[1:]) for t in train_x], n_out)
+        else:
+            init_graph = start(int(train_x.shape[1]), n_out)
     if evolve_rule:
         init_graph.rule = sgd_rule(1e-2) if start_rule == "sgd" else adam_rule(1e-2)
 
@@ -1017,6 +1051,7 @@ def confirm(genome: dict, data_seed: int, *, steps: int, examples: int, training
             task: str = "pattern") -> dict:
     """Retrain the winner and its ablations with fresh seeds; report held-out accuracy."""
     graph, data = decode(genome), _data(data_seed, examples, task)
+    env = data.get("env")
     shapes = trace_shapes(graph)
 
     extra_splits = [k for k, v in data.items()
@@ -1028,15 +1063,34 @@ def confirm(genome: dict, data_seed: int, *, steps: int, examples: int, training
             return None
         splits = ["valid", "held_out"] + (extra_splits if with_extras else [])
         scores = {sp: [] for sp in splits}
+        extra_env_scores: dict[str, list[float]] = {}
+        if with_extras and task == "grounded_prod":
+            extra_env_scores["control_shuffled_utt"] = []
+        elif with_extras and task == "grounded_dialogue":
+            extra_env_scores["held_out_repair_only"] = []
+            extra_env_scores["control_zero_state"] = []
+            extra_env_scores["control_zero_state_repair"] = []
         for k in range(trainings):
-            params, _ = train(candidate, *data["train"], steps=steps, seed=900_000 + k)
+            params, _ = train(candidate, *data["train"], steps=steps, seed=900_000 + k, env=env)
             for split in splits:
-                scores[split].append(accuracy(candidate, params, *data[split]))
+                scores[split].append(accuracy(candidate, params, *data[split], env=env))
+            if with_extras and task == "grounded_prod":
+                extra_env_scores["control_shuffled_utt"].append(
+                    accuracy(candidate, params, *data["held_out"], env=env, shuffle_tokens=True))
+            elif with_extras and task == "grounded_dialogue":
+                extra_env_scores["held_out_repair_only"].append(
+                    accuracy(candidate, params, *data["held_out"], env=env, repair_only=True))
+                extra_env_scores["control_zero_state"].append(
+                    accuracy(candidate, params, *data["held_out"], env=env, zero_state=True))
+                extra_env_scores["control_zero_state_repair"].append(
+                    accuracy(candidate, params, *data["held_out"], env=env, zero_state=True, repair_only=True))
         out = {"valid_mean": sum(scores["valid"]) / trainings,
                "held_out_mean": sum(scores["held_out"]) / trainings,
                "held_out_min": min(scores["held_out"]), **candidate.complexity()}
         for sp in (extra_splits if with_extras else []):
             out[f"{sp}_mean"] = sum(scores[sp]) / trainings
+        for sp, vals in extra_env_scores.items():
+            out[f"{sp}_mean"] = sum(vals) / trainings
         return out
 
     default_adam = None
@@ -1065,7 +1119,8 @@ def main():
     parser.add_argument("--task", choices=("pattern", "pattern_xor", "pattern_order", "lookup",
                                            "content_lookup", "content_lookup_split",
                                            "content_lookup_keys", "unsegmented_lookup",
-                                           "grounded_rel", "grounded_vocab"),
+                                           "grounded_rel", "grounded_vocab",
+                                           "grounded_prod", "grounded_dialogue"),
                         default="pattern")
     parser.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2])
     parser.add_argument("--candidates", type=int, default=2000)

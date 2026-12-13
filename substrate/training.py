@@ -38,8 +38,9 @@ def train(graph: Graph, x: torch.Tensor | list[torch.Tensor] | tuple[torch.Tenso
           parent_params: dict[str, torch.Tensor] | None = None,
           rule: Graph | None = None,
           loss_fn: Callable[[list[torch.Tensor], torch.Tensor], torch.Tensor] | None = None,
+          env: dict | None = None,
           early_stop: bool = False):
-    """Train parameters on `loss_fn` (default: cross entropy on output 0).
+    """Train parameters on `loss_fn` / `env` (default: cross entropy on output 0).
 
     Uses `rule` if explicitly passed, else `graph.rule` if attached to the genome,
     else PyTorch Adam (`lr`). A `Graph` rule takes `(w, g, step, progress, w_rms, g_rms, *states)`
@@ -79,14 +80,17 @@ def train(graph: Graph, x: torch.Tensor | list[torch.Tensor] | tuple[torch.Tenso
 
     run = compile_graph(graph)
     last_loss = math.nan
-    check_step = min(steps // 4, 250) if (early_stop and loss_fn is None and steps >= 400) else -1
+    check_step = min(steps // 4, 250) if (early_stop and loss_fn is None and env is None and steps >= 400) else -1
     min_loss = math.inf
     recent: list[float] = []
     for step in range(steps):
         chosen = torch.randint(n_examples, (batch,), generator=generator)
         batch_xs = [t[chosen] for t in xs]
-        outputs = run(params, batch_xs, generator)
-        value = objective(outputs, y[chosen])
+        if env is not None:
+            value = env["train_loss"](run, params, batch_xs, y[chosen], generator)
+        else:
+            outputs = run(params, batch_xs, generator)
+            value = objective(outputs, y[chosen])
         last_loss = float(value.detach())
         if not math.isfinite(last_loss):
             return params, math.nan
@@ -153,12 +157,16 @@ def loss(graph: Graph, params: dict[str, torch.Tensor],
 def bounded_loss(graph: Graph, params: dict[str, torch.Tensor],
                  x: torch.Tensor | list[torch.Tensor] | tuple[torch.Tensor, ...],
                  y: torch.Tensor, seed: int = 0,
-                 loss_fn: Callable[[list[torch.Tensor], torch.Tensor], torch.Tensor] | None = None) -> float:
+                 loss_fn: Callable[[list[torch.Tensor], torch.Tensor], torch.Tensor] | None = None,
+                 env: dict | None = None) -> float:
     """Strictly proper, bounded validation score for selection (`[0, 1]` Brier score for
-    classification; objective `loss_fn` otherwise). Unlike unbounded cross-entropy, Brier
-    score is uniquely minimized by true calibrated probabilities (cannot reward class
-    collapse) while preventing overconfident logit outliers from discarding 85-90%-accurate
-    expressive stepping stones in favor of underfitting chance models."""
+    classification & interactive envs; objective `loss_fn` otherwise). Unlike unbounded
+    cross-entropy, Brier score is uniquely minimized by true calibrated probabilities
+    (cannot reward class collapse) while preventing overconfident logit outliers from
+    discarding 85-90%-accurate expressive stepping stones in favor of underfitting models."""
+    if env is not None:
+        return env["valid_brier"](compile_graph(graph), params, _as_inputs(x), y,
+                                  torch.Generator().manual_seed(seed))
     if loss_fn is not None:
         return loss(graph, params, x, y, seed=seed, loss_fn=loss_fn)
     xs = _as_inputs(x)
@@ -177,8 +185,12 @@ def bounded_loss(graph: Graph, params: dict[str, torch.Tensor],
 def example_losses(graph: Graph, params: dict[str, torch.Tensor],
                    x: torch.Tensor | list[torch.Tensor] | tuple[torch.Tensor, ...],
                    y: torch.Tensor, *, limit: int = 64, seed: int = 0,
-                   loss_fn: Callable[[list[torch.Tensor], torch.Tensor], torch.Tensor] | None = None) -> list[float]:
+                   loss_fn: Callable[[list[torch.Tensor], torch.Tensor], torch.Tensor] | None = None,
+                   env: dict | None = None) -> list[float]:
     """Per-example validation losses on up to `limit` examples for op-name-free behavioral niching."""
+    if env is not None:
+        return env["example_losses"](compile_graph(graph), params, _as_inputs(x), y,
+                                     torch.Generator().manual_seed(seed), limit=limit)
     xs = _as_inputs(x)
     n = min(len(y), limit)
     sub_xs = [t[:n] for t in xs]
@@ -201,7 +213,11 @@ def example_losses(graph: Graph, params: dict[str, torch.Tensor],
 
 def accuracy(graph: Graph, params: dict[str, torch.Tensor],
              x: torch.Tensor | list[torch.Tensor] | tuple[torch.Tensor, ...],
-             y: torch.Tensor, seed: int = 0) -> float:
+             y: torch.Tensor, seed: int = 0,
+             env: dict | None = None, **env_kwargs) -> float:
+    if env is not None:
+        return env["accuracy"](compile_graph(graph), params, _as_inputs(x), y,
+                               torch.Generator().manual_seed(seed), **env_kwargs)
     xs = _as_inputs(x)
     run = compile_graph(graph)
     with torch.no_grad():
