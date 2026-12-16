@@ -357,6 +357,37 @@ unified bidirectional comprehension + production benchmark:
   `clarify_tf` and `65.4%` 863p `witness_clarify`), cleanly exposing the 3-head
   co-adaptation cliff (3 coupled heads consuming ~30 of 64 nodes at `start()`).
 
+### Stage 16 — Architectural & Optimizer Scaling Audit (Bridge to Milestone 6)
+
+To determine whether our pure-atomic discoveries genuinely **scale** beyond
+6-object 1,024-example worlds, we built [scaling.py](../substrate/scaling.py)
+and ran fair validation-LR-tuned multi-seed audits across 12–16 objects, `6×6`
+compositional spaces, 2-hop multi-relation chains (`L = 7`), continuous Gaussian
+perceptual noise, and up to `12,288` examples — plus 6 external PyTorch
+benchmarks for Seed 942's `RMS-Modulated Adam`:
+
+- **Three evolved mechanisms scaled strongly past 103k–105k 3-layer Transformers
+  at 10×–58× fewer parameters:**
+  1. **MLP-Mixer Outer-Product (Seed 752, 9k params):** Hit **`92.9%`** (`min
+     91.4%`) on 16-object noisy 2-hop S3 vs `90.2%` for `103k` `tf_64_3L` (and
+     `86.0%` vs `85.4%` on 12-object noisy S2).
+  2. **Zero-Softmax Tropical Max-Plus Attention (Seed 813, 9.8k params, zero
+     `softmax`/`exp`):** Hit **`91.1%`** (`min 89.1%`) on 16-object 2-hop S3 —
+     beating BOTH `40k` `tf_48_2L` (`80.6%`) and `103k` `tf_64_3L` (`90.2%`)!
+  3. **Additive Log-Odds Bayesian Belief Filter (Seed 932, 1.8k params):** Hit
+     **`95.1%`** (`94.8%` repair) on 12-object noisy 2D multi-turn S4 vs `81.8%`
+     for `105k` CLS-state `multiturn_tf_64` — and a controlled ablation showed
+     transplanting Seed 932's **per-object stabilized log-odds belief state**
+     into the 40k Transformer lifted it `+17.0 pp` (`82.1% → 99.1%`)!
+- **What did not scale:** `path_sig` (`55–70.5%`) and naive `belief_mult`
+  (`63.6%`), cleanly separating scalable mechanisms from small-world curiosities.
+- **External optimizer generality (`RMSModulatedAdam`):** Won **4/6** external
+  benchmarks (`ill_cond_reg` `-30.4%` MSE, `tf_comm_prod` `+6.4 pp`,
+  `tf_scaled_s2` `+1.3 pp`, `deep_tanh_spiral` `99.8%`), beat `Adam`/`Lion` by
+  `+10.9 pp` on `gru_long_memory` (tying `AdamW`), and lost cleanly on noisy
+  2D ConvNets (`cnn_shapes16`: `88.3%` vs `95.7%` Lion / `92.5%` Adam).
+
+
 
 
 

@@ -1029,6 +1029,71 @@ class SubstrateTests(unittest.TestCase):
         cl_res = eval_clarify_transformer(cdata, d_model=16, n_layers=1, steps=5, seeds=1)
         self.assertIn("control_zero_reply", cl_res)
 
+    def test_scaling_audit_worlds_architectures_and_rms_modulated_adam(self):
+        from pathlib import Path
+        from substrate.scaling import (
+            LionOptimizer, RMSModulatedAdam, _build_arch, _make_ext_task,
+            scaled_dialogue_rollout, scaled_dialogue_s4_task,
+            scaled_rel_s2_task, scaled_rel_s3_2hop_task,
+        )
+
+        # 1. Exact numerical equivalence between standalone RMSModulatedAdam and Seed 942's evolved Graph.rule.
+        with open(Path(__file__).resolve().parents[1] / "runs" / "m5b-v3-prod-darwinian.json") as f:
+            r942 = [r for r in json.load(f) if r["seed"] == 942][0]
+        rule942 = decode(r942["winner_genome"]).rule
+        net = mlp(8, 6, 2)
+        x = torch.randn(32, 8, generator=torch.Generator().manual_seed(0))
+        y = torch.randint(0, 2, (32,), generator=torch.Generator().manual_seed(1))
+        p_rule, _ = train(net, x, y, steps=20, batch=32, seed=7, rule=rule942)
+        gen = torch.Generator().manual_seed(7)
+        p_pt = init_params(net, gen)
+        opt = RMSModulatedAdam(list(p_pt.values()), lr=1e-2)
+        run_net = compile_graph(net)
+        for _ in range(20):
+            idx = torch.randint(len(y), (32,), generator=gen)
+            lv = F.cross_entropy(run_net(p_pt, [x[idx]])[0], y[idx])
+            opt.zero_grad()
+            lv.backward()
+            opt.step()
+        for k in p_rule:
+            torch.testing.assert_close(p_rule[k], p_pt[k], atol=1e-5, rtol=1e-5)
+
+        # 2. Lion optimizer steps cleanly.
+        p_lion = init_params(net, torch.Generator().manual_seed(7))
+        lopt = LionOptimizer(list(p_lion.values()), lr=1e-3)
+        lv = F.cross_entropy(run_net(p_lion, [x])[0], y)
+        lopt.zero_grad()
+        lv.backward()
+        lopt.step()
+        self.assertTrue(all(torch.isfinite(t).all() for t in p_lion.values()))
+
+        # 3. Scaled S2, S3 (16-object 2-hop), and S4 (12-object 2D noisy dialogue) shapes & forward passes.
+        s2 = scaled_rel_s2_task(0, train_examples=32, eval_examples=16)
+        self.assertEqual(tuple(s2["train"][0][0].shape), (32, 4, 18))
+        self.assertEqual(tuple(s2["train"][0][1].shape), (32, 12, 14))
+        for a in ("mixer_outer_1L", "mixer_outer_2L", "path_sig_1hop", "tropical_attn", "tf_48_2L"):
+            out = _build_arch(a, s2)(s2["train"][0][0][:4], s2["train"][0][1][:4])
+            self.assertEqual(tuple(out.shape), (4, 12))
+
+        s3 = scaled_rel_s3_2hop_task(0, train_examples=32, eval_examples=16)
+        self.assertEqual(tuple(s3["train"][0][0].shape), (32, 7, 18))
+        self.assertEqual(tuple(s3["train"][0][1].shape), (32, 16, 14))
+        for a in ("mixer_outer_2L", "path_sig_2hop", "tropical_attn", "tf_48_2L"):
+            out = _build_arch(a, s3)(s3["train"][0][0][:4], s3["train"][0][1][:4])
+            self.assertEqual(tuple(out.shape), (4, 16))
+
+        s4 = scaled_dialogue_s4_task(0, train_examples=32, eval_examples=16)
+        for a in ("belief_additive", "belief_mult", "multiturn_tf_48"):
+            l1, l2, _ = scaled_dialogue_rollout(_build_arch(a, s4), [t[:4] for t in s4["train"][0]])
+            self.assertEqual(tuple(l1.shape), (4, 12))
+            self.assertEqual(tuple(l2.shape), (4, 12))
+
+        # 4. All 6 external optimizer tasks instantiate cleanly.
+        for tname in ("deep_tanh_spiral", "cnn_shapes16", "gru_long_memory", "ill_cond_reg",
+                      "tf_scaled_s2", "tf_comm_prod"):
+            model, _, _, _, _ = _make_ext_task(tname, 0)
+            self.assertGreater(sum(p.numel() for p in model.parameters()), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

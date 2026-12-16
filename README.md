@@ -70,8 +70,19 @@ Active development lives in [substrate/](substrate/):
   ambiguous twins, **`+48.7 pp` over PyTorch Adam**). Pure Darwinian screening
   and evolvable persistent state width (`resize_state`) are now defaults; 3/5
   reliability on `grounded_prod` (`1/5`), bidirectional `grounded_clarify`
-  (`0/5`, `33.1%` vs `30.1%` ctrl, `+12.1 pp` informative question rate), and
-  IID-validated `pattern` (`0/5`) remain open frontiers.
+  (`0/5`, `33.1%` vs `30.1%` ctrl), and IID-validated `pattern` (`0/5`) remain
+  open frontiers.
+- **Scaling audit confirms 3 evolved mechanisms beat 103k–105k 3-layer Transformers at 10×–58× fewer parameters:**
+  On 12–16 object `6×6` noisy 2-hop & 2-turn worlds (`8k–12k` examples,
+  [scaling.py](substrate/scaling.py)), generalized **MLP-Mixer Outer-Product**
+  (`92.9%`, 9k params) and **Zero-Softmax Tropical Attention** (`91.1%`, 9.8k
+  params) both beat a tuned 103k 3-layer Transformer (`90.2%`), while **Additive
+  Log-Odds Belief Filtering** (`95.1%`, 1.8k params) beat a 105k CLS-memory
+  Transformer (`81.8%`) — and transplanting its per-object belief state into the
+  40k Transformer lifted it to `99.1%`. Standalone **`RMS-Modulated Adam`** won
+  4/6 external PyTorch benchmarks (`-30.4%` MSE on 1000× ill-conditioned
+  regression, `+6.4 pp` on communicative Transformers), tied `AdamW` on long-memory
+  GRUs, and lost on noisy 2D ConvNets (`88.3%` vs `95.7%` Lion).
 
 Explore the full documentation:
 

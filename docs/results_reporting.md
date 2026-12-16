@@ -679,6 +679,57 @@ than `start`'s `0.748` — and was discarded by selection!).
     because wider state only pays off *after* a working question head already
     exists). This cleanly marks the current pure-atomic co-adaptation frontier.
 
+---
+
+## 10. Architectural & Optimizer Scaling Audit (`scaling-arch.json`, `scaling-opt.json`)
+
+To test whether our pure-atomic discoveries are **genuine scalable mechanisms**
+or **1,024-example 6-object small-world artifacts**, we built
+[substrate/scaling.py](../substrate/scaling.py) and ran two fair, LR-tuned
+multi-seed audits (zero evolutionary tuning; every model & optimizer tuned
+strictly on `valid` across an identical LR grid):
+
+### 10.1 Part 1 — Architecture Scaling Across Data, Object Count, 2-Hop Depth & Noise (`scaling-arch.json`, 3 seeds each)
+
+- **S1:** Base `grounded_rel` (`6` objects, `4×4`, `L = 4`) scaled 8× in data (`1,024 → 8,192`).
+- **S2:** `12` objects, `6×6` strict 3-way disjoint combos, 2D 4-relation syntax (`LEFT/RIGHT/ABOVE/BELOW`), Gaussian perceptual noise `σ = 0.25` (`2,048` & `8,192` examples).
+- **S3:** `16` objects, `6×6` combos, **2-hop multi-relation chains (`L = 7`)** where intermediate landmark `(C_m, S_m)` appears twice (1-hop shortcut strictly capped at `50%`), Gaussian noise `σ = 0.15` (`4,096` & `12,288` examples).
+- **S4:** `12` objects, `6×6` combos, 2D noisy (`σ = 0.20`) 2-turn physical state-changing interactive repair (`2,048` & `8,192` examples).
+
+| Regime (max data tier) | Architecture | Params | `valid` | **`held_out`** *(min)* | Control (`shuf` / `0_state`) | Finding |
+|---|---|---:|---:|---:|---:|---|
+| **S1** (`8,192`, 6-obj 1-hop) | `tf_64_3L` *(3-layer TF)* | 102,337 | 69.6% | **66.3%** *(46.8%)* | `shuf 18.2%` | Best on S1 at 8× data (`tf_48_2L` 61.8%, `mixer_1L` 58.8%, `tropical` 55.8%) |
+| **S2** (`8,192`, 12-obj 2D noisy) | **`mixer_outer_2L`** *(Seed 752)* | **8,982** | 87.1% | **86.0%** *(**84.4%**)* | `shuf 21.9%` | **Beats 103k 3L TF (`85.4%`, min `75.8%`) & 40k 2L TF (`76.5%`) at 11.5× fewer params** |
+| **S2** (`8,192`) | **`mixer_outer_1L`** *(Seed 752)* | **2,386** | 86.1% | **85.1%** *(82.0%)* | `shuf 21.2%` | Matches 103k TF at **43× fewer params** (beat it `+4.5 pp` at `2,048`: `82.2%` vs `77.7%`) |
+| **S2** (`8,192`) | **`tropical_attn`** *(Seed 813, 0 softmax)* | **9,697** | 86.9% | **84.0%** *(80.3%)* | `shuf 17.0%` | **+7.5 pp** over 40k `tf_48_2L` (`76.5%`) with **zero softmax / zero exp** |
+| **S2** (`8,192`) | `path_sig_1hop / 2hop` *(Seed 751)* | 3.2–8.9k | 60–63% | **55–57%** | `shuf 21–26%` | **Did not scale** cleanly to 12-obj noisy 2D scenes |
+| **S3** (`12,288`, 16-obj **2-hop** noisy) | **`mixer_outer_2L`** *(Seed 752)* | **9,054** | **94.3%** | **92.9%** *(**91.4%**)* | `shuf 13.7%` | **Beats 103k 3L TF (`90.2%`, min `85.7%`) by `+2.7 pp` & 40k TF (`80.6%`) by `+12.3 pp` at 11.4× fewer params!** |
+| **S3** (`12,288`, 16-obj **2-hop** noisy) | **`tropical_attn`** *(Seed 813, 0 softmax)* | **9,793** | 92.2% | **91.1%** *(**89.1%**)* | `shuf 10.9%` | **Beats 103k 3L TF (`90.2%`) & 40k TF (`80.6%`) at 10.5× fewer params with zero softmax/exp!** |
+| **S3** (`12,288`, 16-obj **2-hop** noisy) | `tf_64_3L` / `tf_48_2L` | 103k / 40k | 93.0 / 85.3% | **90.2% / 80.6%** | `shuf 10%` | Strong baseline; both evolved families beat it on mean & worst-seed floor |
+| **S3** (`12,288`) | `path_sig_2hop` / `1hop` *(Seed 751)* | 8.9k / 3.2k | 73.3 / 69.2% | **70.5% / 65.1%** | `shuf 15–16%` | Improved with 2-hop depth (+5.4 pp), still ~22 pp behind `mixer_outer_2L` & `tropical_attn` |
+| **S4** (`8,192`, 12-obj 2D noisy 2-turn) | **`belief_additive`** *(Seed 932)* | **1,805** | **97.3%** | **95.1%** *(**94.9%**)* | `rep 94.8%`, `0st 29.9%` | **Beats 105k CLS-state `multiturn_tf_64` (`81.8%`) by `+13.3 pp` at 58× fewer params!** |
+| **S4** (`8,192`) | `belief_mult` *(Seed 914)* | 1,805 | 79.8% | **63.6%** *(61.8%)* | `rep 60.3%`, `0st 63.6%` | Naive sigmoid multiplicative gating collapsed to stateless pass-through at 12 objects |
+| **S4** (`8,192`) | `multiturn_tf_48 / 64` *(CLS memory)* | 41k / 105k | 91.6 / 91.9% | **82.1% / 81.8%** | `rep 75–77%` | Bottlenecked by single pooled state vector across 12 objects |
+| **S4** (`8,192`) | *Control: `ObjStateMultiTurnTF`* *(40k TF + Seed 932's per-object log-odds state!)* | 39,841 | — | **99.1%** *(97.8%)* | `rep 98.5%`, `0st 13.8%` | **Transplanting Seed 932's evolved per-object belief state into the 40k Transformer lifted it `+17.0 pp` (`82.1% → 99.1%`)!** |
+
+### 10.2 Part 2 — External Optimizer Generality Audit (`RMS-Modulated Adam`, `scaling-opt.json`, 5 seeds × 6-LR valid sweep)
+
+Exact standalone PyTorch implementation of Seed 942's co-evolved rule
+(`RMSModulatedAdam`: `v_t = 0.999 v_{t-1} + 0.001 g² · g_rms`, verified to match
+Seed 942's compiled `Graph.rule` to `4.05e-6`), compared against LR-swept
+`Adam`, `AdamW`, and `Lion` (`lr ∈ {1e-4, 3e-4, 1e-3, 3e-3, 1e-2, 3e-2}`, picked
+strictly on `valid`):
+
+| External Task & Architecture (`5` seeds each) | `Adam` | `AdamW` | `Lion` | **`RMS-Adam`** *(Seed 942)* | **`RMS-AdamW`** | Outcome |
+|---|---:|---:|---:|---:|---:|---|
+| **`ill_cond_reg`** *(1000× Hessian scale, MSE ↓)* | `1.019 ± 0.39` | `1.067 ± 0.49` | `5.770 ± 1.41` | **`0.710 ± 0.20`** | `0.979 ± 0.47` | **RMS-Adam wins (`-30.4%` MSE, half the variance)** |
+| **`tf_comm_prod`** *(39k Speaker TF, comm loss)* | 33.2% | 33.1% | 33.1% | **`39.6%`** *(val 47.8%)* | 22.4% | **RMS-Adam wins (`+6.4 pp` held-out, `+5.2 pp` valid)** |
+| **`tf_scaled_s2`** *(40k Scaled TF on 12-obj S2)* | 77.5% | 79.1% | 76.2% | 79.3% *(**val 83.0%**)* | **`80.4%`** | **RMS-AdamW wins held-out (`+1.3 pp`), RMS-Adam wins valid (`+2.7 pp`)** |
+| **`deep_tanh_spiral`** *(8-layer vanishing tanh MLP)* | 99.4% | 99.6% | 99.3% | **`99.8%`** | **`99.8%`** | **RMS-Adam/W wins (near saturation)** |
+| **`gru_long_memory`** *(2-layer GRU, `T = 36`)* | 57.7% | **`69.5%`** | 59.4% | 68.6% | 68.5% | Beats `Adam` (`+10.9 pp`) & `Lion` (`+9.2 pp`); ties `AdamW` |
+| **`cnn_shapes16`** *(2D ConvNet, noisy 16×16)* | 92.5% | 91.8% | **`95.7%`** | 87.3% | 88.3% | **Honest loss** (`-4.2` to `-7.4 pp`; confirmed down to `lr=3e-5`) |
+
+
 
 
 
