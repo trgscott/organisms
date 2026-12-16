@@ -1,0 +1,99 @@
+{
+ "device": "mps",
+ "mqar": [
+  {
+   "attn_kind": "softmax",
+   "params": 115968,
+   "best_lr": 0.001,
+   "valid": 0.11977083333333333,
+   "test_id_64": 0.11881249999999999,
+   "test_id_min": 0.10525,
+   "test_extrap_128": 0.06347916666666667,
+   "ms_per_step": 4.49
+  },
+  {
+   "attn_kind": "tropical_centered",
+   "params": 115968,
+   "best_lr": 0.003,
+   "valid": 0.9919166666666667,
+   "test_id_64": 0.9920416666666667,
+   "test_id_min": 0.9778125,
+   "test_extrap_128": 0.4829270833333334,
+   "ms_per_step": 14.29
+  },
+  {
+   "attn_kind": "tropical_raw",
+   "params": 115968,
+   "best_lr": 0.003,
+   "valid": 0.9998958333333333,
+   "test_id_64": 0.9999791666666668,
+   "test_id_min": 0.9999375,
+   "test_extrap_128": 0.4978229166666666,
+   "ms_per_step": 14.33
+  }
+ ],
+ "listops": [
+  {
+   "attn_kind": "softmax",
+   "params": 151040,
+   "best_lr": 0.003,
+   "valid": 0.373,
+   "test_id": 0.397,
+   "test_id_min": 0.395,
+   "test_ood_depth56": 0.2926666666666667,
+   "ms_per_step": 9.84
+  },
+  {
+   "attn_kind": "tropical_centered",
+   "params": 151040,
+   "best_lr": 0.003,
+   "valid": 0.3713333333333333,
+   "test_id": 0.38066666666666665,
+   "test_id_min": 0.375,
+   "test_ood_depth56": 0.29666666666666663,
+   "ms_per_step": 40.51
+  },
+  {
+   "attn_kind": "tropical_raw",
+   "params": 151040,
+   "best_lr": 0.003,
+   "valid": 0.37333333333333335,
+   "test_id": 0.37733333333333335,
+   "test_id_min": 0.37,
+   "test_ood_depth56": 0.298,
+   "ms_per_step": 40.09
+  }
+ ],
+ "shakespeare": [
+  {
+   "attn_kind": "softmax",
+   "params": 807936,
+   "best_lr": 0.003,
+   "valid_loss": 1.5058712035417556,
+   "test_loss": 1.755744618177414,
+   "test_bpc": 2.5330040537120415,
+   "test_loss_max": 1.7614773094654084,
+   "ms_per_step": 27.42
+  },
+  {
+   "attn_kind": "tropical_centered",
+   "params": 807936,
+   "best_lr": 0.003,
+   "valid_loss": 1.5101303746302923,
+   "test_loss": 1.7706219653288524,
+   "test_bpc": 2.5544675286690057,
+   "test_loss_max": 1.7890722185373307,
+   "ms_per_step": 165.11
+  },
+  {
+   "attn_kind": "tropical_raw",
+   "params": 807936,
+   "best_lr": 0.003,
+   "valid_loss": 1.5017490277687708,
+   "test_loss": 1.7645634422699612,
+   "test_bpc": 2.545726927496832,
+   "test_loss_max": 1.771423614025116,
+   "ms_per_step": 165.5
+  }
+ ]
+}

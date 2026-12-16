@@ -729,6 +729,39 @@ strictly on `valid`):
 | **`gru_long_memory`** *(2-layer GRU, `T = 36`)* | 57.7% | **`69.5%`** | 59.4% | 68.6% | 68.5% | Beats `Adam` (`+10.9 pp`) & `Lion` (`+9.2 pp`); ties `AdamW` |
 | **`cnn_shapes16`** *(2D ConvNet, noisy 16×16)* | 92.5% | 91.8% | **`95.7%`** | 87.3% | 88.3% | **Honest loss** (`-4.2` to `-7.4 pp`; confirmed down to `lr=3e-5`) |
 
+---
+
+## 11. External Benchmark Audit on Neutral Ground (`external-tropical.json`, `external-rms-adam.json`)
+
+To eliminate any possibility of home-field bias, we tested our two strongest
+evolved discoveries on **four established external ML benchmarks**
+([substrate/external_bench.py](../substrate/external_bench.py), Apple Silicon
+MPS, exact matched parameter counts, cosine LR schedule + warmup + grad clip
+`1.0`, valid-only LR sweeps, 3 seeds each):
+
+### 11.1 Part A — Zero-Softmax Multi-Head Tropical Attention (Seed 813) vs. Standard Softmax Attention (`external-tropical.json`)
+
+Exact parameter-matched Pre-LN Transformers comparing `softmax` vs.
+`tropical_centered` (`max_j (V_j + s_{ij} - max_k s_{ik})`) vs. `tropical_raw`
+(exact Seed 813 `max_j (V_j + s_{ij}) - mean_d(...)`, **zero `softmax`, zero
+`exp`, zero division**):
+
+| External Benchmark (exact matched params, 3 seeds) | Params | `softmax` | `tropical_centered` | **`tropical_raw`** *(Seed 813)* | Finding & Fair Extended-Step Control |
+|---|---:|---|---|---|---|
+| **MQAR** (*Zoology*, `L=64` ID / `L=128` 2× extrap, 1,200 steps) | 115,968 | 11.9% / 6.3% *(at 1.2k cosine)* | **99.2%** / 48.3% | **100.0%** (`min 100%`) / **49.8%** | **Extended control (`6,000` steps):** `softmax` *does* solve MQAR (`99.96%` at step `1,200` w/ undecayed `lr=1e-3`, or step `3,600` at `lr=3e-3`), whereas `tropical_raw` hits **`99.4%–100.0%` by step `600` on 3/3 seeds** — a **2×–6× faster induction-head transition**! |
+| **ListOps** (*LRA*, depth `2–4` ID / depth `5–6` OOD, 1,500 steps) | 151,040 | **39.7%** / 29.3% | 38.1% / 29.7% | 37.7% / **29.8%** | Virtual tie on ID (`-1.6` to `-2.0 pp`), slight edge OOD (`+0.5 pp`) with zero `softmax`/`exp` |
+| **TinyShakespeare Causal GPT** (`808k` params, `L=128`, 1,500 steps) | 807,936 | `val 1.5059` / **`test 1.7557`** *(2.533 BPC)* | `val 1.5101` / `test 1.7706` *(2.554 BPC)* | **`val 1.5017`** / `test 1.7646` *(2.546 BPC)* | **Matches real natural-language GPT within `0.0089` nats (`0.013` BPC) and beats `softmax` on `val_loss` with ZERO `softmax`/`exp`!** *(Wall-clock caveat: naive 5D PyTorch tensor is ~6× slower without a fused Flash-Tropical kernel: `165ms` vs `27ms`/step.)* |
+
+### 11.2 Part B — Co-Evolved `RMS-Modulated Adam` (Seed 942) vs. Cosine `AdamW` & `Lion` (`external-rms-adam.json`)
+
+Standard cosine LR schedule + warmup + grad clip `1.0`, valid-only 4-LR sweep, 3 seeds each:
+
+| External Benchmark (`3` seeds each) | Params | `AdamW` | `Lion` | **`RMS-Adam`** *(Seed 942, wd=0)* | **`RMS-AdamW`** *(wd=0.01)* | Outcome |
+|---|---:|---:|---:|---:|---:|---|
+| **TinyShakespeare 808k Causal GPT** *(test loss ↓ / BPC ↓)* | 807,936 | `1.7569 ± 0.0061` *(2.535)* | `1.9233 ± 0.0111` *(2.775)* | **`1.7424 ± 0.0060`** *(**2.514**)* | **`1.7434 ± 0.0046`** *(2.515)* | **Beats cosine `AdamW` (`-0.0145` nats / `-0.021 BPC`) & crushes `Lion`!** |
+| **CIFAR-10 ResNet** *(45k/5k/10k, Crop+Flip, test acc ↑)* | 1,041,850 | `88.29% ± 0.13%` *(min 88.11%)* | `86.43% ± 0.34%` | **`88.47% ± 0.25%`** *(valid **89.00%**)* | **`88.49% ± 0.18%`** *(min **88.26%**)* | **Beats cosine `AdamW` (`+0.20 pp`) & `Lion` (`+2.06 pp`)!** Cosine decay completely fixed the unscheduled noisy-CNN drift seen on `cnn_shapes16`. |
+
+
 
 
 

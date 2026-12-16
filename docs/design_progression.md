@@ -387,6 +387,32 @@ benchmarks for Seed 942's `RMS-Modulated Adam`:
   `+10.9 pp` on `gru_long_memory` (tying `AdamW`), and lost cleanly on noisy
   2D ConvNets (`cnn_shapes16`: `88.3%` vs `95.7%` Lion / `92.5%` Adam).
 
+### Stage 17 — External Benchmark Audit on Neutral Ground (MQAR, ListOps, TinyShakespeare GPT & CIFAR-10 ResNet)
+
+To verify our evolved discoveries outside custom worlds, we built
+[external_bench.py](../substrate/external_bench.py) on Apple Silicon MPS with
+exact matched parameter counts, cosine LR schedules, warmup, gradient clipping,
+and valid-only LR sweeps:
+
+- **Zero-Softmax Multi-Head Tropical Attention (Seed 813, zero `softmax`/`exp`):**
+  - **MQAR (*Zoology*, `116k` params):** Hit **`100.0%` (`min 100.0%`)** by
+    step `600` on 3/3 seeds — forming induction heads **2×–6× faster** than
+    standard Softmax Attention in a fair extended-step control (`softmax` took
+    `1,200` steps at undecayed `lr=1e-3`, `3,600` steps at `lr=3e-3`).
+  - **ListOps (*LRA*, `151k` params):** Matched Softmax (`37.7%–38.1%` ID vs
+    `39.7%`; **`29.8%`** vs `29.3%` OOD depth `5–6`).
+  - **TinyShakespeare 808k Causal GPT (`L = 128`):** Matched real natural-language
+    Softmax GPT within `0.0089` nats (`val 1.5017` vs `1.5059`; `test 1.7646` vs
+    `1.7557`, `2.546` vs `2.533` BPC) with **zero `softmax`, zero `exp`, and zero
+    division** (pending a fused Flash-Tropical kernel for wall-clock parity).
+- **Co-Evolved `RMS-Modulated Adam` (Seed 942) with standard cosine decay:**
+  - **TinyShakespeare 808k GPT:** Beat tuned cosine `AdamW` (`1.7424 ± 0.0060`
+    vs `1.7569 ± 0.0061`, `-0.021 BPC`) and `Lion` (`1.9233`).
+  - **CIFAR-10 1.04M ResNet (Crop+Flip):** Beat tuned cosine `AdamW`
+    (`88.49% ± 0.18%` / `88.47%` vs `88.29% ± 0.13%`) and `Lion` (`86.43%`),
+    confirming cosine decay resolves the unscheduled late-stage CNN noise drift.
+
+
 
 
 

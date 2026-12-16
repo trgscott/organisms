@@ -8,4 +8,6 @@ dist/
 .pytest_cache/
 .coverage
 .DS_Store
+data/
+
 

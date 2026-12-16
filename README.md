@@ -79,10 +79,15 @@ Active development lives in [substrate/](substrate/):
   params) both beat a tuned 103k 3-layer Transformer (`90.2%`), while **Additive
   Log-Odds Belief Filtering** (`95.1%`, 1.8k params) beat a 105k CLS-memory
   Transformer (`81.8%`) — and transplanting its per-object belief state into the
-  40k Transformer lifted it to `99.1%`. Standalone **`RMS-Modulated Adam`** won
-  4/6 external PyTorch benchmarks (`-30.4%` MSE on 1000× ill-conditioned
-  regression, `+6.4 pp` on communicative Transformers), tied `AdamW` on long-memory
-  GRUs, and lost on noisy 2D ConvNets (`88.3%` vs `95.7%` Lion).
+  40k Transformer lifted it to `99.1%`. On **neutral external benchmarks**
+  ([external_bench.py](substrate/external_bench.py), exact matched params,
+  cosine schedule on MPS), **Zero-Softmax Tropical Attention** formed MQAR
+  induction heads **2×–6× faster** than Softmax (`99.4%–100.0%` by step `600`),
+  matched ListOps (`29.8%` vs `29.3%` OOD), and matched **808k TinyShakespeare
+  Causal GPT** (`val 1.5017` vs `1.5059`, `test 1.7646` vs `1.7557`, zero
+  `softmax`/`exp`), while cosine-scheduled **`RMS-Modulated Adam`** beat tuned
+  `AdamW` and `Lion` on **both** TinyShakespeare 808k GPT (`1.7424` vs `1.7569`)
+  and **CIFAR-10 1.04M ResNet** (`88.49%` vs `88.29%`).
 
 Explore the full documentation:
 

@@ -1094,6 +1094,41 @@ class SubstrateTests(unittest.TestCase):
             model, _, _, _, _ = _make_ext_task(tname, 0)
             self.assertGreater(sum(p.numel() for p in model.parameters()), 0)
 
+    def test_external_bench_param_matched_tropical_attention_and_generators(self):
+        from substrate.external_bench import (
+            LISTOPS_VOCAB, SequenceTransformer, SmallResNetCIFAR,
+            make_listops_split, make_mqar_split,
+        )
+
+        # Exact parameter equality across softmax, tropical_centered, and tropical_raw.
+        counts = {}
+        x = torch.randint(0, 32, (4, 16))
+        for kind in ("softmax", "tropical_centered", "tropical_raw"):
+            m = SequenceTransformer(32, 32, d_model=32, n_layers=2, n_heads=4,
+                                    attn_kind=kind, causal=True)
+            counts[kind] = sum(p.numel() for p in m.parameters())
+            out = m(x)
+            self.assertEqual(tuple(out.shape), (4, 16, 32))
+            self.assertTrue(torch.isfinite(out).all())
+            out.sum().backward()
+        self.assertEqual(counts["softmax"], counts["tropical_centered"])
+        self.assertEqual(counts["softmax"], counts["tropical_raw"])
+
+        # MQAR and ListOps benchmark generators produce valid shapes and targets.
+        mx, my = make_mqar_split(0, 16, seq_len=64, n_kv=16)
+        self.assertEqual(tuple(mx.shape), (16, 64))
+        self.assertEqual(int((my != -100).sum()), 16 * 16)
+        lx, ly = make_listops_split(0, 16, min_depth=2, max_depth=4, max_len=96)
+        self.assertEqual(tuple(lx.shape), (16, 96))
+        self.assertTrue(int(ly.min()) >= 0 and int(ly.max()) <= 9)
+        m_lo = SequenceTransformer(len(LISTOPS_VOCAB), 10, d_model=32, n_layers=2, n_heads=4,
+                                   attn_kind="tropical_raw", causal=False, pool_first=True)
+        self.assertEqual(tuple(m_lo(lx[:4], pad_mask=(lx[:4] == 0)).shape), (4, 10))
+
+        # CIFAR-10 ResNet executes cleanly on 32x32 RGB tensors.
+        res = SmallResNetCIFAR(width=16)
+        self.assertEqual(tuple(res(torch.randn(4, 3, 32, 32)).shape), (4, 10))
+
 
 if __name__ == "__main__":
     unittest.main()
