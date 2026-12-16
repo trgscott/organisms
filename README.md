@@ -51,22 +51,27 @@ Active development lives in [substrate/](substrate/):
 - **Expressiveness is verified:** All 5 canonical architecture families and 9
   textbook optimizers (including `AdamW`, `Lion`, `LARS`, and `LAMB`) are
   hand-built as witnesses from the same 28 primitives and verified to `< 1e-10`.
-- **Pure-atomic reliability clears on 5a grounded language & attention; Milestone 5b underway:**
-  In Frozen v5 (pure-atomic defaults, zero macros, zero op-named niches, equal
-  4M-step budget with matching controls), evolution cleared **`5/5` strict
-  passes on unseen `grounded_rel`** (**81.5%** vs **70.2%** control, **+47.2 pp**
-  vs **+9.9 pp** syntax drop, median **162 parameters** — 247× smaller and
-  +25.2 pp higher than our tuned 40k-parameter `MultimodalTransformer`) and
-  **`3/5 ≥ 90%` on content-based attention** (**72.5%** vs **44.9%** control,
-  discovering 16-node **Tropical Max-Plus Attention** at `99.1%`). In
-  **Milestone 5b** (same frozen search untouched), pure-atomic multi-output
-  evolution on 2-turn state-changing interactive repair (`grounded_dialogue`)
-  beat both controls (**65.3%** vs **44.9%**, `+43.0 pp` vs `+8.3 pp` memory
-  drop) and a 40k `MultiTurnTransformer` (`55.8%`), discovering an 836-param
-  **Bayesian Belief-State Filter** (`93.3%`, `91.0%` repair-only), while
-  communicative language production (`grounded_prod`) produced a 100%-grammatical
-  relational speaker (`59.0%` with zero target text) though 5-seed reliability
-  (`34.8%` vs `35.3%` ctrl) and IID-validated `pattern` (`0/5`) remain open.
+- **Pure-atomic reliability clears on 5a grounded language, attention & 5b multi-turn repair (`grounded_prod` & `pattern` still open):**
+  Under pure-atomic defaults (zero macros, zero op-named niches, equal 4M-step
+  budget with matching controls), evolution has cleared **`5/5` strict passes on
+  unseen `grounded_rel`** (**81.5%** vs **70.2%** control, **+47.2 pp** vs
+  **+9.9 pp** syntax drop, median **162 parameters** — 247× smaller and +25.2 pp
+  higher than our tuned 40k `MultimodalTransformer`), **`3/5 ≥ 90%` on
+  content-based attention** (**72.5%** vs **44.9%** control, discovering 16-node
+  **Tropical Max-Plus Attention** at `99.1%`), and   **`3/5` strict passes on 2-turn state-changing interactive repair (`grounded_dialogue`)** (**61.8%** vs
+  **44.0%** control, discovering an **Additive Log-Odds Bayesian Belief Filter**
+  hitting **`94.2%`** / **`92.7%`** repair-only vs `55.8%` for a 40k
+  `MultiTurnTransformer`). On communicative language production
+  (`grounded_prod`, zero target text), pure Darwinian screening (`--no-inherit`)
+  beat inherited screening on **5/5 paired seeds (+27.8 pp)**, averaging
+  **`57.3%`** vs **`30.3%`** control (beating the 39k communicative Transformer
+  `53.1%`) and discovering a **1,033-param speaker + co-evolved `RMS-Modulated
+  Adam`** (`v_t ← 0.999 v + 0.001 g² · g_rms`) hitting **`82.4%`** (`75.5%`
+  ambiguous twins, **`+48.7 pp` over PyTorch Adam**). Pure Darwinian screening
+  and evolvable persistent state width (`resize_state`) are now defaults; 3/5
+  reliability on `grounded_prod` (`1/5`), bidirectional `grounded_clarify`
+  (`0/5`, `33.1%` vs `30.1%` ctrl, `+12.1 pp` informative question rate), and
+  IID-validated `pattern` (`0/5`) remain open frontiers.
 
 Explore the full documentation:
 

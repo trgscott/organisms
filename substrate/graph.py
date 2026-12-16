@@ -436,6 +436,7 @@ def compile_graph(graph: Graph):
             vals[k] = fn(vals, inputs, params, generator, dt)
         return [vals[o] for o in outputs]
 
+    run_compiled.input_shapes = tuple(graph.input_shapes)
     return run_compiled
 
 

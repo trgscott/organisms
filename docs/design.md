@@ -129,6 +129,22 @@ evolved and *why* it works is part of the research.
 - **Natural-environment scaling:** Moving from one-hot words and object vectors
   to raw bytes/subwords, visual patches, and open-ended interactive teachers.
 
+### Active un-hardcoding debt (planned removals)
+
+Only compute and size limits (`max_nodes`, `max_parameters`, `max_scan_steps`,
+`max_elements`, `MAX_RULE_STATES`, step budget) belong permanently on the
+researcher side of the boundary. Every other fixed heuristic currently in the
+codebase is treated as explicit technical debt with a concrete retirement path:
+
+| Current fixed choice | Location | Planned removal / how it becomes evolvable or unnecessary | Target stage |
+|---|---|---|---|
+| ~~Fixed persistent memory shape `DIALOGUE_STATE_DIM = 8`~~ | [world.py](../substrate/world.py), [mutation.py](../substrate/mutation.py) | **Retired in Milestone 5b-3:** multi-turn cells start minimal (`D = 2`) and freely mutate persistent state width `D ∈ [1, 32]` via `resize_state` | **Done (M5b-3)** |
+| ~~Lamarckian `evolve_inheritance = True` default~~ | [search.py](../substrate/search.py) | **Retired after M5b v3 A/B (`+27.8 pp`, 5/5 Darwinian wins):** pure Darwinian (`evolve_inheritance = False`) is now default for from-scratch architecture search (`--evolve-inherit` opt-in for future continual-lifetime deployment) | **Done (M5b-3)** |
+| Fixed parent-selection mixture (`18 / 17 / 40 / 25%`) & ALPS cutoffs (`age <= 10, 30`, `age_gap = 25`) | [search.py](../substrate/search.py) | Replace hand-tuned mixture & restart thresholds with quantile/rank-based population dynamics or meta-evolved selection schedules | Milestone 6 prep |
+| Fixed `parsimony = 0.0005 * nodes` tie-breaker | [search.py](../substrate/search.py) | Replace explicit node penalty with real wall-clock / FLOP compute-budget accounting (smaller graphs naturally buy more evaluations inside a fixed compute budget) | Milestone 6 |
+| Fixed mutation step scales (`sigma = 0.30/0.45`, `0.5` residual wrap, `0.75` splice/merge) | [mutation.py](../substrate/mutation.py) | Fold per-genome mutation step-size & splice/merge weights into `Graph.op_weights` (self-adaptive evolution strategies) | Milestone 6 prep |
+| Fixed `screen_steps = 250` & `verify_threshold = 0.95 * start_loss` | [search.py](../substrate/search.py) | Replace fixed screening fraction with adaptive successive halving driven directly by validation rank stability | Milestone 6 prep |
+
 ## Risks
 
 - **Compute vs. search space:** Pure-atomic search over 18+ operators with
@@ -182,3 +198,11 @@ a protocol written down **before** running:
 - No post-hoc budget extensions, threshold tweaks, or code changes between runs.
 - Numerical failures counted as failures; means reported ahead of single peaks.
 - Hand-built witnesses reported as expressiveness, never as discovery.
+- **Strict publication bar:** We do not treat small-scale synthetic milestones as
+  paper-worthy on their own. A development warrants a peer-reviewed research
+  paper only when it combines: (1) a genuinely novel capability, mechanism, or
+  scientific finding, (2) verified scaling or external generality against
+  strongly tuned modern baselines, (3) pre-declared multi-seed reliability with
+  airtight negative controls and ablations, and (4) a clear insight that
+  meaningfully shifts how researchers think about architecture search,
+  optimization, or grounded language.

@@ -207,7 +207,7 @@ class SubstrateTests(unittest.TestCase):
             self.assertNotEqual(encode(child), before)
             self.assertEqual(check(child), [(2,)])
             self.assertEqual(encode(resolve(child)), encode(child))
-            self.assertLessEqual(child.complexity()["nodes"], 40)
+            self.assertLessEqual(child.complexity()["nodes"], 64)
             used.add(operator)
             current = child if child.complexity()["nodes"] < 28 else start()
         self.assertEqual(used, {operator.__name__ for operator in OPERATORS})
@@ -656,7 +656,7 @@ class SubstrateTests(unittest.TestCase):
 
         p_conv = convolution(20, 5, 8, 2)
         self.assertEqual([_alps_layer(a) for a in (0, 10, 11, 30, 31)], [0, 0, 1, 1, 2])
-        self.assertEqual([_node_band(n) for n in (5, 14, 15, 27, 38)], [0, 0, 1, 1, 2])
+        self.assertEqual([_node_band(n) for n in (5, 16, 17, 32, 33, 48, 60)], [0, 0, 1, 1, 2, 2, 3])
         ak = _archive_key({"nodes": 8, "parameters": 64, "max_rank": 2, "origin_gen": 10}, p_conv,
                           generation=12, archive_mode="generic")
         self.assertEqual(ak, ("alps", 0, 3, 0, 2, 0))
@@ -764,8 +764,9 @@ class SubstrateTests(unittest.TestCase):
             self.assertEqual(loaded[0].nodes[1].op, "tanh")
 
         # Anti-parasite regression: rule signature catches both structural and LR/constant edits,
-        # while topology signature deduplicates architecture clones in finalist selection.
-        from substrate.search import _rule_sig, _select_distinct_topologies, _topo_sig
+        # topology signature deduplicates clones, and _merge_finalists protects proven from-scratch
+        # elites from being evicted by unverified inherited screen scores.
+        from substrate.search import _merge_finalists, _rule_sig, _select_distinct_topologies, _topo_sig
         self.assertEqual(_rule_sig(adam_rule(1e-2)), _rule_sig(adam_rule(1e-2)))
         self.assertNotEqual(_rule_sig(adam_rule(1e-2)), _rule_sig(adam_rule(1e-4)))
         self.assertNotEqual(_rule_sig(adam_rule(1e-2)), _rule_sig(sgd_rule(1e-2)))
@@ -777,12 +778,20 @@ class SubstrateTests(unittest.TestCase):
         g_a2.rule = sgd_rule(1e-5)
         g_a2.inherit_scale = 1.0
         g_b = mlp(20, 8, 2)
+        g_c = mlp(20, 12, 2)
+        g_d = mlp(20, 16, 2)
         self.assertEqual(_topo_sig(g_a1), _topo_sig(g_a2))
         self.assertNotEqual(_topo_sig(g_a1), _topo_sig(g_b))
         # Even if 3 clones of topology A rank ahead of topology B, distinct finalist selection picks both A and B.
         picked = _select_distinct_topologies([0, 1, 2, 3], [g_a1, g_a2, g_a2, g_b],
                                              score_fn=lambda i: float(i), limit=2)
         self.assertEqual(picked, [0, 3])
+        # Proven verified elites (0, 1) cannot be evicted by unverified challengers (2, 3) with lower screen scores.
+        merged = _merge_finalists([0, 1], [0, 1, 2, 3], [g_a1, g_b, g_c, g_d],
+                                  verified_score_fn=lambda i: [0.15, 0.20, 0.90, 0.90][i],
+                                  screen_score_fn=lambda i: [0.15, 0.20, 0.01, 0.02][i],
+                                  limit=4)
+        self.assertEqual(merged, [0, 1, 2, 3])
 
     def test_graph_rule_serialization_mutation_crossover_and_coevolution(self):
         net = convolution(20, 5, 8, 2)
@@ -902,15 +911,16 @@ class SubstrateTests(unittest.TestCase):
 
     def test_milestone5b_grounded_production_and_multiturn_dialogue(self):
         from substrate.grounded import (
-            eval_multiturn_transformer, eval_speaker_transformer,
-            grounded_dialogue_witness, grounded_prod_witness,
+            eval_clarify_transformer, eval_multiturn_transformer, eval_speaker_transformer,
+            grounded_clarify_witness, grounded_dialogue_witness, grounded_prod_witness,
         )
+        from substrate.mutation import resize_state
         from substrate.search import confirm
         from substrate.world import (
-            DIALOGUE_STATE_DIM, HELD_OUT_COMBOS, N_COLORS, N_OBJECTS, N_SHAPES,
-            OBJECT_FEAT_DIM, REL_UTT_LEN, REL_VOCAB_SIZE, TRAIN_COMBOS_DISJOINT,
-            VALID_COMBOS, grounded_dialogue_task, grounded_prod_listener_scores,
-            grounded_prod_task,
+            CLARIFY_UTT_LEN, DIALOGUE_STATE_DIM, HELD_OUT_COMBOS, INITIAL_STATE_DIM,
+            N_COLORS, N_OBJECTS, N_SHAPES, OBJECT_FEAT_DIM, REL_UTT_LEN, REL_VOCAB_SIZE,
+            TRAIN_COMBOS_DISJOINT, VALID_COMBOS, grounded_clarify_task, grounded_dialogue_task,
+            grounded_prod_listener_scores, grounded_prod_log_listener_scores, grounded_prod_task,
         )
 
         # 1. grounded_prod: strict 3-way combo disjointness, listener exactness, 2D-output search & confirm.
@@ -929,11 +939,19 @@ class SubstrateTests(unittest.TestCase):
                     self.assertIn((c, s), allowed)
         self.assertEqual(float(pdata["control_zero_goal"][0][1].abs().sum()), 0.0)
 
-        # Canonical utterances achieve exact 100.0% hard discrete listener accuracy!
+        # Canonical utterances achieve exact 100.0% hard discrete listener accuracy, and the
+        # log-space listener agrees while preserving non-zero gradients under sharp wrong logits!
         ho_sc = pdata["held_out"][0][0]
         ho_can = torch.nn.functional.one_hot(pdata["canonical"]["held_out"], num_classes=REL_VOCAB_SIZE).float()
         scores = grounded_prod_listener_scores(ho_can, ho_sc)
         self.assertEqual(float((scores.argmax(-1) == pdata["held_out"][1]).float().mean()), 1.0)
+        log_scores = grounded_prod_log_listener_scores(20.0 * ho_can, ho_sc)
+        self.assertEqual(float((log_scores.argmax(-1) == pdata["held_out"][1]).float().mean()), 1.0)
+        sharp_wrong = torch.full((4, REL_UTT_LEN, REL_VOCAB_SIZE), -12.0, requires_grad=True)
+        ls_w = grounded_prod_log_listener_scores(sharp_wrong, ho_sc[:4])
+        ls_w.sum().backward()
+        self.assertTrue(torch.isfinite(sharp_wrong.grad).all())
+        self.assertGreater(float(sharp_wrong.grad.abs().sum()), 0.0)
 
         # 2D-output start graph, witness, mutations, crossover, and bounded search + confirm.
         g_prod = start(penv["input_shapes"], output_shapes=penv["output_shapes"])
@@ -955,7 +973,7 @@ class SubstrateTests(unittest.TestCase):
         spk_res = eval_speaker_transformer(pdata, mode="communicative", d_model=16, n_layers=1, steps=5, seeds=1)
         self.assertIn("held_out_ambig_only", spk_res)
 
-        # 2. grounded_dialogue: multi-output cell, world controls, mutations, search & confirm.
+        # 2. grounded_dialogue: multi-output cell with evolvable persistent state width, controls, search & confirm.
         ddata = grounded_dialogue_task(0, train_examples=64, eval_examples=64)
         denv = ddata["env"]
         self.assertEqual(float(ddata["control_no_feedback"][0][2].abs().sum()), 0.0)
@@ -963,16 +981,25 @@ class SubstrateTests(unittest.TestCase):
         self.assertEqual(float(ddata["control_world_only"][0][2].abs().sum()), 0.0)
 
         g_dlg = start(denv["input_shapes"], output_shapes=denv["output_shapes"])
-        self.assertEqual(check(g_dlg), [(N_OBJECTS,), (DIALOGUE_STATE_DIM,)])
+        self.assertEqual(check(g_dlg), [(N_OBJECTS,), (INITIAL_STATE_DIM,)])
         self.assertEqual(check(grounded_dialogue_witness(16)), [(N_OBJECTS,), (DIALOGUE_STATE_DIM,)])
+        g_resized = resize_state(random.Random(3), g_dlg, denv["state_io"])
+        self.assertIsNotNone(g_resized)
+        self.assertNotEqual(g_resized.input_shapes[2], g_dlg.input_shapes[2])
+        self.assertEqual(check(g_resized)[1], g_resized.input_shapes[2])
+
         pop_d = [g_dlg]
         for _ in range(15):
-            res = mutate(rng, rng.choice(pop_d))
+            res = mutate(rng, rng.choice(pop_d), state_io=denv["state_io"])
             self.assertIsNotNone(res)
-            self.assertEqual(check(res[0]), [(N_OBJECTS,), (DIALOGUE_STATE_DIM,)])
+            self.assertEqual(check(res[0])[0], (N_OBJECTS,))
+            self.assertEqual(check(res[0])[1], res[0].input_shapes[2])
             pop_d.append(res[0])
         d_run = search(0, candidates=16, workers=1, steps=8, examples=32, task="grounded_dialogue")
-        self.assertEqual(check(decode(d_run["winner_genome"])), [(N_OBJECTS,), (DIALOGUE_STATE_DIM,)])
+        self.assertFalse(d_run["evolve_inheritance"])  # Pure Darwinian by default after M5b v3 A/B
+        g_dw = decode(d_run["winner_genome"])
+        self.assertEqual(check(g_dw)[0], (N_OBJECTS,))
+        self.assertEqual(check(g_dw)[1], g_dw.input_shapes[2])
         d_conf = confirm(d_run["winner_genome"], 0, steps=8, examples=32, trainings=2, task="grounded_dialogue")
         self.assertIn("held_out_repair_only_mean", d_conf["winner"])
         self.assertIn("control_zero_state_mean", d_conf["winner"])
@@ -980,6 +1007,27 @@ class SubstrateTests(unittest.TestCase):
 
         mt_res = eval_multiturn_transformer(ddata, d_model=16, n_layers=1, steps=5, seeds=1)
         self.assertIn("control_zero_state_repair", mt_res)
+
+        # 3. grounded_clarify: 3-output bidirectional clarification cell with evolvable persistent state.
+        cdata = grounded_clarify_task(0, train_examples=64, eval_examples=64)
+        cenv = cdata["env"]
+        self.assertEqual(float(cdata["control_world_only"][0][0].abs().sum()), 0.0)
+        g_cl = start(cenv["input_shapes"], output_shapes=cenv["output_shapes"])
+        self.assertEqual(check(g_cl), [(N_OBJECTS,), (CLARIFY_UTT_LEN, REL_VOCAB_SIZE), (INITIAL_STATE_DIM,)])
+        self.assertEqual(check(grounded_clarify_witness(16)),
+                         [(N_OBJECTS,), (CLARIFY_UTT_LEN, REL_VOCAB_SIZE), (12,)])
+        c_run = search(0, candidates=16, workers=1, steps=8, examples=32, task="grounded_clarify")
+        g_cw = decode(c_run["winner_genome"])
+        self.assertEqual(check(g_cw)[:2], [(N_OBJECTS,), (CLARIFY_UTT_LEN, REL_VOCAB_SIZE)])
+        self.assertEqual(check(g_cw)[2], g_cw.input_shapes[2])
+        c_conf = confirm(c_run["winner_genome"], 0, steps=8, examples=32, trainings=2, task="grounded_clarify")
+        self.assertIn("held_out_info_rate_mean", c_conf["winner"])
+        self.assertIn("control_zero_reply_mean", c_conf["winner"])
+        self.assertIn("control_shuffled_reply_mean", c_conf["winner"])
+        self.assertIn("control_zero_state_mean", c_conf["winner"])
+
+        cl_res = eval_clarify_transformer(cdata, d_model=16, n_layers=1, steps=5, seeds=1)
+        self.assertIn("control_zero_reply", cl_res)
 
 
 if __name__ == "__main__":

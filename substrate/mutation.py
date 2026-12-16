@@ -934,19 +934,23 @@ OPERATORS = ATOMIC_OPERATORS
 RULE_OPERATORS = tuple(op for op in ATOMIC_OPERATORS if op not in (scan_wrap, insert_matmul))
 
 
-def operator_pool(*, allow_compound: bool = False, evolve_rule: bool = False) -> list:
+def operator_pool(*, allow_compound: bool = False, evolve_rule: bool = False,
+                  has_state: bool = False) -> list:
     pool: list = list(ATOMIC_OPERATORS + COMPOUND_OPERATORS) if allow_compound else list(ATOMIC_OPERATORS)
     if evolve_rule:
         pool.append("mutate_rule")
+    if has_state:
+        pool.append("resize_state")
     return pool
 
 
 def policy_names(*, allow_compound: bool = False, evolve_rule: bool = False,
-                 rule_mode: bool = False) -> list[str]:
+                 rule_mode: bool = False, has_state: bool = False) -> list[str]:
     if rule_mode:
         return [op.__name__ for op in RULE_OPERATORS] + ["add_rule_state", "drop_rule_state", "crossover"]
     return [op if isinstance(op, str) else op.__name__
-            for op in operator_pool(allow_compound=allow_compound, evolve_rule=evolve_rule)] + ["crossover"]
+            for op in operator_pool(allow_compound=allow_compound, evolve_rule=evolve_rule,
+                                    has_state=has_state)] + ["crossover"]
 
 
 def _scan_steps(graph: Graph) -> int:
@@ -1078,7 +1082,7 @@ def drop_rule_state(rng: random.Random, rule: Graph) -> Graph | None:
                          op_weights=dict(rule.op_weights) if rule.op_weights else None))
 
 
-def crossover(rng: random.Random, parent_a: Graph, parent_b: Graph, *, max_nodes: int = 40,
+def crossover(rng: random.Random, parent_a: Graph, parent_b: Graph, *, max_nodes: int = 64,
               max_parameters: int = 20000, max_scan_steps: int = 32, max_elements: int = 8192,
               tries: int = 40, evolve_inheritance: bool = False, evolve_policy: bool = False,
               policy_keys: list[str] | None = None,
@@ -1238,12 +1242,49 @@ def crossover_rule(rng: random.Random, rule_a: Graph, rule_b: Graph, *, max_node
                      evolve_policy=evolve_policy, policy_keys=pkeys, validator=rollout_check)
 
 
-def mutate(rng: random.Random, graph: Graph, *, max_nodes: int = 40, max_parameters: int = 20000,
+def resize_state(rng: random.Random, graph: Graph, state_io: tuple[int, int], *,
+                 low: int = 1, high: int = 32) -> Graph | None:
+    """Mutate the persistent memory state width `D` of a multi-turn cell `(..., (D,)) -> (..., (D,))`."""
+    s_in, s_out = state_io
+    cur_sh = graph.input_shapes[s_in]
+    if len(cur_sh) != 1:
+        return None
+    d_old = cur_sh[0]
+    d_new = _sample_width(rng, d_old, low=low, high=high)
+    if d_new == d_old:
+        return None
+    new_in_shapes = list(graph.input_shapes)
+    new_in_shapes[s_in] = (d_new,)
+    nodes = list(graph.nodes)
+    outputs = list(graph.outputs)
+    out_idx = outputs[s_out]
+    if nodes[out_idx].op == "linear":
+        attrs = dict(nodes[out_idx].attrs)
+        attrs["width"] = d_new
+        nodes[out_idx] = Node("linear", nodes[out_idx].inputs, attrs)
+    else:
+        nodes.append(_linear(graph, out_idx, d_new))
+        outputs[s_out] = len(nodes) - 1
+    nodes, outputs = _prune(nodes, outputs)
+    try:
+        child = resolve(Graph(new_in_shapes, nodes, outputs, dict(graph.params), dict(graph.bodies),
+                              inherit_scale=graph.inherit_scale, rule=graph.rule,
+                              op_weights=dict(graph.op_weights) if graph.op_weights else None))
+    except (IndexError, ValueError):
+        return None
+    checked = check(child)
+    if checked[s_out] != (d_new,):
+        return None
+    return child
+
+
+def mutate(rng: random.Random, graph: Graph, *, max_nodes: int = 64, max_parameters: int = 20000,
            max_scan_steps: int = 32, max_elements: int = 8192, tries: int = 60,
            op_tries: int = 5, weights: dict[str, float] | None = None,
            evolve_inheritance: bool = False, evolve_rule: bool = False,
            allow_compound: bool = False, evolve_policy: bool = False,
            body_library: list[Body] | None = None,
+           state_io: tuple[int, int] | None = None,
            validator=None) -> tuple[Graph, str] | None:
     """One valid structural change, or None if no proposal succeeded. The parent is untouched.
 
@@ -1252,10 +1293,13 @@ def mutate(rng: random.Random, graph: Graph, *, max_nodes: int = 40, max_paramet
     attempts before another operator is drawn.
     """
     shapes, target, originals = trace_shapes(graph), check(graph), {repr(encode(graph))}
+    has_state = state_io is not None
     choices = operator_pool(allow_compound=allow_compound,
-                            evolve_rule=evolve_rule and graph.rule is not None)
+                            evolve_rule=evolve_rule and graph.rule is not None,
+                            has_state=has_state)
     pkeys = (policy_names(allow_compound=allow_compound,
-                          evolve_rule=evolve_rule and graph.rule is not None)
+                          evolve_rule=evolve_rule and graph.rule is not None,
+                          has_state=has_state)
              if evolve_policy else None)
     effective_weights = weights if weights is not None else (graph.op_weights if evolve_policy else None)
     op_weights = ([max(effective_weights.get(op if isinstance(op, str) else op.__name__, 1.0), 1e-6)
@@ -1272,6 +1316,22 @@ def mutate(rng: random.Random, graph: Graph, *, max_nodes: int = 40, max_paramet
                               inherit_scale=graph.inherit_scale, rule=res[0], op_weights=child_w)
                 if repr(encode(child)) not in originals:
                     return child, "mutate_rule"
+            continue
+        if operator == "resize_state" and state_io is not None:
+            for _ in range(op_tries):
+                child = resize_state(rng, graph, state_io)
+                if child is None:
+                    continue
+                if evolve_policy and pkeys:
+                    child = Graph(child.input_shapes, child.nodes, child.outputs, child.params, child.bodies,
+                                  inherit_scale=child.inherit_scale, rule=child.rule,
+                                  op_weights=evolve_op_weights(rng, graph.op_weights, pkeys))
+                exp_target = list(target)
+                exp_target[state_io[1]] = child.input_shapes[state_io[0]]
+                if _validate(child, exp_target, max_nodes=max_nodes, max_parameters=max_parameters,
+                             max_scan_steps=max_scan_steps, max_elements=max_elements,
+                             originals=originals, validator=validator):
+                    return child, "resize_state"
             continue
         for _ in range(op_tries):
             try:

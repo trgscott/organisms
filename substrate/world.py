@@ -466,6 +466,7 @@ def serialize_grounded_vocab_tokens(ctx_utt: torch.Tensor, ctx_obj: torch.Tensor
 # =============================================================================
 
 DIALOGUE_STATE_DIM = 8
+INITIAL_STATE_DIM = 2
 PROD_LISTENER_BETA = 10.0
 
 
@@ -505,6 +506,35 @@ def grounded_prod_listener_scores(utt_probs: torch.Tensor, scenes: torch.Tensor)
     m_rel = utt_probs[:, 1:2, TOK_LEFT] * left_sup + utt_probs[:, 1:2, TOK_RIGHT] * right_sup
     score_rel = m_tgt * m_rel
     return score_pick + score_rel
+
+
+def grounded_prod_log_listener_scores(utt_logits: torch.Tensor, scenes: torch.Tensor) -> torch.Tensor:
+    """Exact same semantic listener computed cleanly in log-space (eliminating the `1e-5`
+    probability clamp that zeroed out gradients when a non-present landmark was emitted)."""
+    lp = torch.nn.functional.log_softmax(utt_logits, dim=-1)  # (B, 4, 12)
+    obj_c = (scenes[..., :N_COLORS] > 0.0).to(lp.dtype)
+    obj_s = (scenes[..., N_COLORS:N_COLORS + N_SHAPES] > 0.0).to(lp.dtype)
+    obj_attr = torch.cat([obj_c, obj_s], dim=-1)
+    x = scenes[..., N_COLORS + N_SHAPES]
+
+    # Branch 1: [PICK, C, S, PAD]
+    log_mc = (obj_c * lp[:, 1:2, :N_COLORS]).sum(-1)
+    log_ms = (obj_s * lp[:, 2:3, N_COLORS:N_COLORS + N_SHAPES]).sum(-1)
+    log_pick = lp[:, 0:1, TOK_PICK] + lp[:, 3:4, TOK_PAD] + log_mc + log_ms
+
+    # Branch 2: [ATTR_t, LEFT/RIGHT, C_ref, S_ref]
+    attr_lp = lp[:, 0:1, :N_COLORS + N_SHAPES].expand(-1, scenes.shape[1], -1)
+    log_m_tgt = torch.logsumexp(attr_lp.masked_fill(obj_attr < 0.5, -1e9), dim=-1)
+    log_m_ref = ((obj_c * lp[:, 2:3, :N_COLORS]).sum(-1)
+                 + (obj_s * lp[:, 3:4, N_COLORS:N_COLORS + N_SHAPES]).sum(-1))
+    is_left = (x.unsqueeze(2) < x.unsqueeze(1))
+    is_right = (x.unsqueeze(2) > x.unsqueeze(1))
+    lm_ref_exp = log_m_ref.unsqueeze(1).expand(-1, scenes.shape[1], -1)
+    log_left_sup = torch.logsumexp(lm_ref_exp.masked_fill(~is_left, -30.0), dim=-1)
+    log_right_sup = torch.logsumexp(lm_ref_exp.masked_fill(~is_right, -30.0), dim=-1)
+    log_rel = log_m_tgt + torch.logaddexp(lp[:, 1:2, TOK_LEFT] + log_left_sup,
+                                          lp[:, 1:2, TOK_RIGHT] + log_right_sup)
+    return torch.logaddexp(log_pick, log_rel)
 
 
 def _hard_listener_accuracy(utt_logits: torch.Tensor, scenes: torch.Tensor, targets: torch.Tensor,
@@ -598,14 +628,12 @@ def _make_grounded_prod_env() -> dict:
     def train_loss(run, params, batch_xs, batch_y, generator) -> torch.Tensor:
         utt_logits = run(params, batch_xs, generator)[0]
         utt_logits = utt_logits.expand(len(batch_y), REL_UTT_LEN, REL_VOCAB_SIZE)
-        probs = torch.nn.functional.softmax(utt_logits, dim=-1)
-        scores = grounded_prod_listener_scores(probs, batch_xs[0])
-        # Listener includes a 7th "unintelligible / reject" option (`score_null = 0.25`) in log-space:
-        # prevents shared grammatical tokens (`PICK`, `PAD`, `LEFT/RIGHT`) from cancelling in softmax
-        # while eliminating the (1/V)^3 vanishing saddle at uniform init. Zero token supervision!
-        null_col = torch.full((len(batch_y), 1), math.log(0.25), dtype=scores.dtype)
-        logits7 = 3.0 * torch.cat([torch.log(scores.clamp(min=1e-5)), null_col], dim=-1)
-        return torch.nn.functional.cross_entropy(logits7, batch_y)
+        # Parameter-free exact Bayesian log-space semantic listener with a 7th "unintelligible"
+        # reject option (`log(0.25)`): prevents shared grammar tokens from cancelling in softmax
+        # and preserves non-vanishing gradients everywhere (zero dead clamp, zero token labels).
+        log_scores = grounded_prod_log_listener_scores(utt_logits, batch_xs[0])
+        null_col = torch.full((len(batch_y), 1), math.log(0.25), dtype=log_scores.dtype)
+        return torch.nn.functional.cross_entropy(torch.cat([log_scores, null_col], dim=-1), batch_y)
 
     def valid_brier(run, params, xs, y, generator) -> float:
         with torch.no_grad():
@@ -613,11 +641,13 @@ def _make_grounded_prod_env() -> dict:
             if not torch.isfinite(utt_logits).all():
                 return 1e9
             oh = torch.nn.functional.one_hot(y, num_classes=N_OBJECTS).float()
-            soft_p = torch.nn.functional.softmax(utt_logits, dim=-1)
+            log_s = grounded_prod_log_listener_scores(utt_logits, xs[0])
+            null_col = torch.full((len(y), 1), math.log(0.25), dtype=log_s.dtype)
+            oh7 = torch.nn.functional.one_hot(y, num_classes=N_OBJECTS + 1).float()
+            p_soft7 = torch.nn.functional.softmax(torch.cat([log_s, null_col], dim=-1), dim=-1)
             hard_p = torch.nn.functional.one_hot(utt_logits.argmax(-1), num_classes=REL_VOCAB_SIZE).float()
-            p_soft = torch.nn.functional.softmax(PROD_LISTENER_BETA * grounded_prod_listener_scores(soft_p, xs[0]), dim=-1)
             p_hard = torch.nn.functional.softmax(PROD_LISTENER_BETA * grounded_prod_listener_scores(hard_p, xs[0]), dim=-1)
-            b_soft = float(0.5 * ((p_soft - oh) ** 2).sum(-1).mean())
+            b_soft = float(0.5 * ((p_soft7 - oh7) ** 2).sum(-1).mean())
             b_hard = float(0.5 * ((p_hard - oh) ** 2).sum(-1).mean())
             val = 0.5 * b_soft + 0.5 * b_hard
         return val if math.isfinite(val) else 1e9
@@ -635,9 +665,9 @@ def _make_grounded_prod_env() -> dict:
             utt_logits = run(params, sub_xs, generator)[0].expand(n, REL_UTT_LEN, REL_VOCAB_SIZE)
             if not torch.isfinite(utt_logits).all():
                 return [1e9] * n
-            soft_p = torch.nn.functional.softmax(utt_logits, dim=-1)
-            scores = grounded_prod_listener_scores(soft_p, sub_xs[0])
-            per = torch.nn.functional.cross_entropy(PROD_LISTENER_BETA * scores, sub_y, reduction="none")
+            log_s = grounded_prod_log_listener_scores(utt_logits, sub_xs[0])
+            null_col = torch.full((n, 1), math.log(0.25), dtype=log_s.dtype)
+            per = torch.nn.functional.cross_entropy(torch.cat([log_s, null_col], dim=-1), sub_y, reduction="none")
             return [float(v) if math.isfinite(float(v)) else 1e9 for v in per.tolist()]
 
     return {
@@ -783,11 +813,13 @@ def grounded_dialogue_rollout(run, params, xs: list[torch.Tensor], generator, *,
     """
     utt1, scene1, resp_table = xs[0], xs[1], xs[2]
     bsz = len(utt1)
-    h0 = torch.zeros(bsz, DIALOGUE_STATE_DIM, dtype=utt1.dtype)
+    in_shapes = getattr(run, "input_shapes", None)
+    state_dim = in_shapes[2][0] if in_shapes else DIALOGUE_STATE_DIM
+    h0 = torch.zeros(bsz, state_dim, dtype=utt1.dtype)
 
     out1 = run(params, [utt1, scene1, h0], generator)
     logits1 = out1[0].expand(bsz, N_OBJECTS)
-    state1 = out1[1].expand(bsz, DIALOGUE_STATE_DIM)
+    state1 = out1[1].expand(bsz, state_dim)
     if zero_state:
         state1 = torch.zeros_like(state1)
 
@@ -857,8 +889,9 @@ def _make_grounded_dialogue_env() -> dict:
             return [float(v) if math.isfinite(float(v)) else 1e9 for v in per.tolist()]
 
     return {
-        "input_shapes": [(REL_UTT_LEN, REL_VOCAB_SIZE), (N_OBJECTS, OBJECT_FEAT_DIM), (DIALOGUE_STATE_DIM,)],
-        "output_shapes": [(N_OBJECTS,), (DIALOGUE_STATE_DIM,)],
+        "input_shapes": [(REL_UTT_LEN, REL_VOCAB_SIZE), (N_OBJECTS, OBJECT_FEAT_DIM), (INITIAL_STATE_DIM,)],
+        "output_shapes": [(N_OBJECTS,), (INITIAL_STATE_DIM,)],
+        "state_io": (2, 1),
         "train_loss": train_loss,
         "valid_brier": valid_brier,
         "accuracy": eval_accuracy,
@@ -867,7 +900,7 @@ def _make_grounded_dialogue_env() -> dict:
 
 
 def grounded_dialogue_task(seed: int, *, train_examples: int = 1024, eval_examples: int = 1000) -> dict:
-    """Milestone 5b-2: 2-turn state-changing world & interactive repair with persistent state.
+    """Milestone 5b-2: 2-turn state-changing world & interactive repair with evolvable persistent state.
 
     The exact same evolved cell `G(utt_t, scene_t, state_{t-1}) -> (action_logits_t, state_t)`
     acts on Turn 1, physically changes the world (`scene1 -> scene2`), receives conditional
@@ -884,5 +917,245 @@ def grounded_dialogue_task(seed: int, *, train_examples: int = 1024, eval_exampl
                                                             split="held_out", zero_utt1=True,
                                                             zero_feedback=True),
         "env": _make_grounded_dialogue_env(),
+    }
+
+
+# =============================================================================
+# Milestone 5b-3: Bidirectional Interactive Clarification (`grounded_clarify_task`)
+# =============================================================================
+
+CLARIFY_UTT_LEN = 2
+
+
+def grounded_clarify_listener_scores(reply_probs: torch.Tensor, scenes: torch.Tensor) -> torch.Tensor:
+    """Exact differentiable semantic listener for 2-word grounded clarification `(B, 2, 12)`:
+      Branch 1: `[C, S]` (compositional attribute check, e.g. 'red circle?')
+      Branch 2: `[LEFT_OF/RIGHT_OF, ATTR_ref]` (spatial relational check, e.g. 'left of blue?')
+    """
+    obj_c = (scenes[..., :N_COLORS] > 0.0).to(reply_probs.dtype)
+    obj_s = (scenes[..., N_COLORS:N_COLORS + N_SHAPES] > 0.0).to(reply_probs.dtype)
+    obj_attr = torch.cat([obj_c, obj_s], dim=-1)
+    x = scenes[..., N_COLORS + N_SHAPES]
+
+    # Branch 1: [C, S]
+    m_c = (obj_c * reply_probs[:, 0:1, :N_COLORS]).sum(-1)
+    m_s = (obj_s * reply_probs[:, 1:2, N_COLORS:N_COLORS + N_SHAPES]).sum(-1)
+    s_attr = m_c * m_s
+
+    # Branch 2: [LEFT_OF/RIGHT_OF, ATTR_ref]
+    m_ref = (obj_attr * reply_probs[:, 1:2, :N_COLORS + N_SHAPES]).sum(-1)
+    is_left = (x.unsqueeze(2) < x.unsqueeze(1)).to(reply_probs.dtype)
+    is_right = (x.unsqueeze(2) > x.unsqueeze(1)).to(reply_probs.dtype)
+    left_sup = 1.0 - torch.prod(1.0 - is_left * m_ref.unsqueeze(1), dim=-1)
+    right_sup = 1.0 - torch.prod(1.0 - is_right * m_ref.unsqueeze(1), dim=-1)
+    s_rel = reply_probs[:, 0:1, TOK_LEFT] * left_sup + reply_probs[:, 0:1, TOK_RIGHT] * right_sup
+    return (s_attr + s_rel).clamp(max=1.0)
+
+
+def grounded_clarify_log_listener_scores(reply_logits: torch.Tensor, scenes: torch.Tensor) -> torch.Tensor:
+    """Exact log-space semantic listener for 2-word grounded clarification `(B, 2, 12)`."""
+    lp = torch.nn.functional.log_softmax(reply_logits, dim=-1)
+    obj_c = (scenes[..., :N_COLORS] > 0.0).to(lp.dtype)
+    obj_s = (scenes[..., N_COLORS:N_COLORS + N_SHAPES] > 0.0).to(lp.dtype)
+    obj_attr = torch.cat([obj_c, obj_s], dim=-1)
+    x = scenes[..., N_COLORS + N_SHAPES]
+
+    log_attr = (obj_c * lp[:, 0:1, :N_COLORS]).sum(-1) + (obj_s * lp[:, 1:2, N_COLORS:N_COLORS + N_SHAPES]).sum(-1)
+    attr_lp = lp[:, 1:2, :N_COLORS + N_SHAPES].expand(-1, scenes.shape[1], -1)
+    log_m_ref = torch.logsumexp(attr_lp.masked_fill(obj_attr < 0.5, -1e9), dim=-1)
+    is_left = (x.unsqueeze(2) < x.unsqueeze(1))
+    is_right = (x.unsqueeze(2) > x.unsqueeze(1))
+    lm_exp = log_m_ref.unsqueeze(1).expand(-1, scenes.shape[1], -1)
+    log_left = torch.logsumexp(lm_exp.masked_fill(~is_left, -30.0), dim=-1)
+    log_right = torch.logsumexp(lm_exp.masked_fill(~is_right, -30.0), dim=-1)
+    log_rel = torch.logaddexp(lp[:, 0:1, TOK_LEFT] + log_left, lp[:, 0:1, TOK_RIGHT] + log_right)
+    return torch.logaddexp(log_attr, log_rel)
+
+
+def _make_grounded_clarify_split(seed: int, n_examples: int, *, split: str,
+                                 unseen_target_only: bool = False,
+                                 zero_utt1: bool = False) -> tuple[list[torch.Tensor], torch.Tensor]:
+    """Build episodes for the 2-turn bidirectional clarification world.
+
+    Stored inputs `xs = [utt1 (N, 4, 12), scene (N, 6, 10), twin_idx (N,)]` where `twin_idx`
+    is private environment metadata (NEVER fed to the agent; the agent only perceives
+    `(utt_t (4, 12), scene (6, 10), state_{t-1} (D,))` with evolvable `D`!).
+    On `held_out`, the twin pair always contains one strictly unseen diagonal `(color, shape)`
+    and one train combo with a fair 50/50 target flip (exact 50.0% non-clarifying ceiling),
+    while `held_out_unseen_only` isolates episodes where the target is the unseen diagonal combo.
+    """
+    gen = torch.Generator().manual_seed(seed)
+    utt1 = torch.zeros(n_examples, REL_UTT_LEN, REL_VOCAB_SIZE)
+    scenes = torch.zeros(n_examples, N_OBJECTS, OBJECT_FEAT_DIM)
+    twins = torch.zeros(n_examples, dtype=torch.long)
+    targets = torch.zeros(n_examples, dtype=torch.long)
+
+    for i in range(n_examples):
+        objs, xs, ys, t_slot, toks = _sample_dialogue_scene(gen, split=split)
+        ask_color = (toks[1] < N_COLORS)
+        q_val = toks[1] if ask_color else (toks[2] - N_COLORS)
+        twin_slot = next(j for j in range(N_OBJECTS)
+                         if j != t_slot and objs[j][0 if ask_color else 1] == q_val)
+        if split == "held_out" and not unseen_target_only:
+            if int(torch.randint(2, (1,), generator=gen).item()) == 1:
+                t_slot, twin_slot = twin_slot, t_slot
+        if not zero_utt1:
+            for pos, tok in enumerate(toks):
+                utt1[i, pos, tok] = 1.0
+        for slot, ((c, s), x_p, y_p) in enumerate(zip(objs, xs, ys)):
+            scenes[i, slot] = torch.tensor(_encode_object(c, s, x_p, y_p))
+        twins[i] = twin_slot
+        targets[i] = t_slot
+    return [utt1, scenes, twins], targets
+
+
+def grounded_clarify_rollout(run, params, xs: list[torch.Tensor], targets: torch.Tensor, generator, *,
+                             hard_only: bool = False,
+                             zero_state: bool = False,
+                             zero_reply: bool = False,
+                             shuffle_reply: bool = False) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Unroll one unified bidirectional cell across 2 turns:
+      `G(utt_t (4, 12), scene (6, 10), state_{t-1} (D,)) -> (action_logits_t (6,), reply_utt_t (2, 12), state_t (D,))`
+
+    Uses Straight-Through discrete Gumbel-Softmax teacher responses during training (making
+    continuous-channel leaks mathematically impossible!) and exact hard `argmax` tokens during
+    validation & held-out evaluation. Zero token-level supervision anywhere!
+    """
+    utt1, scene, twin_idx = xs[0], xs[1], xs[2]
+    bsz = len(utt1)
+    in_shapes = getattr(run, "input_shapes", None)
+    state_dim = in_shapes[2][0] if in_shapes else DIALOGUE_STATE_DIM
+    h0 = torch.zeros(bsz, state_dim, dtype=utt1.dtype)
+
+    out1 = run(params, [utt1, scene, h0], generator)
+    logits1 = out1[0].expand(bsz, N_OBJECTS)
+    reply_logits = out1[1].expand(bsz, CLARIFY_UTT_LEN, REL_VOCAB_SIZE)
+    state1 = out1[2].expand(bsz, state_dim)
+    if zero_state:
+        state1 = torch.zeros_like(state1)
+
+    yes_utt = torch.zeros(1, REL_UTT_LEN, REL_VOCAB_SIZE, dtype=utt1.dtype)
+    yes_utt[0, 0, TOK_PICK] = 1.0
+    yes_utt[0, 1:, TOK_PAD] = 1.0
+    no_utt = torch.zeros(1, REL_UTT_LEN, REL_VOCAB_SIZE, dtype=utt1.dtype)
+    no_utt[0, 0, TOK_PAD] = 1.0
+    no_utt[0, 1, TOK_PICK] = 1.0
+    no_utt[0, 2:, TOK_PAD] = 1.0
+    unc_utt = torch.zeros(1, REL_UTT_LEN, REL_VOCAB_SIZE, dtype=utt1.dtype)
+    unc_utt[0, :, TOK_PAD] = 1.0
+
+    if zero_reply:
+        tri = torch.tensor([0.0, 0.0, 1.0], dtype=utt1.dtype).expand(bsz, 3)
+    elif hard_only:
+        toks = reply_logits.argmax(-1)
+        if shuffle_reply:
+            # Swap the two token positions (destroying `[C, S]` and `[LEFT/RIGHT, ATTR]` word order!).
+            toks = toks.flip(dims=[1])
+        hard_p = torch.nn.functional.one_hot(toks, num_classes=REL_VOCAB_SIZE).to(utt1.dtype)
+        scores = grounded_clarify_listener_scores(hard_p, scene)
+        s_tgt = scores.gather(1, targets.unsqueeze(1)).squeeze(1)
+        s_twin = scores.gather(1, twin_idx.unsqueeze(1)).squeeze(1)
+        p_yes = s_tgt * (1.0 - s_twin)
+        p_no = (1.0 - s_tgt) * s_twin
+        p_unc = (1.0 - p_yes - p_no).clamp(min=0.0)
+        tri = torch.stack([p_yes, p_no, p_unc], dim=-1)
+    else:
+        # Forward pass: exact discrete one-hot Gumbel tokens -> exact discrete YES/NO/UNCLEAR teacher reply.
+        u_n = torch.rand(reply_logits.shape, generator=generator, dtype=utt1.dtype).clamp(1e-6, 1.0 - 1e-6)
+        toks = (reply_logits - torch.log(-torch.log(u_n))).argmax(-1)
+        hard_p = torch.nn.functional.one_hot(toks, num_classes=REL_VOCAB_SIZE).to(utt1.dtype)
+        scores = grounded_clarify_listener_scores(hard_p, scene)
+        s_tgt = scores.gather(1, targets.unsqueeze(1)).squeeze(1)
+        s_twin = scores.gather(1, twin_idx.unsqueeze(1)).squeeze(1)
+        hy = s_tgt * (1.0 - s_twin)
+        hn = (1.0 - s_tgt) * s_twin
+        hard_tri = torch.stack([hy, hn, (1.0 - hy - hn).clamp(min=0.0)], dim=-1)
+
+        # Backward pass: smooth geometric-mean log-space straight-through gradient!
+        log_s = grounded_clarify_log_listener_scores(reply_logits, scene)
+        g_tgt = 0.5 * log_s.gather(1, targets.unsqueeze(1)).squeeze(1)
+        g_twin = 0.5 * log_s.gather(1, twin_idx.unsqueeze(1)).squeeze(1)
+        soft_tri = torch.nn.functional.softmax(
+            torch.stack([g_tgt, g_twin, torch.full_like(g_tgt, -1.5)], dim=-1), dim=-1)
+        tri = hard_tri + soft_tri - soft_tri.detach()
+
+    utt2 = tri[:, 0:1, None] * yes_utt + tri[:, 1:2, None] * no_utt + tri[:, 2:3, None] * unc_utt
+    out2 = run(params, [utt2, scene, state1], generator)
+    logits2 = out2[0].expand(bsz, N_OBJECTS)
+    info_rate = (tri[:, 0] + tri[:, 1]).detach()
+    return logits1, logits2, reply_logits, info_rate
+
+
+def _make_grounded_clarify_env() -> dict:
+    """Objective-agnostic 2-turn bidirectional clarification hooks (zero token supervision!)."""
+    def train_loss(run, params, batch_xs, batch_y, generator) -> torch.Tensor:
+        logits1, logits2, _, _ = grounded_clarify_rollout(run, params, batch_xs, batch_y, generator, hard_only=False)
+        return 0.25 * torch.nn.functional.cross_entropy(logits1, batch_y) + torch.nn.functional.cross_entropy(logits2, batch_y)
+
+    def valid_brier(run, params, xs, y, generator) -> float:
+        with torch.no_grad():
+            _, logits2, reply_l, _ = grounded_clarify_rollout(run, params, xs, y, generator, hard_only=True)
+            if not (torch.isfinite(logits2).all() and torch.isfinite(reply_l).all()):
+                return 1e9
+            probs = torch.nn.functional.softmax(logits2, dim=-1)
+            oh = torch.nn.functional.one_hot(y, num_classes=N_OBJECTS).float()
+            val = float(0.5 * ((probs - oh) ** 2).sum(-1).mean())
+        return val if math.isfinite(val) else 1e9
+
+    def eval_accuracy(run, params, xs, y, generator, *,
+                      zero_state: bool = False,
+                      zero_reply: bool = False,
+                      shuffle_reply: bool = False,
+                      return_info: bool = False) -> float:
+        with torch.no_grad():
+            _, logits2, reply_l, info = grounded_clarify_rollout(
+                run, params, xs, y, generator, hard_only=True,
+                zero_state=zero_state, zero_reply=zero_reply, shuffle_reply=shuffle_reply,
+            )
+            if not (torch.isfinite(logits2).all() and torch.isfinite(reply_l).all()):
+                return 0.0
+            if return_info:
+                return float(info.mean())
+            return float((logits2.argmax(-1) == y).float().mean())
+
+    def eval_cases(run, params, xs, y, generator, *, limit: int = 64) -> list[float]:
+        n = min(len(y), limit)
+        sub_xs = [t[:n] for t in xs]
+        sub_y = y[:n]
+        with torch.no_grad():
+            _, logits2, reply_l, _ = grounded_clarify_rollout(run, params, sub_xs, sub_y, generator, hard_only=True)
+            if not (torch.isfinite(logits2).all() and torch.isfinite(reply_l).all()):
+                return [1e9] * n
+            per = torch.nn.functional.cross_entropy(logits2, sub_y, reduction="none")
+            return [float(v) if math.isfinite(float(v)) else 1e9 for v in per.tolist()]
+
+    return {
+        "input_shapes": [(REL_UTT_LEN, REL_VOCAB_SIZE), (N_OBJECTS, OBJECT_FEAT_DIM), (INITIAL_STATE_DIM,)],
+        "output_shapes": [(N_OBJECTS,), (CLARIFY_UTT_LEN, REL_VOCAB_SIZE), (INITIAL_STATE_DIM,)],
+        "state_io": (2, 2),
+        "train_loss": train_loss,
+        "valid_brier": valid_brier,
+        "accuracy": eval_accuracy,
+        "example_losses": eval_cases,
+    }
+
+
+def grounded_clarify_task(seed: int, *, train_examples: int = 1024, eval_examples: int = 1000) -> dict:
+    """Milestone 5b-3: Bidirectional multi-turn interactive clarification with evolvable memory.
+
+    One unified cell comprehends Turn 1's ambiguous instruction, emits a discrete 2-word
+    clarifying question `(2, 12)` (`[C, S]` or `[LEFT/RIGHT, ATTR]`) back to the teacher
+    with zero target-question supervision, stores its own evolvable persistent state `state_1 (D,)`,
+    receives a dynamic grounded `YES / NO / UNCLEAR` answer, and selects the exact target on Turn 2.
+    """
+    return {
+        "train": _make_grounded_clarify_split(seed * 1000 + 41, train_examples, split="train"),
+        "valid": _make_grounded_clarify_split(seed * 1000 + 42, eval_examples, split="valid"),
+        "held_out": _make_grounded_clarify_split(seed * 1000 + 43, eval_examples, split="held_out"),
+        "held_out_unseen_only": _make_grounded_clarify_split(seed * 1000 + 45, eval_examples,
+                                                             split="held_out", unseen_target_only=True),
+        "control_world_only": _make_grounded_clarify_split(seed * 1000 + 44, eval_examples,
+                                                           split="held_out", zero_utt1=True),
+        "env": _make_grounded_clarify_env(),
     }
 

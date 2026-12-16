@@ -286,5 +286,79 @@ controls (`65.3%` vs `44.9%`, `+20.4 pp`) and our 40k-param `MultiTurnTransforme
 discovering a `100%`-grammatical relational speaker (`59.0%`, `63.8%` Adam)
 purely from communicative success.
 
+### Stage 13 — Milestone 5b v2: log-space communicative listener, `max_nodes = 64` & weight-accumulation diagnosis
+
+Diagnostic inspection of the first Milestone 5b runs uncovered two structural
+constraints: (1) `scores.clamp(min=1e-5)` inside `grounded_prod`'s listener
+zeroed out gradients whenever a speaker emitted a non-present landmark, driving
+87% of training landmarks onto 3 favorite pairs, and (2) `max_nodes = 40` pinned
+5/5 `grounded_prod` and 4/5 `grounded_dialogue` winners against the node cap.
+
+- Replaced the clamped listener with exact parameter-free log-space evaluation
+  ([grounded_prod_log_listener_scores](../substrate/world.py), `beta = 1.0`),
+  lifting `witness_prod` (`ho_ambig: 48.8% → 54.4%`) and `spk_tf_comm`
+  (`valid: 34.9% → 40.8%`).
+- Raised `max_nodes` from `40 → 64` in [mutation.py](../substrate/mutation.py)
+  with 4 `_node_band` archive bins (`≤16 / ≤32 / ≤48 / 49..64`) in
+  [search.py](../substrate/search.py).
+- **Result:** Milestone 5b-2 (`grounded_dialogue`) **cleared its pre-declared
+  `3/5` strict pass bar** (`61.8%` vs `44.0%` control, `3/5` vs `0/5` strict
+  passes; Seed 932 hit **`94.2%` / `92.7%` repair-only** via an evolved
+  **Additive Log-Odds Bayesian Belief Filter**), while `grounded_prod` yielded a
+  20-node zero-nonlinearity tropical speaker hitting **`71.9%` on ambiguous twins**
+  (Seed 923) alongside a clean diagnosis of **Lamarckian weight-accumulation
+  parasites** (45–64 node `inherit_scale = 1.0` lineages accumulating thousands
+  of inherited steps across generations, winning the 250-step screen, and then
+  collapsing from scratch during verification).
+
+### Stage 14 — Zero-magic-number verification fix & decisive Darwinian vs. Inheritance A/B
+
+Rather than imposing an arbitrary `inherit_depth` cap, we fixed the two exact
+measurement bugs in [search.py](../substrate/search.py) — overwriting cached
+`trained_params[idx]` with fresh-init weights whenever mid-search verification
+evaluates `idx`, and maintaining a dedicated `verified_hall` (`_merge_finalists`)
+so unverified inherited screens can never evict proven from-scratch elites from
+`finalist_ids` (plus relaxing `verify_threshold` to `0.95 * start_loss`) — and
+ran a direct 5-seed paired A/B (`evolve_inheritance=True` vs. pure Darwinian
+`--no-inherit`) on `grounded_prod`.
+
+- **Clean empirical verdict:** While the measurement fix eliminated `0.70`
+  finalist collapses (`0/5`), pure Darwinian `--no-inherit` beat
+  `evolve_inheritance=True` on **5/5 paired seeds by `+27.8 pp`** (`57.3%` vs
+  `29.6%`; control `30.3%`), surpassing the 39k communicative Transformer
+  (`53.1%`) on the 5-seed mean.
+- **Standout discoveries:** Seed 942 strictly cleared all 4 `grounded_prod`
+  bars (**`82.4%`** held-out, **`75.5%`** ambiguous twins, `1,000/1,000`
+  grammatical 4-word relational sentences, 1,033 params, zero target text) by
+  co-evolving **`RMS-Modulated Adam`** (`v_t = 0.999 v_{t-1} + 0.001 g² · g_rms`),
+  which beat default PyTorch Adam by **`+48.7 pp`** (`82.4%` vs `33.7%`) and
+  drove a **`+14.0 pp`** mean optimizer advantage across all 5 Darwinian seeds.
+
+### Stage 15 — Pure Darwinian default, evolvable persistent state & bidirectional clarification (`grounded_clarify`)
+
+Following the decisive `+27.8 pp` (`5/5` seeds) Darwinian A/B verdict and our
+active un-hardcoding plan, we retired two fixed choices and built our first
+unified bidirectional comprehension + production benchmark:
+
+- **Pure Darwinian screening by default (`evolve_inheritance = False`):**
+  From-scratch screening is now the default in [search.py](../substrate/search.py)
+  (`--evolve-inherit` kept opt-in for future continual-lifetime experiments).
+- **Evolvable persistent state width (`resize_state`, retiring `DIALOGUE_STATE_DIM = 8`):**
+  Multi-turn cells now start minimal (`D = 2`) and freely mutate their carried
+  state width `D ∈ [1, 32]` via `resize_state` in [mutation.py](../substrate/mutation.py),
+  with `compile_graph` exposing `input_shapes` dynamically to rollouts.
+- **Bidirectional interactive clarification (`grounded_clarify`):** Built in
+  [world.py](../substrate/world.py) and [grounded.py](../substrate/grounded.py)
+  using a Straight-Through discrete Gumbel-Softmax teacher (making
+  continuous-channel leaks mathematically impossible, zero target-question
+  supervision). On the first 5-seed pure-atomic run, selection beat controls
+  (`33.1%` vs `30.1%`, informative question rate `30.2%` vs `18.1%`, `+12.1 pp`),
+  but `0/5` broke past the 50% Turn-1 ceiling (vs `56.0%` tuned 40.8k
+  `clarify_tf` and `65.4%` 863p `witness_clarify`), cleanly exposing the 3-head
+  co-adaptation cliff (3 coupled heads consuming ~30 of 64 nodes at `start()`).
+
+
+
+
 
 

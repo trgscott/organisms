@@ -556,7 +556,132 @@ than `start`'s `0.748` — and was discarded by selection!).
 
 - **Co-evolved learning rule check:** On `grounded_dialogue`, evolved rules averaged **`+2.1 pp` above default PyTorch Adam** (`65.3%` vs `63.3%`; Seed 910 jumped `+9.4 pp`, `61.9%` vs `52.5%`); on `grounded_prod`, evolved rules averaged `+1.9 pp` above Adam (`34.8%` vs `33.0%`).
 - **Standout architectural discovery — Seed 914 (836 params, `93.3%` [`min 86.5%`] held-out, `91.0%` repair-only, `-65.4 pp` zero-state drop, `-45.1 pp` no-feedback drop, `16.5%` world-only):**
-  Strictly passed all 5 pre-declared bars and beat the 40k-parameter `MultiTurnTransformer` (`55.8%`) by **`+37.5 pp`** and our own hand-built `witness_dialogue` (`73.7%`) by **`+19.6 pp`** in 48× fewer parameters. Rather than saving the raw Turn-1 utterance in `state_1` like our hand-built witness, pure-atomic evolution spontaneously invented a **Bayesian Belief-State Filter**: amplifying the physically lifted object via `exp(scene^T)`, storing Turn 1's 6-object belief distribution directly in persistent state (`node 18 → node 21`), and multiplicatively gating Turn 2's spatial repair scores by Turn 1's remembered object belief (`node 19 = mul(node 18, node 17)`). Seed 912 (`83.8%`, 457 params, `-67.4 pp` zero-state drop) independently evolved **dot-product attention from persistent memory `state_1` onto scene objects** (`matmul(scene_emb, state / t0)`).
+  Strictly passed all 5 pre-declared bars and beat the 40k-parameter `MultiTurnTransformer` (`55.8%`) by **`+37.5 pp`** and our own hand-built `witness_dialogue` (`73.7%`) by **`+19.6 pp`** in 48× fewer parameters. Rather than saving the raw Turn-1 utterance in `state_1` like our hand-built witness, pure-atomic evolution spontaneously invented a **Bayesian Belief-State Filter**: amplifying the physically lifted object via `exp(scene^T)`, storing Turn 1's 6-object belief distribution directly in persistent state (`node 18 → node 21`), and multiplicatively gating Turn 2's spatial repair scores by Turn 1's   remembered object belief (`node 19 = mul(node 18, node 17)`). Seed 912 (`83.8%`, 457 params, `-67.4 pp` zero-state drop) independently evolved **dot-product attention from persistent memory `state_1` onto scene objects** (`matmul(scene_emb, state / t0)`).
+
+### 9.3 Milestone 5b v2 — Log-Space Communicative Listener & `max_nodes = 64` (`m5b-v2-*.json`)
+
+**Pre-declared before running (code frozen, zero edits between runs):**
+- Exact same pure-atomic defaults (`allow_compound=False`, True ALPS MAP-Elites + behavioral novelty, anti-parasite fresh-init on rule edits, topology-deduplicated finalists, `4,000,000` gradient steps/arm, `screen_steps = 250`, matching no-selection controls) with two targeted fixes from the 5b diagnostic:
+  1. Raised `max_nodes` from `40 → 64` (with 4 `_node_band` bins `≤16 / ≤32 / ≤48 / 49..64`) after 5/5 `grounded_prod` and 4/5 `grounded_dialogue` winners were pinned against the 40-node cap.
+  2. Replaced the `scores.clamp(min=1e-5)` dead-gradient floor in `grounded_prod`'s differentiable listener with exact parameter-free log-space evaluation (`grounded_prod_log_listener_scores`, `beta = 1.0`, zero token supervision, unchanged dataset splits).
+- Brand-new fresh seeds & exact same pre-declared 5b pass bars (`≥ 3/5` selection seeds passing AND `sel > ctrl`):
+  - `grounded_dialogue`: `runs/m5b-v2-dialogue.json` (`seeds 930..934`)
+  - `grounded_prod`: `runs/m5b-v2-prod.json` (`seeds 920..924`)
+
+#### Milestone 5b-2 v2 (`grounded_dialogue`, `runs/m5b-v2-dialogue.json`, seeds `930..934`)
+
+| Model / Arm (`5` seeds, `max_nodes = 64`) | Params | `valid` | **`held_out`** | **`ho_rep`** | `0_state` *(mem drop)* | `no_fb` | `world_only` | Pass Bar (`≥ 3/5` & `sel > ctrl`) |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| Tuned `multiturn_tf` *(40k Multi-Turn TF)* | 40,137 | 78.7% | 55.8% | 48.8% | 30.4% *(+25.4 pp)* | 24.5% | 16.8% | Baseline |
+| **Pure-Atomic Selection** (`930..934`, 4M steps) | 479–2,832 | 73.4% | **61.8%** *(20.4, 40.9, **94.2, 76.5, 77.0%**)* | **59.9%** *(peak **92.7%**)* | **28.7%** *(**+33.1 pp**)* | 23.7% | **14.8%** | **PASS (`3/5` strict vs `0/5` ctrl; +17.8 pp > ctrl, +24.4 pp rep > ctrl)** |
+| Control (`selection=False`, `930..934`, 4M steps) | 400–539 | 66.0% | **44.0%** *(42.6, 34.7, 39.0, 56.9, 46.9%)* | 35.5% | 37.3% *(+6.8 pp)* | 14.1% | 17.3% | No (`0/5`; 4/5 never used state) |
+
+- **All 3 passing seeds cleared every single 5-part criterion:**
+  - **Seed 932 (`32` nodes, 2,832p):** **`94.2%` (`min 77.6%`) held-out**, **`92.7%` repair-only**, **`-52.7 pp` zero-state drop** (`→ 41.5%`), **`-74.6 pp` no-feedback drop** (`→ 19.6%`), **`16.2%` world-only** — independently evolved an **Additive Log-Odds Bayesian Belief Filter** (`log L_t + W_prior · state_{t-1}` with self-stabilized `x - max(x)` normalization), beating `MultiTurnTransformer` (`55.8%`) by **`+38.4 pp`** and our hand-built `witness_dialogue` (`73.7%`) by **`+20.5 pp`**.
+  - **Seed 933 (`64` nodes, 1,879p):** **`76.5%` held-out**, **`74.8%` repair-only**, **`-47.7 pp` zero-state drop**, **`-45.6 pp` no-feedback drop**, **`16.6%` world-only**.
+  - **Seed 934 (`64` nodes, 1,121p):** **`77.0%` (`min 70.9%`) held-out**, **`76.3%` repair-only**, **`-51.9 pp` zero-state drop**, **`-31.1 pp` no-feedback drop**, **`13.0%` world-only**.
+
+#### Milestone 5b-1 v2 (`grounded_prod`, `runs/m5b-v2-prod.json`, seeds `920..924`, log-space listener)
+
+| Model / Arm (`5` seeds, log-space listener) | Params | `valid` | **`held_out`** | **`ho_ambig`** | `shuf_utt` | `zero_goal` | Pass Bar (`≥ 3/5` & `sel > ctrl`) |
+|---|---:|---:|---:|---:|---:|---:|---|
+| Hand-built `witness_prod` (log-space) | 5,393 | 49.3% | **53.7%** | **54.4%** | 18.6% | 16.4% | Expressiveness witness (+5.6 pp ambig vs clamped) |
+| Tuned `spk_tf_comm` *(39k TF, log-space)* | 39,276 | 40.8% | **53.1%** | **51.1%** | 18.1% | 16.2% | Communicative Transformer baseline (+5.9 pp valid) |
+| Tuned `spk_tf_sup_tf` *(39k TF, supervised)* | 39,276 | 60.3% | **60.4%** | **54.7%** | 18.4% | 16.6% | Supervised LM baseline |
+| **Pure-Atomic Selection** (`920..924`, 4M steps) | 1,980–5,921 | 27.4% | **27.4%** *(19.4, 16.8, 16.7, **58.4**, 25.7%)* | **30.6%** *(peak **71.9%**)* | 17.1% | 16.7% | **No (`0/5` ≥ 70%; +0.8 pp > ctrl, +5.8 pp ambig > ctrl)** |
+| Control (`selection=False`, `920..924`, 4M steps) | 627–3,408 | 26.9% | **26.6%** *(29.9, 28.4, 17.8, 30.2, 26.6%)* | 24.8% | 17.0% | 16.8% | No (`0/5`) |
+
+- **Two major scientific takeaways from Milestone 5b-1 v2:**
+  1. **Standout 20-node speaker — Seed 923 (2,880p, `58.4%` [`min 53.9%`] held-out, **`71.9%` ambiguous-twin accuracy**, `-40.3 pp` shuffle drop, `16.8%` zero-goal):** Emitted **1,000 / 1,000 grammatical 4-word relational sentences** purely from communicative listener success using **zero nonlinearities and zero `matmul`** — computing a tropical goal-contrastive difference `2 * goal * (scene + max(scene)) - scene` that beat the 39k communicative Transformer (`51.1%`) by **`+20.8 pp`** and even the 39k supervised teacher-forced Transformer (`54.7%`) by **`+17.2 pp`** on ambiguous twin targets!
+  2. **Discovery of the "Lamarckian Weight-Accumulation Parasite" (explains why `max_nodes = 64` lowered `grounded_prod` mean and hurt Seed 930 on `grounded_dialogue`):** Even with our Frozen v5 fresh-init-on-rule-edit fix intact, lineages with `inherit_scale = 1.0` that grow to `45–64` nodes accumulate thousands of inherited gradient steps across 50+ generations, winning the 250-step screen against fresh-init graphs and filling `hall_of_fame` with slight variants of an un-trainable 64-node architecture (`valid_loss = 0.695–0.708` from scratch — worse than `start = 0.417`!). This is an exact, clean diagnosis of the remaining search failure mode on hard communicative landscapes.
+
+### 9.4 Milestone 5b v3 — Zero-Magic-Number Verification Fix & Inheritance vs. Darwinian A/B (`m5b-v3-prod-*.json`)
+
+**Pre-declared before results (code frozen, zero edits between arms):**
+- **Two zero-magic-number measurement fixes in `substrate/search.py`** (no hard-coded `inherit_depth` cap):
+  1. Mid-search from-scratch verification now returns fresh-trained weights and overwrites `trained_params[idx]` (evicting any accumulated multi-generation weight hoard whenever an inherited candidate is verified).
+  2. Dedicated `verified_hall` of proven from-scratch candidates (`full_evals > 0`) reserves half of `finalist_ids` (`_merge_finalists`) and feeds parent selection so unverified inherited screens can never evict proven from-scratch architectures; `verify_threshold` relaxed to `0.95 * start_loss`.
+- **Direct A/B on `grounded_prod` (brand-new seeds `940..944`, exact `4,000,000` gradient steps/arm, same pass bar):**
+  - **Arm A (`runs/m5b-v3-prod-inherit.json`):** `evolve_inheritance = True` + matching `selection = False` control.
+  - **Arm B (`runs/m5b-v3-prod-darwinian.json`):** Pure Darwinian `--no-inherit` (`inherit_scale = 0.0`, sharing the exact paired control from Arm A).
+
+#### Milestone 5b-1 v3 A/B results (`grounded_prod`, `seeds 940..944`, 4M steps/arm)
+
+| Arm (`5` fresh paired seeds, `940..944`) | `valid_loss` | **`held_out`** *(per seed)* | **`ho_ambig`** | `shuf_utt` *(drop)* | `zero_goal` | Sel w/ Default Adam | Pass Bar (`≥ 3/5` & `sel > ctrl`) |
+|---|---:|---:|---:|---:|---:|---:|---|
+| Control (`selection=False`, `940..944`) | 0.3811 | **30.3%** *(23.5, 30.0, 37.3, 28.7, 32.0%)* | 31.8% | 17.2% *(+13.1 pp)* | 16.8% | 30.4% | No (`0/5`) |
+| Arm A: `evolve_inheritance=True` (`940..944`) | 0.3259 | **29.6%** *(30.7, 22.6, 28.7, 31.1, 34.7%)* | 28.1% | 17.1% *(+12.5 pp)* | 16.8% | 29.8% | No (`0/5`; **0/5 parasite collapses**, but still `-0.7 pp` vs ctrl) |
+| **Arm B: Pure Darwinian `--no-inherit` (`940..944`)** | **0.1678** | **57.3%** *(**66.3, 58.7, 82.4**, 37.4, 41.8%)* | **47.0%** *(peak **75.5%**)* | **18.2%** *(**+39.1 pp**)* | **16.7%** | 43.3% *(**evolved rule +14.0 pp!**)* | **No (`1/5` strict, but 5/5 paired wins, `+27.8 pp` > Arm A, `+27.0 pp` > ctrl, `+4.2 pp` > 39k `spk_tf_comm`!)** |
+
+#### Three decisive findings from the Milestone 5b v3 A/B
+
+1. **Pure Darwinian (`--no-inherit`) beat `evolve_inheritance=True` on 5 out of 5 paired seeds by `+27.8 pp` (`57.3%` vs `29.6%`) — and beat the 39k communicative Transformer (`53.1%`) and our hand-built `witness_prod` (`53.7%`) on the 5-seed mean:**
+   - The zero-magic-number verification fix completely eliminated the `0.70` finalist collapses in Arm A (`valid_loss` dropped from `0.483` in v2 to `0.326`, `0/5` collapses).
+   - **However**, even without finalist eviction, `inherit_scale → 1.0` during 250-step screening still biased parent selection and archive cells toward lineages accumulating free extra gradient steps rather than architectures that genuinely train fast from scratch. Turning off weight inheritance (`--no-inherit`) aligned the 250-step screen 100% with from-scratch confirmation — immediately unlocking a `+27.8 pp` jump and putting fierce selective pressure on **both** architecture and learning rule.
+2. **First strict 4-part pass on `grounded_prod` — Seed 942 (`1,033` params, `36` nodes, `82.4%` [`min 71.7%`] held-out, `75.5%` ambiguous-twin accuracy, `-63.2 pp` shuffle collapse, `17.1%` zero-goal):**
+   - Emitted **1,000 / 1,000 grammatical 4-word order-sensitive relational utterances** purely from communicative listener success (zero target text, zero next-token prediction), surpassing our 39k communicative Transformer (`53.1%`) by **`+29.3 pp`**, our 39k supervised teacher-forced Transformer (`60.4%`) by **`+22.0 pp`**, and our hand-built `witness_prod` (`53.7%`) by **`+28.7 pp`** in 38× fewer parameters.
+   - *(Seed 940 also independently mastered exact 100% compositional `[PICK, C, S, PAD]` production on unseen diagonal combos: `66.3%`, `min 66.3%`, zero variance across 5 trainings.)*
+3. **Co-evolved optimizer breakthrough — `RMS-Modulated Adam` (`+48.7 pp` over PyTorch Adam on Seed 942, `+14.0 pp` across Arm B):**
+   - Under pure Darwinian screening, Seed 942 independently evolved a crisp 2-node modification to Adam's second moment using our lazy per-tensor gradient RMS input `g_rms` (`input 5`):
+     `v_t = 0.999 * v_{t-1} + 0.001 * (g^2 * g_rms)` (so `sqrt(v_hat)` scales as `|g| * sqrt(g_rms)` and the effective step scales as `1 / sqrt(g_rms) * Adam(g)`).
+   - This automatically amplifies small-gradient communicative softmax layers by ~10× early in training while applying trust-region braking when gradients grow — lifting Seed 942 from **`33.7%` (PyTorch Adam) → `82.4%` (`+48.7 pp`)**! On an unseen hand-built `witness_prod` (zero-shot transfer), it trained cleanly with `+3.2 pp` higher validation (`52.5%` vs `49.3%`) and matched held-out (`52.9%` vs `53.7%`). Seed 941 similarly evolved un-damped Heavy-Ball Adam (`m_t = 0.9 m_{t-1} + g`) beating Adam by `+21.7 pp` (`58.7%` vs `37.0%`).
+
+### 9.5 Milestone 5b-3 — Bidirectional Multi-Turn Clarification With Evolvable Persistent State (`m5b-clarify.json`)
+
+**Pre-declared before results (code frozen, zero edits between runs):**
+- Pure Darwinian default (`evolve_inheritance = False`, zero compound macros,
+  True ALPS MAP-Elites + behavioral novelty, `max_nodes = 64`, `4,000,000`
+  gradient steps/arm, `screen_steps = 250`, matching no-selection control arm on
+  every seed).
+- **Evolvable persistent memory (retiring `DIALOGUE_STATE_DIM = 8`):** Cells
+  start minimal at `D = 2` and freely evolve persistent state width `D ∈ [1, 32]`
+  via `resize_state`.
+- **Task (`grounded_clarify`, `runs/m5b-clarify.json`, seeds `950..954`):** One
+  unified 3-output cell `(utt_t (4, 12), scene (6, 10), state_{t-1} (D,)) ->
+  (action_logits_t (6,), reply_utt_t (2, 12), state_t (D,))` receives an
+  ambiguous Turn-1 instruction (50% ceiling), speaks back a discrete 2-word
+  clarifying utterance (`[C, S]` or `[LEFT/RIGHT, ATTR]`, **zero token
+  supervision**, Straight-Through discrete Gumbel-Softmax teacher during
+  training, exact hard `argmax` evaluation), receives a dynamic grounded
+  `YES / NO / UNCLEAR` answer, and selects the target on Turn 2 using its own
+  persistent state.
+- **Pre-declared pass bar (`≥ 3/5` selection seeds AND `sel > ctrl`):**
+  `held_out ≥ 70.0%` (well above the `50.0%` non-clarifying ceiling and tuned
+  40.8k `clarify_tf` `56.0%`), `held_out_info_rate ≥ 50.0%`, reply-necessity
+  drop `held_out - control_zero_reply ≥ 15.0 pp`, reply-syntax drop
+  `held_out - control_shuffled_reply ≥ 15.0 pp`, memory drop
+  `held_out - control_zero_state ≥ 25.0 pp`, and `control_world_only ≤ 22.0%`.
+
+#### Milestone 5b-3 results (`grounded_clarify`, `runs/m5b-clarify.json`, seeds `950..954`)
+
+| Model / Arm (`5` seeds, 1,000 steps) | Params | `valid` | **`held_out`** *(per seed)* | `ho_uns` | **`info_rt`** | `0_rep` *(drop)* | `shuf_r` | `0_st` *(drop)* | `world` | Pass Bar (`≥ 3/5` & `sel > ctrl`) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| `linear_start` (`D = 2`) | 864 | 18.0% | 17.9% | 17.7% | 29.3% | 17.6% | 17.6% | 17.2% | 18.8% | Baseline |
+| Hand-built `witness_clarify` (`D = 12`) | 863 | 67.7% | **65.4%** | 37.8% | **56.8%** | 49.0% *(+16.4 pp)* | 49.0% | 23.7% *(+41.7 pp)* | 24.3% | Expressiveness witness |
+| Tuned `clarify_tf` *(40.8k TF, `D = 8`)* | 40,821 | 57.1% | **56.0%** | 17.8% | **58.3%** | 48.2% *(+7.8 pp)* | 48.2% | 22.7% *(+33.3 pp)* | 18.9% | Tuned bidirectional TF baseline |
+| **Pure-Atomic Darwinian Selection** (`950..954`) | 899–1,537 | 32.1% | **33.1%** *(40.3, 20.9, 24.2, **43.6**, 36.5%)* | 28.8% | **30.2%** | 27.0% *(+6.1 pp)* | 27.0% | 21.9% *(+11.2 pp)* | 22.4% | **No (`0/5` ≥ 70%; +3.0 pp > ctrl, +12.1 pp `info_rt` > ctrl)** |
+| Control (`selection=False`, `950..954`) | 852–1,127 | 30.5% | **30.1%** *(34.4, 25.0, 34.8, 29.3, 27.0%)* | 27.1% | 18.1% | 26.4% *(+3.6 pp)* | 26.5% | 19.6% *(+10.4 pp)* | 20.1% | No (`0/5`) |
+
+- **Honest diagnosis of the 3-head co-adaptation cliff:**
+  - Selection outperformed random-walk controls on overall accuracy (`33.1%` vs
+    `30.1%`), validation Brier loss (`0.3447` vs `0.3711`), and discrete
+    informative question rate (`30.2%` vs `18.1%`, **`+12.1 pp`**), with Seed
+    953 reaching `43.6%` (`40.7%` unseen-only, `36.2%` informative questions,
+    `-10.2 pp` when reply is zeroed or shuffled, `-16.9 pp` when state is zeroed,
+    and evolved rule `+3.9 pp` over Adam).
+  - **Why `0/5` broke past the `50%` Turn-1 ceiling:** Starting a 3-output
+    bidirectional cell (`action (6,)`, `reply_utt (2, 12)`, `state (D,)`) from
+    scratch already consumes ~30 of the 64 nodes on `start()`, spreads atomic
+    mutations across three coupled heads, and requires simultaneous discovery of
+    (1) Turn-1 twin matching, (2) targeted discrete 2-word question production,
+    and (3) expanding persistent state `D` from `2` (`resize_state` was proposed
+    ~700–950 times/run, yet 4/5 winners stayed at `D = 2` and 1/5 at `D = 3`
+    because wider state only pays off *after* a working question head already
+    exists). This cleanly marks the current pure-atomic co-adaptation frontier.
+
+
+
+
 
 
 

@@ -19,10 +19,11 @@ import torch.nn.functional as F
 from substrate.graph import Builder, Graph, check
 from substrate.training import accuracy, train
 from substrate.world import (
-    DIALOGUE_STATE_DIM, N_OBJECTS, OBJECT_FEAT_DIM, OPEN_VOCAB_SIZE,
+    CLARIFY_UTT_LEN, DIALOGUE_STATE_DIM, N_OBJECTS, OBJECT_FEAT_DIM, OPEN_VOCAB_SIZE,
     PROD_LISTENER_BETA, REL_UTT_LEN, REL_VOCAB_SIZE, VOCAB_CONTEXT_TURNS,
-    _hard_listener_accuracy, grounded_dialogue_rollout, grounded_dialogue_task,
-    grounded_prod_listener_scores, grounded_prod_task, grounded_rel_task,
+    _hard_listener_accuracy, grounded_clarify_rollout, grounded_clarify_task,
+    grounded_dialogue_rollout, grounded_dialogue_task, grounded_prod_listener_scores,
+    grounded_prod_log_listener_scores, grounded_prod_task, grounded_rel_task,
     grounded_vocab_task, serialize_grounded_rel_tokens, serialize_grounded_vocab_tokens,
 )
 
@@ -293,11 +294,9 @@ def eval_speaker_transformer(data: dict, *, mode: str = "communicative",
             idx = torch.randint(len(y_tr), (batch,), generator=gen)
             utt_log = model(sc_tr[idx], gl_tr[idx])
             if mode == "communicative":
-                probs = F.softmax(utt_log, dim=-1)
-                scores = grounded_prod_listener_scores(probs, sc_tr[idx])
-                null_col = torch.full((len(idx), 1), math.log(0.25), dtype=scores.dtype)
-                logits7 = 3.0 * torch.cat([torch.log(scores.clamp(min=1e-5)), null_col], dim=-1)
-                lv = F.cross_entropy(logits7, y_tr[idx])
+                log_s = grounded_prod_log_listener_scores(utt_log, sc_tr[idx])
+                null_col = torch.full((len(idx), 1), math.log(0.25), dtype=log_s.dtype)
+                lv = F.cross_entropy(torch.cat([log_s, null_col], dim=-1), y_tr[idx])
             elif mode == "supervised_tf":
                 lv = F.cross_entropy(utt_log.reshape(-1, REL_VOCAB_SIZE), can_tr[idx].reshape(-1))
             else:
@@ -380,6 +379,121 @@ def eval_multiturn_transformer(data: dict, *, d_model: int = 48, n_layers: int =
             out["control_zero_state"].append(env["accuracy"](run_cell, {}, ho_xs, ho_y, gen, zero_state=True))
             out["control_zero_state_repair"].append(
                 env["accuracy"](run_cell, {}, ho_xs, ho_y, gen, zero_state=True, repair_only=True))
+    return {"parameters": n_params, **{k: sum(v) / len(v) for k, v in out.items()}}
+
+
+def grounded_clarify_witness(width: int = 32, state_dim: int = 12) -> Graph:
+    """Hand-built 28-primitive Graph expressiveness witness for Milestone 5b-3 (`grounded_clarify`).
+
+    One unified bidirectional belief-state cell `(utt_t (4, 12), scene (6, 10), state_{t-1} (12,))` ->
+    `(action_logits_t (6,), reply_utt_t (2, 12), state_t (12,))`:
+      - Matches `utt_t` against every scene object compositionally (`scene @ q_utt`) and breaks
+        symmetry between the two ambiguous twins to attend sharply onto one candidate (`ask_w`).
+      - Emits a compositional 2-word clarifying question `reply_utt_t (2, 12)` from `ask_feat`
+        with zero token-level supervision.
+      - Stores BOTH per-object Turn-1 beliefs (`m_sc`) AND which slot was asked (`ask_w`) in
+        `state_t (12,)`, then bilinearly resolves Turn-2's `YES/NO` teacher answer!
+    """
+    b = Builder((REL_UTT_LEN, REL_VOCAB_SIZE), (N_OBJECTS, OBJECT_FEAT_DIM), (state_dim,))
+    utt, scene, prev_state = b.input(0), b.input(1), b.input(2)
+    u_flat = b.add("reshape", utt, shape=[REL_UTT_LEN * REL_VOCAB_SIZE])
+
+    q_u = b.linear(u_flat, "qu", REL_UTT_LEN * REL_VOCAB_SIZE, OBJECT_FEAT_DIM)
+    m_sc = b.add("reshape", b.add("matmul", scene, b.add("reshape", q_u, shape=[OBJECT_FEAT_DIM, 1])),
+                 shape=[N_OBJECTS])
+    tie = b.add("reshape", b.linear(scene, "tie", OBJECT_FEAT_DIM, 1), shape=[N_OBJECTS])
+    ask_log = b.add("add", m_sc, tie)
+    ask_log = b.add("sub", ask_log, b.add("reduce", ask_log, kind="max", axis=0, keep=True))
+    ask_e = b.add("exp", b.add("mul", ask_log, b.const(5.0)))
+    ask_w = b.add("div", ask_e, b.add("reduce", ask_e, kind="sum", axis=0, keep=True))
+    ask_feat = b.add("reduce", b.add("mul", scene, b.add("reshape", ask_w, shape=[N_OBJECTS, 1])), kind="sum", axis=0)
+
+    p0 = b.add("reshape", b.linear(ask_feat, "r0", OBJECT_FEAT_DIM, REL_VOCAB_SIZE), shape=[1, REL_VOCAB_SIZE])
+    p1 = b.add("reshape", b.linear(ask_feat, "r1", OBJECT_FEAT_DIM, REL_VOCAB_SIZE), shape=[1, REL_VOCAB_SIZE])
+    reply_utt = b.add("concat", p0, p1, axis=0)  # (2, 12)
+
+    next_state = b.add("concat", m_sc, ask_w, axis=0)  # (12,)
+    m_prev = b.add("gather", prev_state, axis=0, indices=[0, 1, 2, 3, 4, 5])
+    ask_prev = b.add("gather", prev_state, axis=0, indices=[6, 7, 8, 9, 10, 11])
+    g_m = b.linear(u_flat, "gm", REL_UTT_LEN * REL_VOCAB_SIZE, 1)
+    g_ask = b.linear(u_flat, "gask", REL_UTT_LEN * REL_VOCAB_SIZE, 1)
+    logits = b.add("add", m_sc, b.add("add", b.add("mul", m_prev, g_m), b.add("mul", ask_prev, g_ask)))
+    return b.graph(logits, reply_utt, next_state)
+
+
+class BidirectionalClarifyTransformer(nn.Module):
+    """Fair permutation-equivariant Bidirectional Transformer for Milestone 5b-3 (`grounded_clarify`)."""
+
+    def __init__(self, d_model: int = 48, n_layers: int = 2, n_heads: int = 4,
+                 state_dim: int = DIALOGUE_STATE_DIM, dropout: float = 0.05):
+        super().__init__()
+        self.state_dim = state_dim
+        self.obj_proj = nn.Linear(OBJECT_FEAT_DIM, d_model)
+        self.utt_proj = nn.Linear(REL_VOCAB_SIZE, d_model)
+        self.state_in = nn.Linear(state_dim, d_model)
+        self.utt_pos = nn.Embedding(REL_UTT_LEN, d_model)
+        self.reply_queries = nn.Parameter(torch.randn(1, CLARIFY_UTT_LEN, d_model) * 0.02)
+        layer = nn.TransformerEncoderLayer(
+            d_model=d_model, nhead=n_heads, dim_feedforward=d_model * 2,
+            dropout=dropout, activation="gelu", batch_first=True, norm_first=True,
+        )
+        self.core = nn.TransformerEncoder(layer, num_layers=n_layers, enable_nested_tensor=False)
+        self.act_head = nn.Linear(d_model, 1)
+        self.reply_head = nn.Linear(d_model, REL_VOCAB_SIZE)
+        self.state_out = nn.Linear(d_model, state_dim)
+
+    def forward(self, utt: torch.Tensor, scene: torch.Tensor, state: torch.Tensor):
+        bsz = len(utt)
+        s_tok = self.obj_proj(scene)
+        u_tok = self.utt_proj(utt) + self.utt_pos(torch.arange(REL_UTT_LEN, device=utt.device))
+        m_tok = self.state_in(state).unsqueeze(1)
+        r_tok = self.reply_queries.expand(bsz, -1, -1)
+        h = self.core(torch.cat([s_tok, u_tok, m_tok, r_tok], dim=1))
+        act = self.act_head(h[:, :N_OBJECTS]).squeeze(-1)
+        reply = self.reply_head(h[:, -CLARIFY_UTT_LEN:])
+        next_st = state + torch.tanh(self.state_out(h[:, N_OBJECTS + REL_UTT_LEN]))
+        return act, reply, next_st
+
+
+def eval_clarify_transformer(data: dict, *, d_model: int = 48, n_layers: int = 2, lr: float = 1e-3,
+                             weight_decay: float = 0.01, dropout: float = 0.0,
+                             steps: int = 1000, batch: int = 64, seeds: int = 3) -> dict:
+    """Train & evaluate `BidirectionalClarifyTransformer` on the exact same 2-turn clarification loop."""
+    tr_xs, y_tr = data["train"]
+    keys = ("valid", "held_out", "held_out_unseen_only", "held_out_info_rate", "control_zero_reply",
+            "control_shuffled_reply", "control_zero_state", "control_world_only")
+    out = {k: [] for k in keys}
+    n_params = 0
+    for s in range(seeds):
+        torch.manual_seed(s)
+        gen = torch.Generator().manual_seed(s)
+        model = BidirectionalClarifyTransformer(d_model=d_model, n_layers=n_layers, dropout=dropout)
+        n_params = sum(p.numel() for p in model.parameters())
+        opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
+
+        def run_cell(_p, ins, _g):
+            return list(model(ins[0], ins[1], ins[2]))
+        run_cell.input_shapes = ((REL_UTT_LEN, REL_VOCAB_SIZE), (N_OBJECTS, OBJECT_FEAT_DIM), (model.state_dim,))
+
+        for _ in range(steps):
+            idx = torch.randint(len(y_tr), (batch,), generator=gen)
+            b_xs = [t[idx] for t in tr_xs]
+            logits1, logits2, _, _ = grounded_clarify_rollout(run_cell, {}, b_xs, y_tr[idx], gen, hard_only=False)
+            lv = 0.25 * F.cross_entropy(logits1, y_tr[idx]) + F.cross_entropy(logits2, y_tr[idx])
+            opt.zero_grad(set_to_none=True)
+            lv.backward()
+            opt.step()
+        model.eval()
+        env = data["env"]
+        with torch.no_grad():
+            for sp in ("valid", "held_out", "held_out_unseen_only", "control_world_only"):
+                ev_xs, ev_y = data[sp]
+                out[sp].append(env["accuracy"](run_cell, {}, ev_xs, ev_y, gen))
+            ho_xs, ho_y = data["held_out"]
+            out["held_out_info_rate"].append(env["accuracy"](run_cell, {}, ho_xs, ho_y, gen, return_info=True))
+            out["control_zero_reply"].append(env["accuracy"](run_cell, {}, ho_xs, ho_y, gen, zero_reply=True))
+            out["control_shuffled_reply"].append(env["accuracy"](run_cell, {}, ho_xs, ho_y, gen, shuffle_reply=True))
+            out["control_zero_state"].append(env["accuracy"](run_cell, {}, ho_xs, ho_y, gen, zero_state=True))
     return {"parameters": n_params, **{k: sum(v) / len(v) for k, v in out.items()}}
 
 
@@ -668,10 +782,44 @@ def run_benchmark(*, task: str = "both", seeds: int = 3, steps: int = 1000, exam
               f"{res['control_zero_state']:>6.1%} {res['control_zero_state_repair']:>8.1%} "
               f"{res['control_no_feedback']:>6.1%} {res['control_world_only']:>6.1%}", flush=True)
 
+    if task in ("clarify", "5b", "all"):
+        print("\n=== Milestone 5b-3: grounded_clarify (bidirectional clarification with evolvable memory) ===", flush=True)
+        from substrate.search import start as start_graph
+        data = grounded_clarify_task(0, train_examples=examples, eval_examples=1000)
+        env = data["env"]
+        models = {
+            "linear_start": start_graph(env["input_shapes"], output_shapes=env["output_shapes"]),
+            "witness_clarify": grounded_clarify_witness(32),
+        }
+        print(f"{'model':<22s} {'params':>7s} {'valid':>8s} {'ho_all':>8s} {'ho_uns':>8s} {'info_rt':>8s} {'0_rep':>7s} {'shuf_r':>7s} {'0_st':>7s} {'world':>7s}")
+        for name, g in models.items():
+            check(g)
+            accs = {k: [] for k in ("valid", "held_out", "held_out_unseen_only", "held_out_info_rate",
+                                    "control_zero_reply", "control_shuffled_reply",
+                                    "control_zero_state", "control_world_only")}
+            for s in range(seeds):
+                p, _ = train(g, *data["train"], steps=steps, seed=s, env=env)
+                for k in ("valid", "held_out", "held_out_unseen_only", "control_world_only"):
+                    accs[k].append(accuracy(g, p, *data[k], env=env))
+                accs["held_out_info_rate"].append(accuracy(g, p, *data["held_out"], env=env, return_info=True))
+                accs["control_zero_reply"].append(accuracy(g, p, *data["held_out"], env=env, zero_reply=True))
+                accs["control_shuffled_reply"].append(accuracy(g, p, *data["held_out"], env=env, shuffle_reply=True))
+                accs["control_zero_state"].append(accuracy(g, p, *data["held_out"], env=env, zero_state=True))
+            m = {k: sum(v) / seeds for k, v in accs.items()}
+            print(f"{name:<22s} {g.complexity()['parameters']:>7d} {m['valid']:>7.1%} "
+                  f"{m['held_out']:>7.1%} {m['held_out_unseen_only']:>7.1%} {m['held_out_info_rate']:>7.1%} "
+                  f"{m['control_zero_reply']:>6.1%} {m['control_shuffled_reply']:>6.1%} "
+                  f"{m['control_zero_state']:>6.1%} {m['control_world_only']:>6.1%}", flush=True)
+        res = eval_clarify_transformer(data, steps=steps, seeds=seeds)
+        print(f"{'clarify_tf':<22s} {res['parameters']:>7d} {res['valid']:>7.1%} "
+              f"{res['held_out']:>7.1%} {res['held_out_unseen_only']:>7.1%} {res['held_out_info_rate']:>7.1%} "
+              f"{res['control_zero_reply']:>6.1%} {res['control_shuffled_reply']:>6.1%} "
+              f"{res['control_zero_state']:>6.1%} {res['control_world_only']:>6.1%}", flush=True)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--task", choices=("rel", "vocab", "both", "prod", "dialogue", "5b", "all"), default="both")
+    parser.add_argument("--task", choices=("rel", "vocab", "both", "prod", "dialogue", "clarify", "5b", "all"), default="both")
     parser.add_argument("--seeds", type=int, default=3)
     parser.add_argument("--steps", type=int, default=1000)
     parser.add_argument("--examples", type=int, default=1024)

@@ -27,7 +27,8 @@ from substrate.tasks import (
 )
 from substrate.training import accuracy, bounded_loss, example_losses, train
 from substrate.world import (
-    grounded_dialogue_task, grounded_prod_task, grounded_rel_task, grounded_vocab_task,
+    grounded_clarify_task, grounded_dialogue_task, grounded_prod_task,
+    grounded_rel_task, grounded_vocab_task,
 )
 
 
@@ -65,6 +66,8 @@ def _data(seed: int, examples: int, task: str = "pattern") -> dict:
             _DATA[key] = grounded_prod_task(seed, train_examples=examples)
         elif task == "grounded_dialogue":
             _DATA[key] = grounded_dialogue_task(seed, train_examples=examples)
+        elif task == "grounded_clarify":
+            _DATA[key] = grounded_clarify_task(seed, train_examples=examples)
         else:
             raise ValueError(f"unknown task {task!r}")
     return _DATA[key]
@@ -123,12 +126,15 @@ def _alps_layer(age: int) -> int:
 
 
 def _node_band(nodes: int) -> int:
-    """3 compact-graph size bands so lean stepping stones are never evicted by 38-node local optima."""
-    if nodes <= 14:
+    """4 compact-to-large graph size bands so lean stepping stones stay protected while
+    multi-output and sequence-emitting graphs can grow cleanly up to `max_nodes = 64`."""
+    if nodes <= 16:
         return 0
-    if nodes <= 27:
+    if nodes <= 32:
         return 1
-    return 2
+    if nodes <= 48:
+        return 2
+    return 3
 
 
 def _norm_behavior(case_losses: list[float]) -> list[float] | None:
@@ -443,12 +449,49 @@ def _select_distinct_topologies(ids: set[int] | list[int], graphs: list[Graph],
     return picked
 
 
+def _merge_finalists(verified_ids: set[int] | list[int], candidate_pool: set[int] | list[int],
+                     graphs: list[Graph], verified_score_fn, screen_score_fn, limit: int) -> list[int]:
+    """Combine proven from-scratch elites (`verified_ids`) with top unverified challengers
+    (`candidate_pool`) so unverified inherited screens can never evict verified architectures."""
+    if limit <= 0:
+        return []
+    v_quota = limit // 2
+    proven = _select_distinct_topologies(verified_ids, graphs, verified_score_fn, v_quota)
+    seen_sigs = {_topo_sig(graphs[i]) for i in proven}
+    picked = list(proven)
+    for idx in sorted(candidate_pool, key=screen_score_fn):
+        if len(picked) >= limit:
+            break
+        if idx in picked:
+            continue
+        sig = _topo_sig(graphs[idx])
+        if sig not in seen_sigs:
+            seen_sigs.add(sig)
+            picked.append(idx)
+    if len(picked) < limit:
+        for idx in sorted(verified_ids, key=verified_score_fn):
+            if len(picked) >= limit:
+                break
+            if idx not in picked:
+                sig = _topo_sig(graphs[idx])
+                if sig not in seen_sigs:
+                    seen_sigs.add(sig)
+                    picked.append(idx)
+    if len(picked) < limit:
+        for idx in sorted(set(verified_ids) | set(candidate_pool), key=screen_score_fn):
+            if len(picked) >= limit:
+                break
+            if idx not in picked:
+                picked.append(idx)
+    return picked
+
+
 def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: int = 20,
            workers: int = 8, steps: int = 1000, screen_steps: int | None = None,
            examples: int = 128, trainings: int = 1,
            top_k: int = 12, crossover_rate: float = 0.15, adaptive_ops: bool = True,
            policy: str = "genome", archive_mode: str = "generic", allow_compound: bool = False,
-           evolve_inheritance: bool = True, evolve_rule: bool = True, start_rule: str = "adam",
+           evolve_inheritance: bool = False, evolve_rule: bool = True, start_rule: str = "adam",
            early_stop: bool = True, verify_trainings: int = 5, finalists: int = 12,
            parsimony: float = 0.0005, seed_library: list[Body] | None = None,
            task: str = "pattern") -> dict:
@@ -481,7 +524,9 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
     if evolve_rule:
         init_graph.rule = sgd_rule(1e-2) if start_rule == "sgd" else adam_rule(1e-2)
 
-    op_names = policy_names(allow_compound=allow_compound, evolve_rule=evolve_rule)
+    state_io = env.get("state_io") if env is not None else None
+    op_names = policy_names(allow_compound=allow_compound, evolve_rule=evolve_rule,
+                            has_state=state_io is not None)
     if policy == "genome":
         init_graph.op_weights = default_op_weights(op_names)
     op_trials = {name: 8.0 for name in op_names}
@@ -502,6 +547,7 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
     challengers: list[int] = []
     novelty_ids: list[int] = []
     hall_of_fame: list[int] = []
+    verified_hall: list[int] = []
     generation = 0
     age_gap = 25
     start_loss = math.inf
@@ -521,25 +567,29 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
     def active_population() -> set[int]:
         return set(archive.values())
 
-    def update_hall(idx: int) -> None:
-        score_fn = screen_score if multi_fidelity else archive_score
+    def _upsert_hall(target_hall: list[int], idx: int, score_fn) -> None:
         sig = _topo_sig(graphs[idx])
         replaced = False
-        for pos, existing in enumerate(hall_of_fame):
+        for pos, existing in enumerate(target_hall):
             if existing == idx:
                 replaced = True
                 break
             if _topo_sig(graphs[existing]) == sig:
                 if score_fn(idx) < score_fn(existing):
-                    hall_of_fame[pos] = idx
+                    target_hall[pos] = idx
                 replaced = True
                 break
         if not replaced:
-            hall_of_fame.append(idx)
-        hall_of_fame.sort(key=score_fn)
+            target_hall.append(idx)
+        target_hall.sort(key=score_fn)
         cap = max(finalists * 2, 24)
-        if len(hall_of_fame) > cap:
-            del hall_of_fame[cap:]
+        if len(target_hall) > cap:
+            del target_hall[cap:]
+
+    def update_hall(idx: int) -> None:
+        _upsert_hall(hall_of_fame, idx, screen_score if multi_fidelity else archive_score)
+        if records[idx]["full_evals"] > 0:
+            _upsert_hall(verified_hall, idx, archive_score)
 
     def add_observation(idx: int, metrics: dict) -> None:
         rec = records[idx]
@@ -569,7 +619,8 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
         rec["evals"] = n + 1
 
     def prune_param_cache() -> None:
-        keep = set(archive.values()) | set(challengers) | set(novelty_ids) | set(hall_of_fame) | {0}
+        keep = (set(archive.values()) | set(challengers) | set(novelty_ids)
+                | set(hall_of_fame) | set(verified_hall) | {0})
         for stale_id in list(trained_params):
             if stale_id not in keep:
                 del trained_params[stale_id]
@@ -635,11 +686,13 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
             jobs.append((encode(graph), seed, t_seed, eff_screen, examples, trainings, task,
                          p_weights, early_stop and not multi_fidelity, want_params))
         offset = len(new_items) * trainings
+        want_verify_params = evolve_inheritance and selection
         for k, idx in enumerate(reeval_ids):
             t_seed = seed * 1_000_003 + 700_000 + idx * 97 + records[idx]["full_evals"] * 7919
-            # Verification always trains from scratch for full `steps` without early stopping.
+            # Verification always trains from scratch for full `steps` without early stopping,
+            # and returns fresh-trained weights to overwrite any stale inherited weight cache.
             jobs.append((encode(graphs[idx]), seed, t_seed, steps, examples, 1, task,
-                         None, False, False))
+                         None, False, want_verify_params))
         trainings_used += offset + len(reeval_ids)
         steps_used += offset * eff_screen + len(reeval_ids) * steps
 
@@ -686,7 +739,12 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
                         op_wins[bucket] += 1.0 + (0.5 if entered and metrics["valid_loss"] < median_loss else 0.0)
 
         for idx, metrics in zip(reeval_ids, reeval_results):
-            metrics.pop("_params", None)
+            fresh_params = metrics.pop("_params", None)
+            if want_verify_params:
+                if fresh_params is not None:
+                    trained_params[idx] = fresh_params
+                else:
+                    trained_params.pop(idx, None)
             add_observation(idx, metrics)
             metrics.pop("_cases", None)
             place_in_archive(idx)
@@ -707,7 +765,7 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
     try:
         eval_batch([(init_graph, None, None, "start", 0)], [])
         start_loss = records[0]["screen_loss"]
-        verify_threshold = 0.80 * start_loss
+        verify_threshold = 0.95 * start_loss
         reserve_steps = (finalists * (verify_trainings if multi_fidelity else (verify_trainings - 1)) * steps
                          if use_verification else 0)
         parent_score = screen_score if multi_fidelity else archive_score
@@ -770,7 +828,8 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
                 else:
                     parent = (_pick_parent(rng, archive, records, focused=selection, top_k=top_k,
                                            score_fn=parent_score, case_losses=case_losses,
-                                           novelty_ids=novelty_ids, hall_ids=hall_of_fame,
+                                           novelty_ids=novelty_ids,
+                                           hall_ids=list(set(hall_of_fame) | set(verified_hall)),
                                            has_signal=has_signal, archive_mode=archive_mode)
                               if selection else rng.randrange(len(records)))
                     p_graph = graphs[parent]
@@ -791,7 +850,8 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
                         and len(cx_pool) >= 2 and rng.random() < c_prob):
                     other = _pick_parent(rng, archive, records, focused=True, top_k=top_k,
                                          score_fn=parent_score, case_losses=case_losses,
-                                         novelty_ids=novelty_ids, hall_ids=hall_of_fame,
+                                         novelty_ids=novelty_ids,
+                                         hall_ids=list(set(hall_of_fame) | set(verified_hall)),
                                          has_signal=has_signal, archive_mode=archive_mode)
                     if other == parent:
                         others = [idx for idx in cx_pool if idx != parent]
@@ -811,7 +871,8 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
                                     evolve_rule=evolve_rule,
                                     allow_compound=allow_compound,
                                     evolve_policy=(policy == "genome"),
-                                    body_library=body_library)
+                                    body_library=body_library,
+                                    state_io=state_io)
                 if result is None:
                     failures += 1
                     if failures > 100:
@@ -824,8 +885,10 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
 
         if use_verification and finalists > 0:
             if selection:
-                candidate_pool = set(archive.values()) | set(novelty_ids) | set(hall_of_fame) | set(challengers)
-                finalist_ids = _select_distinct_topologies(candidate_pool, graphs, parent_score, finalists)
+                candidate_pool = (set(archive.values()) | set(novelty_ids)
+                                  | set(hall_of_fame) | set(challengers))
+                finalist_ids = _merge_finalists(verified_hall, candidate_pool, graphs,
+                                                archive_score, parent_score, finalists)
             else:
                 seen_genomes, finalist_ids = set(), []
                 for rec in sorted(records, key=lambda r: r["screen_loss"]):
@@ -1070,6 +1133,11 @@ def confirm(genome: dict, data_seed: int, *, steps: int, examples: int, training
             extra_env_scores["held_out_repair_only"] = []
             extra_env_scores["control_zero_state"] = []
             extra_env_scores["control_zero_state_repair"] = []
+        elif with_extras and task == "grounded_clarify":
+            extra_env_scores["held_out_info_rate"] = []
+            extra_env_scores["control_zero_reply"] = []
+            extra_env_scores["control_shuffled_reply"] = []
+            extra_env_scores["control_zero_state"] = []
         for k in range(trainings):
             params, _ = train(candidate, *data["train"], steps=steps, seed=900_000 + k, env=env)
             for split in splits:
@@ -1084,6 +1152,15 @@ def confirm(genome: dict, data_seed: int, *, steps: int, examples: int, training
                     accuracy(candidate, params, *data["held_out"], env=env, zero_state=True))
                 extra_env_scores["control_zero_state_repair"].append(
                     accuracy(candidate, params, *data["held_out"], env=env, zero_state=True, repair_only=True))
+            elif with_extras and task == "grounded_clarify":
+                extra_env_scores["held_out_info_rate"].append(
+                    accuracy(candidate, params, *data["held_out"], env=env, return_info=True))
+                extra_env_scores["control_zero_reply"].append(
+                    accuracy(candidate, params, *data["held_out"], env=env, zero_reply=True))
+                extra_env_scores["control_shuffled_reply"].append(
+                    accuracy(candidate, params, *data["held_out"], env=env, shuffle_reply=True))
+                extra_env_scores["control_zero_state"].append(
+                    accuracy(candidate, params, *data["held_out"], env=env, zero_state=True))
         out = {"valid_mean": sum(scores["valid"]) / trainings,
                "held_out_mean": sum(scores["held_out"]) / trainings,
                "held_out_min": min(scores["held_out"]), **candidate.complexity()}
@@ -1120,7 +1197,8 @@ def main():
                                            "content_lookup", "content_lookup_split",
                                            "content_lookup_keys", "unsegmented_lookup",
                                            "grounded_rel", "grounded_vocab",
-                                           "grounded_prod", "grounded_dialogue"),
+                                           "grounded_prod", "grounded_dialogue",
+                                           "grounded_clarify"),
                         default="pattern")
     parser.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2])
     parser.add_argument("--candidates", type=int, default=2000)
@@ -1140,7 +1218,10 @@ def main():
     parser.add_argument("--allow-compound-ops", action="store_true",
                         help="opt-in historical comparison: enable multi-op neighbourhood & bilinear macros")
     parser.add_argument("--no-adaptive-ops", action="store_true")
-    parser.add_argument("--no-inherit", action="store_true", help="disable evolvable weight inheritance")
+    parser.add_argument("--evolve-inherit", action="store_true",
+                        help="opt-in: enable evolvable Lamarckian weight inheritance (pure Darwinian by default)")
+    parser.add_argument("--no-inherit", action="store_true",
+                        help="deprecated alias (pure Darwinian from-scratch screening is now the default)")
     parser.add_argument("--no-evolve-rule", action="store_true",
                         help="disable learning-rule co-evolution (use fixed PyTorch Adam)")
     parser.add_argument("--start-rule", choices=("adam", "sgd"), default="adam")
@@ -1166,7 +1247,7 @@ def main():
                          adaptive_ops=not args.no_adaptive_ops,
                          policy=args.policy, archive_mode=args.archive_mode,
                          allow_compound=args.allow_compound_ops,
-                         evolve_inheritance=not args.no_inherit,
+                         evolve_inheritance=(args.evolve_inherit and not args.no_inherit),
                          evolve_rule=not args.no_evolve_rule, start_rule=args.start_rule,
                          early_stop=not args.no_early_stop,
                          verify_trainings=args.verify_trainings,
