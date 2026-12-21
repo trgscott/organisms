@@ -166,8 +166,23 @@ codebase is treated as explicit technical debt with a concrete retirement path:
 | ~~Fixed `parsimony = 0.0005 * nodes` tie-breaker~~ | [search.py](../substrate/search.py) | **Retired in Step 6a:** default `parsimony = 0.0` (compact graphs remain protected via `_node_band` archive diversity and explicit `max_nodes`/`max_parameters` compute boundaries, zero artificial loss penalty) | **Done (M6a)** |
 | ~~Fixed mutation step scales (`sigma = 0.30/0.45`, `0.5` residual wrap, `0.75` splice/merge)~~ | [mutation.py](../substrate/mutation.py) | **Retired in Step 6a:** self-adaptive `_meta_sigma`, `_meta_const_sigma`, `_meta_p_residual`, and `_meta_p_splice` now evolve & recombine per genome inside `Graph.op_weights` | **Done (M6a)** |
 | ~~Fixed `screen_steps = 250` & `verify_threshold = 0.95 * start_loss`~~ | [search.py](../substrate/search.py) | **Retired in Step 6a-2:** zero-threshold `verify_threshold = start_loss` (`< start_loss`) and adaptive successive-halving screening (`steps // 4`, automatically doubling rung if `< 50%` of promoted candidates confirm at full `steps`) | **Done (M6a-2)** |
-| Fixed 3-template mid-lifetime growth operators (`residual_mlp`, `residual_shift`, `residual_couple`) | [evodevo.py](../substrate/evodevo.py) | Decompose into function-preserving atomic developmental edits (zero-init residual `linear`/`shift`/`matmul`, channel widening, `call`-module duplication) selected by `Graph.dev_rule` so morphogenesis matches evolutionary atomicity | **Planned (M6-2b)** |
+| ~~Fixed 3-template mid-lifetime growth operators (`residual_mlp`, `residual_shift`, `residual_couple`)~~ | [evodevo.py](../substrate/evodevo.py) | **Retired in Milestone 6-2b:** decomposed into 5 bit-exact (`0.00e+00`) function-preserving atomic developmental edits (`atomic_linear`, `atomic_unary`, `atomic_shift`, `atomic_call_reuse`, pure-bilinear `atomic_couple`) paired with 10-base `Graph.rule` | **Done (M6-2b)** |
 | ~~Backpropagation (`value.backward()`) as the only within-lifetime weight-update signal~~ | [training.py](../substrate/training.py), [graph.py](../substrate/graph.py), [rules.py](../substrate/rules.py) | **Retired in Milestone 6-3:** backward-compatible 10-base `Graph.rule` (`+ loss, loss_delta, hebb, post_sq`), lazy `_rule_uses_grad` skipping `value.backward()` completely when `g` is unused, zero-overhead local linear Hebbian hooks, 3 verified `< 1e-10` gradient-free witnesses (`Oja`, `3-factor Hebbian`, `SPSA`), and pure gradient-free evolution (`--mode discrete_gf`) on non-differentiable hard-`argmax` discrete rewards | **Done (M6-3)** |
+
+### Remaining subtle researcher priors (post-M6-3 audit)
+
+With all 8 major debt items above retired, a repository-wide code audit identified
+six smaller, genuine remaining priors that we track openly rather than pretending
+the system is completely prior-free:
+
+| Remaining subtle prior | Location | Honest nature & future un-hardcoding path |
+|---|---|---|
+| `adam_rule(1e-2)` starter in architecture & Evo-Devo search | [search.py](../substrate/search.py), [evodevo.py](../substrate/evodevo.py) | Supplies a strong starting optimizer instead of starting at `sgd_rule` or `hebbian_start_rule` (though `rules.py` shows Adam-class optimizers are reachable from SGD) |
+| Deterministic missing-input preference & 5-node residual contraction in `atomic_couple` | [evodevo.py](../substrate/evodevo.py) | Prefers wiring an absent input stream first when `atomic_couple` fires, and bundles `linear -> permute -> matmul -> linear` inside one developmental step; future `dev_rule` could choose the source edge directly |
+| Fixed developmental cadence (`dev_interval = steps // 8`, `max_growths = 6`), `op_logit` bins, & `sigmoid(-c)` plasticity floor `0.01` | [evodevo.py](../substrate/evodevo.py) | Fixed checkpoint spacing and consolidation mapping; eventually `dev_rule` can output continuous step-interval / per-edge plasticity directly |
+| Fixed `batch = 64`, Xavier init on `linear`, & `early_stop` (`0.99/0.97 * chance`) | [graph.py](../substrate/graph.py), [training.py](../substrate/training.py) | Convenient training defaults; `Param.std`/`mean` on `linear` and minibatch size are not yet evolvable |
+| Standalone `rules.py` legacy heuristics (`parsimony = 0.002`, `60/40%` parent pick, `0.65 * start_loss`) & `all_in` multi-input niche in `search.py` | [rules.py](../substrate/rules.py), [search.py](../substrate/search.py) | `rules.py` has not yet been migrated to `search.py`'s debt-free `parsimony = 0.0` / uniform-4-way archive; `all_in` explicitly protects multi-stream graphs |
+| Acyclic top-level DAG + bounded `scan` (`max_scan_steps = 32`) | [graph.py](../substrate/graph.py) | Prevents unbounded cyclic / adaptive-halting computation (deferred to Milestone 7) |
 
 ### Active frontier: Evolution into Development (Evo-Devo, Milestone 6-2)
 

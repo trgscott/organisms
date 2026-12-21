@@ -42,7 +42,8 @@ from substrate.mutation import (
     mutate, policy_names,
 )
 from substrate.natural_world import (
-    CHAR_VOCAB_SIZE, MAX_TEXT_LEN, N_PATCHES, PATCH_DIM, ViTVLM, _make_natural_split,
+    CHAR_VOCAB_SIZE, MAX_TEXT_LEN, N_PATCHES, PATCH_DIM, ViTVLM,
+    _make_natural_partner_split, _make_natural_split,
 )
 from substrate.rules import adam_rule
 from substrate.search import (
@@ -172,12 +173,32 @@ def _candidate_growth_edges(graph: Graph, shapes: list[tuple[int, ...]]) -> list
     return out
 
 
+ATOMIC_DEV_OPS = (
+    "atomic_linear",
+    "atomic_unary",
+    "atomic_shift",
+    "atomic_call_reuse",
+    "atomic_couple",
+)
+
+_LEGACY_OP_ALIAS = {
+    "residual_mlp": "atomic_linear",
+    "residual_shift": "atomic_shift",
+    "residual_couple": "atomic_couple",
+}
+
+
 def _choose_op_kind(op_logit: float) -> str:
-    if op_logit < -0.5:
-        return "residual_mlp"
-    if op_logit <= 0.5:
-        return "residual_shift"
-    return "residual_couple"
+    """Map scalar `op_logit` continuously onto 5 function-preserving atomic developmental edits."""
+    if op_logit < -0.75:
+        return "atomic_linear"
+    if op_logit < -0.25:
+        return "atomic_unary"
+    if op_logit < 0.25:
+        return "atomic_shift"
+    if op_logit < 0.75:
+        return "atomic_call_reuse"
+    return "atomic_couple"
 
 
 def _build_preserved_params(new_graph: Graph, old_params: dict[str, torch.Tensor],
@@ -201,10 +222,16 @@ def grow_at_edge(graph: Graph, params: dict[str, torch.Tensor],
                  generator: torch.Generator, *,
                  max_nodes: int = 64, max_parameters: int = 20000,
                  max_elements: int = 8192) -> tuple[Graph, dict[str, torch.Tensor], str] | None:
-    """Apply one strictly function-preserving structural growth edit at `edge` mid-lifetime.
+    """Apply one strictly function-preserving ATOMIC structural growth edit at `edge` mid-lifetime.
 
-    Guarantees `forward(new_graph, new_params, x) == forward(graph, params, x)` to `< 1e-6`
-    while copying every surviving parameter tensor verbatim (zero forgetting!).
+    Five pure-atomic developmental primitives (zero hardcoded MLP/attention macros; all verified
+    bit-exact `< 1e-6` forward identity while retaining 100% of surviving trained weights):
+      - `atomic_linear`    : `s + W s + b` (`W = 0, b = 0`)
+      - `atomic_unary`     : `s + a * phi(s)` (`a = 0`, `phi in {tanh, relu}`)
+      - `atomic_shift`     : `s + a * shift(s, axis=0, k=±1)` (`a = 0`)
+      - `atomic_call_reuse`: `s + a * call(body, s)` (duplicating an evolved `Body`, or `mean_keep(s)`, `a = 0`)
+      - `atomic_couple`    : pure-bilinear cross-stream residual (`s + W_out(s @ W_k(other)^T)` or
+                             `s + W_out(s * W_k(pool(other)))`, `W_out = 0`, zero `tanh`)
     """
     shapes = trace_shapes(graph)
     target_out = check(graph)
@@ -216,17 +243,43 @@ def grow_at_edge(graph: Graph, params: dict[str, torch.Tensor],
     D = sh[-1]
     position = len(graph.nodes) if consumer is None else consumer
 
-    # Choose actual growth mode (with clean fallbacks if shape prevents shift or coupling).
-    order = [op_kind] + [k for k in ("residual_couple", "residual_shift", "residual_mlp") if k != op_kind]
+    canonical = _LEGACY_OP_ALIAS.get(op_kind, op_kind)
+    order = [canonical] + [k for k in ("atomic_couple", "atomic_shift", "atomic_call_reuse", "atomic_unary", "atomic_linear") if k != canonical]
     for kind in order:
         new_params_spec = dict(graph.params)
         zero_names: set[str] = set()
         try:
-            if kind == "residual_shift":
+            if kind == "atomic_linear":
+                w_name = _fresh(graph, "dg_l")
+                zero_names.update({w_name + ".w", w_name + ".b"})
+
+                def build_lin(s, base, wn=w_name, d=D):
+                    return [
+                        Node("linear", (s,), {"weight": wn + ".w", "bias": wn + ".b", "width": d}),
+                        Node("add", (s, base)),
+                    ]
+                nodes, outputs = _insert(graph.nodes, graph.outputs, edge, build_lin)
+
+            elif kind == "atomic_unary":
+                u_op = "tanh" if (len(graph.nodes) % 2 == 0) else "relu"
+                a_name = _fresh(graph, "dg_u")
+                new_params_spec[a_name] = Param((1,), std=0.0, mean=0.0)
+                zero_names.add(a_name)
+
+                def build_un(s, base, uo=u_op, an=a_name):
+                    return [
+                        Node(uo, (s,)),
+                        Node("param", (), {"name": an}),
+                        Node("mul", (base, base + 1)),
+                        Node("add", (s, base + 2)),
+                    ]
+                nodes, outputs = _insert(graph.nodes, graph.outputs, edge, build_un)
+
+            elif kind == "atomic_shift":
                 if len(sh) < 2 or sh[0] < 2:
                     continue
                 k_dir = -1 if (len(graph.nodes) % 2 == 0) else 1
-                a_name = _fresh(graph, "dg_a")
+                a_name = _fresh(graph, "dg_s")
                 new_params_spec[a_name] = Param((1,), std=0.0, mean=0.0)
                 zero_names.add(a_name)
 
@@ -239,8 +292,50 @@ def grow_at_edge(graph: Graph, params: dict[str, torch.Tensor],
                     ]
                 nodes, outputs = _insert(graph.nodes, graph.outputs, edge, build_shift)
 
-            elif kind == "residual_couple":
-                # Find an earlier context tensor (preferring a different stream/shape than `s`!).
+            elif kind == "atomic_call_reuse":
+                # Reuse an existing 1-arg evolved `Body` if shape-compatible; else residual self-pool.
+                a_name = _fresh(graph, "dg_c")
+                new_params_spec[a_name] = Param((1,), std=0.0, mean=0.0)
+                zero_names.add(a_name)
+                reused_key = None
+                for bk, body in graph.bodies.items():
+                    in_idxs = {bn.attrs["index"] for bn in body.nodes if bn.op == "input"}
+                    if in_idxs == {0}:
+                        try:
+                            probe_g = resolve(Graph(list(graph.input_shapes),
+                                                    *_insert(graph.nodes, graph.outputs, edge,
+                                                             lambda s, base, bkey=bk, an=a_name: [
+                                                                 Node("call", (s,), {"body": bkey}),
+                                                                 Node("param", (), {"name": an}),
+                                                                 Node("mul", (base, base + 1)),
+                                                                 Node("add", (s, base + 2)),
+                                                             ]),
+                                                    new_params_spec, dict(graph.bodies)))
+                            if check(probe_g) == target_out:
+                                reused_key = bk
+                                break
+                        except (ValueError, IndexError, KeyError):
+                            continue
+                if reused_key is not None:
+                    def build_call(s, base, bkey=reused_key, an=a_name):
+                        return [
+                            Node("call", (s,), {"body": bkey}),
+                            Node("param", (), {"name": an}),
+                            Node("mul", (base, base + 1)),
+                            Node("add", (s, base + 2)),
+                        ]
+                    nodes, outputs = _insert(graph.nodes, graph.outputs, edge, build_call)
+                else:
+                    def build_pool(s, base, an=a_name):
+                        return [
+                            Node("reduce", (s,), {"kind": "mean", "axis": 0, "keep": True}),
+                            Node("param", (), {"name": an}),
+                            Node("mul", (base, base + 1)),
+                            Node("add", (s, base + 2)),
+                        ]
+                    nodes, outputs = _insert(graph.nodes, graph.outputs, edge, build_pool)
+
+            else:  # atomic_couple (pure bilinear cross-stream residual, ZERO tanh!)
                 present_in = {n.attrs["index"] for n in graph.nodes[:position] if n.op == "input"}
                 missing_in = [idx for idx in range(len(graph.input_shapes)) if idx not in present_in]
                 r2_diff = [i for i in range(position) if i != src and len(shapes[i]) == 2 and shapes[i] != sh]
@@ -264,7 +359,6 @@ def grow_at_edge(graph: Graph, params: dict[str, torch.Tensor],
                 zero_names.update({wo_name + ".w", wo_name + ".b"})
 
                 if len(sh) == 2 and len(other_sh) == 2:
-                    # Pure bilinear cross-modal / self attention residual: s + W_out(s @ W_k(other)^T) with W_out = 0!
                     L_o = other_sh[0]
                     if sh[0] * L_o > max_elements:
                         continue
@@ -281,7 +375,6 @@ def grow_at_edge(graph: Graph, params: dict[str, torch.Tensor],
                         return out
                     nodes, outputs = _insert(graph.nodes, graph.outputs, edge, build_mm)
                 else:
-                    # Multiplicative context gating residual: s + W_out(s * tanh(W_k(pool(other)))) with W_out = 0!
                     def build_gate(s, base, ok=other_kind, oref=other_ref, osh=other_sh, wk=wk_name, wo=wo_name, d=D):
                         out = []
                         def emit(n):
@@ -291,28 +384,11 @@ def grow_at_edge(graph: Graph, params: dict[str, torch.Tensor],
                         for _ in range(len(osh) - 1):
                             cur = emit(Node("reduce", (cur,), {"kind": "mean", "axis": 0}))
                         kp = emit(Node("linear", (cur,), {"weight": wk + ".w", "bias": wk + ".b", "width": d}))
-                        act = emit(Node("tanh", (kp,)))
-                        gated = emit(Node("mul", (s, act)))
+                        gated = emit(Node("mul", (s, kp)))
                         proj = emit(Node("linear", (gated,), {"weight": wo + ".w", "bias": wo + ".b", "width": d}))
                         emit(Node("add", (s, proj)))
                         return out
                     nodes, outputs = _insert(graph.nodes, graph.outputs, edge, build_gate)
-
-            else:
-                # Zero-init residual nonlinear MLP block: s + W_2(tanh(W_1(s))) with W_2 = 0, b_2 = 0!
-                H = max(4, min(24, D))
-                w1_name = _fresh(graph, "dg_h")
-                w2_name = _fresh(graph, "dg_o", set(graph.params) | {w1_name + ".w", w1_name + ".b"})
-                zero_names.update({w2_name + ".w", w2_name + ".b"})
-
-                def build_mlp(s, base, w1=w1_name, w2=w2_name, h=H, d=D):
-                    return [
-                        Node("linear", (s,), {"weight": w1 + ".w", "bias": w1 + ".b", "width": h}),
-                        Node("tanh", (base,)),
-                        Node("linear", (base + 1,), {"weight": w2 + ".w", "bias": w2 + ".b", "width": d}),
-                        Node("add", (s, base + 2)),
-                    ]
-                nodes, outputs = _insert(graph.nodes, graph.outputs, edge, build_mlp)
 
             nodes, outputs = _prune(list(nodes), list(outputs))
             cand = resolve(Graph(list(graph.input_shapes), nodes, outputs, new_params_spec,
@@ -454,12 +530,12 @@ def develop_and_train(genome: Graph, stages: list[tuple[list[torch.Tensor], torc
                     cur_l = ema_loss if math.isfinite(ema_loss) else 2.0
                     d_loss = (cur_l - prev_ckpt_loss) if math.isfinite(prev_ckpt_loss) else 0.0
                     prev_ckpt_loss = cur_l
-                    trigger, edge_pick, op_kind, cons_logit = False, None, "residual_mlp", -4.0
+                    trigger, edge_pick, op_kind, cons_logit = False, None, "atomic_linear", -4.0
                     if force_dev_mode == "random":
                         if rng.random() < 0.5:
                             trigger = True
                             edge_pick = rng.choice(cand_edges)
-                            op_kind = rng.choice(("residual_mlp", "residual_shift", "residual_couple"))
+                            op_kind = rng.choice(ATOMIC_DEV_OPS)
                             cons_logit = -4.0
                     elif run_dev is not None:
                         telem = _compute_edge_telemetry(
@@ -761,6 +837,47 @@ def continual_verb_shift_task(seed: int, *, train_examples: int = 1024, eval_exa
     }
 
 
+def continual_vlm_shift_task(seed: int, *, train_examples: int = 2048, eval_examples: int = 600,
+                             noise_std: float = 0.10) -> dict:
+    """Conflicting zero-replay continual raw-RGB (`[16,108]`) + raw-char English (`[48,28]`):
+      - Stage 1 (`train_s1`): Direct raw-RGB reference `"pick the red box"` -> pick `(C, S)`.
+      - Stage 2 (`train_s2`): Zero-replay conflicting partner shift (`"same color not red box"`
+        or `"same shape not red box"` -> unique same-color/same-shape partner; `(C, S)` is 0% right!).
+      - Strict 3-way disjoint `(color, shape)` pools AND unseen phrasing templates!
+    """
+    all_c = TRAIN_COMBOS_DISJOINT | VALID_COMBOS | HELD_OUT_COMBOS
+    return {
+        "train_s1": _make_natural_partner_split(seed * 1000 + 1, train_examples, split="train", mode="direct",
+                                                allowed=TRAIN_COMBOS_DISJOINT, noise_std=noise_std),
+        "train_s2": _make_natural_partner_split(seed * 1000 + 2, train_examples, split="train", mode="partner",
+                                                allowed=TRAIN_COMBOS_DISJOINT, noise_std=noise_std),
+        "valid_s1": _make_natural_partner_split(seed * 1000 + 3, eval_examples, split="valid", mode="direct",
+                                                allowed=TRAIN_COMBOS_DISJOINT | VALID_COMBOS,
+                                                required=VALID_COMBOS, noise_std=noise_std),
+        "valid_s2": _make_natural_partner_split(seed * 1000 + 4, eval_examples, split="valid", mode="partner",
+                                                allowed=TRAIN_COMBOS_DISJOINT | VALID_COMBOS,
+                                                required=VALID_COMBOS, noise_std=noise_std),
+        "held_out_s1": _make_natural_partner_split(seed * 1000 + 5, eval_examples, split="held_out", mode="direct",
+                                                   allowed=all_c, required=HELD_OUT_COMBOS, noise_std=noise_std),
+        "held_out_s2": _make_natural_partner_split(seed * 1000 + 6, eval_examples, split="held_out", mode="partner",
+                                                   allowed=all_c, required=HELD_OUT_COMBOS, noise_std=noise_std),
+        "control_shuffled_words": _make_natural_partner_split(seed * 1000 + 7, eval_examples, split="held_out",
+                                                              mode="partner", allowed=all_c,
+                                                              required=HELD_OUT_COMBOS, noise_std=noise_std,
+                                                              shuffle_words=True),
+        "control_shuffled_chars": _make_natural_partner_split(seed * 1000 + 8, eval_examples, split="held_out",
+                                                              mode="partner", allowed=all_c,
+                                                              required=HELD_OUT_COMBOS, noise_std=noise_std,
+                                                              shuffle_chars=True),
+        "control_world_only": _make_natural_partner_split(seed * 1000 + 9, eval_examples, split="held_out",
+                                                          mode="partner", allowed=all_c,
+                                                          required=HELD_OUT_COMBOS, noise_std=noise_std,
+                                                          zero_text=True),
+        "input_shapes": [(MAX_TEXT_LEN, CHAR_VOCAB_SIZE), (N_PATCHES, PATCH_DIM)],
+        "n_out": N_PATCHES,
+    }
+
+
 def _get_data(task: str, seed: int, examples: int) -> dict:
     key = (task, seed, examples)
     if key not in _EVO_DATA:
@@ -774,6 +891,8 @@ def _get_data(task: str, seed: int, examples: int) -> dict:
             _EVO_DATA[key] = continual_natural_vlm_task(seed, train_examples=examples, s2_rel_fraction=0.75)
         elif task == "continual_vlm_noreplay":
             _EVO_DATA[key] = continual_natural_vlm_task(seed, train_examples=examples, s2_rel_fraction=1.0)
+        elif task == "continual_vlm_shift":
+            _EVO_DATA[key] = continual_vlm_shift_task(seed, train_examples=examples)
         else:
             raise ValueError(f"unknown evodevo task {task!r}")
     return _EVO_DATA[key]
@@ -1021,7 +1140,9 @@ def search_evodevo(seed: int, *, task: str = "continual_grounded_rel",
     rng = random.Random(seed)
     data = _get_data(task, seed, examples)
     init_g = start(data["input_shapes"], data["n_out"])
-    init_g.rule = adam_rule(1e-2)
+    # Start on 10-base Graph.rule so evolution can freely co-evolve hybrid backprop + local Hebbian /
+    # surprise-modulated plasticity (or even drop gradients entirely) alongside Graph.dev_rule!
+    init_g.rule = adam_rule(1e-2, n_base=RULE_BASE_INPUTS_EXT)
     init_g.dev_rule = start_dev_rule() if evolve_dev else None
     pkeys = policy_names(allow_compound=False, evolve_rule=True)
     init_g.op_weights = default_op_weights(pkeys)
@@ -1280,7 +1401,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--task", choices=("continual_grounded_rel", "continual_rel_noreplay",
                                            "continual_verb_shift",
-                                           "continual_natural_vlm", "continual_vlm_noreplay"),
+                                           "continual_natural_vlm", "continual_vlm_noreplay",
+                                           "continual_vlm_shift"),
                         default="continual_grounded_rel")
     parser.add_argument("--bench", action="store_true", help="run continual witness & Transformer baselines only")
     parser.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2])

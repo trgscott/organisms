@@ -111,14 +111,19 @@ Active development lives in [substrate/](substrate/):
   `no_dev` [`+39.0 pp`], `25.0%` `random_growth` [`+34.0 pp`], `35.2%` Static
   [`+23.8 pp`], `23.8%` Control, `36.5%` 40k Transformer), discovering a
   loss-gated two-stage morphogenesis rule (`sqrt(loss - 0.1)`, **`73.5%`**,
-  `S2 98.4%`, `+11.9 pp` co-evolved `Graph.rule`) and a 42p born-blind organism
+  `S2 98.4%`, `+11.9 pp` co-evolved `Graph.rule`), a 42p born-blind organism
   that wires its own visual cortex mid-lifetime (**`72.9%`**, `+56.9 pp >
-  no_dev`). **Milestone 6-3** further retired backpropagation as the sole
-  learning paradigm via a 10-base `Graph.rule` with lazy `backward()` skipping
-  and local Hebbian hooks (`Oja`, `3-factor Hebbian`, `SPSA` verified with **0
-  `backward()` calls**), evolving **Asymmetric Probe-Keep SPSA** (`43.3%` vs
-  `40.8%` tuned textbook SPSA across 3 unseen non-differentiable hard-`argmax`
-  discrete-reward tasks where PyTorch Adam is dead at chance).
+  no_dev`), and — after replacing all growth templates with **5 bit-exact
+  (`0.00e+00`) pure-atomic developmental primitives + 10-base `Graph.rule`** —
+  an **`80.1%`** (`S1 67.8% / S2 92.3%`, `+63.9 pp > no_dev`) organism that
+  co-evolved **zero-memory warmed-up SignSGD** (`+19.4 pp` over PyTorch Adam by
+  dropping stale Stage-1 momentum/variance!). **Milestone 6-3** further retired
+  backpropagation as the sole learning paradigm via a 10-base `Graph.rule` with
+  lazy `backward()` skipping and local Hebbian hooks (`Oja`, `3-factor Hebbian`,
+  `SPSA` verified with **0 `backward()` calls**), evolving **Asymmetric
+  Probe-Keep SPSA** (`43.3%` vs `40.8%` tuned textbook SPSA across 3 unseen
+  non-differentiable hard-`argmax` discrete-reward tasks where PyTorch Adam is
+  dead at chance).
 
 Explore the full documentation:
 

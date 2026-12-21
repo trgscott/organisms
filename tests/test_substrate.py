@@ -1170,9 +1170,10 @@ class SubstrateTests(unittest.TestCase):
     def test_milestone62_evodevo_function_preservation_dev_rules_and_search(self):
         import math
         from substrate.evodevo import (
-            _candidate_growth_edges, confirm_evodevo, continual_grounded_rel_task,
-            continual_natural_vlm_task, dev_rule_check, develop_and_train,
-            grow_at_edge, mutate_dev_rule, plateau_dev_rule, search_evodevo, start_dev_rule,
+            ATOMIC_DEV_OPS, _candidate_growth_edges, confirm_evodevo,
+            continual_grounded_rel_task, continual_natural_vlm_task, dev_rule_check,
+            develop_and_train, grow_at_edge, mutate_dev_rule, plateau_dev_rule,
+            search_evodevo, start_dev_rule,
         )
 
         # 1. dev_rule validation, serialization roundtrip, and parameter-free mutation.
@@ -1191,14 +1192,14 @@ class SubstrateTests(unittest.TestCase):
             cur = r[0]
             self.assertTrue(dev_rule_check(cur))
 
-        # 2. Exact < 1e-6 function preservation across all 3 mid-lifetime growth operators.
+        # 2. Exact < 1e-6 function preservation across all 5 pure-atomic developmental operators.
         gen = torch.Generator().manual_seed(0)
         p0 = init_params(g0, gen)
         xs = [torch.randn(4, 4, 12, generator=gen), torch.randn(4, 6, 10, generator=gen)]
         with torch.no_grad():
             y0 = forward(g0, p0, xs, gen)[0]
         edges = _candidate_growth_edges(g0, trace_shapes(g0))
-        for op in ("residual_mlp", "residual_shift", "residual_couple"):
+        for op in ATOMIC_DEV_OPS:
             ok = False
             for edge in edges:
                 res = grow_at_edge(g0, p0, edge, op, torch.Generator().manual_seed(1))

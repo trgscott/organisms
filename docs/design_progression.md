@@ -601,6 +601,36 @@ learning paradigm without breaking any legacy 6-base genomes:
   unseen grounded combos) with **zero `backward()` calls** — while starting from
   stateless `hebbian_start` stayed in a 5-edit neutral valley (`26.7%`).
 
+### Stage 23 — Milestone 6-2b: Pure-Atomic Morphogenesis, Unified 10-Base Evo-Devo & Hidden-Priors Audit
+
+To retire the final major technical-debt row (3 fixed residual growth templates
+in `evodevo.py`) and unify M6-2 (Evo-Devo) with M6-3 (10-base hybrid/gradient-free
+plasticity):
+
+- **5 bit-exact (`0.00e+00`) atomic developmental primitives ([evodevo.py](../substrate/evodevo.py)):**
+  Replaced the 3 fixed growth templates with `atomic_linear`, `atomic_unary`,
+  `atomic_shift`, `atomic_call_reuse`, and pure-bilinear `atomic_couple`, and
+  upgraded Evo-Devo's `Graph.rule` starter to 10-base `adam_rule`.
+- **New continual-learning record & deep optimizer-state finding (`m62b-atomic-verb-shift.json`):**
+  Pure-atomic Evo-Devo averaged **`46.1%`** (`+31.5 pp > no_dev`, `+26.4 pp >
+  rand_grow`, `+21.2 pp > Static`, `+9.6 pp > 40k Transformer`). **Seed 1122**
+  reached **`80.1%`** (`S1 67.8% / S2 92.3%`, `swap_verb = 0.0%`, `8 → 39`
+  nodes / `1,422p`, **`+63.9 pp > no_dev`**) by co-evolving **zero-memory
+  warmed-up SignSGD** (dropping BOTH `m` and `v` to beat PyTorch Adam by
+  **`+19.4 pp`** because stale Stage-1 optimizer state poisons Stage 2!), while
+  **Seed 1120** (`46.3%`) spontaneously wired 10-base `loss_delta` (`input 7`)
+  into its learning rule.
+- **Conflicting zero-replay raw-RGB shift (`continual_vlm_shift`, `m62b-atomic-vlm-shift.json`):**
+  All arms (`16.3–19.6%`) AND the 54k continual `ViTVLM` (`19.0%`, `S2 7.9%`)
+  stalled under 1,000-step zero-replay polarity inversion on raw `24×24×3` RGB +
+  raw chars — marking an honest Milestone 7 boundary.
+- **Repository-wide Hidden Researcher Priors Audit:** Documented 6 smaller
+  remaining priors transparently in [design.md](design.md) (`adam_rule` starter,
+  `atomic_couple`'s missing-input preference, fixed `dev_interval`/`op_logit`
+  bins, fixed `batch = 64`/Xavier init/`early_stop`, legacy `rules.py` search
+  heuristics, and acyclic top-level DAGs).
+
+
 
 
 

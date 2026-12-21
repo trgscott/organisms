@@ -289,6 +289,88 @@ def _make_natural_split(seed: int, n_examples: int, *, split: str,
     return [texts, images], targets
 
 
+_PARTNER_COLOR_TEMPLATES = {
+    "train": ("same color not {c} {s}", "other {c} besides {s}"),
+    "valid": ("match hue not {c} {s}",),
+    "held_out": ("twin tint not {c} {s}",),
+}
+_PARTNER_SHAPE_TEMPLATES = {
+    "train": ("same shape not {c} {s}", "other {s} besides {c}"),
+    "valid": ("match form not {c} {s}",),
+    "held_out": ("twin kind not {c} {s}",),
+}
+
+
+def _make_natural_partner_split(seed: int, n_examples: int, *, split: str, mode: str,
+                                allowed: set[tuple[int, int]],
+                                required: set[tuple[int, int]] | None = None,
+                                noise_std: float = 0.10,
+                                zero_text: bool = False,
+                                shuffle_words: bool = False,
+                                shuffle_chars: bool = False) -> tuple[list[torch.Tensor], torch.Tensor]:
+    """Generate raw-RGB 6-object Latin-ring scenes for conflicting zero-replay continual shift:
+      - `mode="direct"` : `"pick the {c} {s}"` -> target is `(c, s)`
+      - `mode="partner"`: `"same color not {c} {s}"` -> unique same-color partner `(c, s')`;
+                          `"same shape not {c} {s}"` -> unique same-shape partner `(c', s)`
+                          (picking `(c, s)` itself is ALWAYS 0% wrong!).
+    """
+    gen = torch.Generator().manual_seed(seed)
+    texts = torch.zeros(n_examples, MAX_TEXT_LEN, CHAR_VOCAB_SIZE)
+    images = torch.zeros(n_examples, N_PATCHES, PATCH_DIM)
+    targets = torch.zeros(n_examples, dtype=torch.long)
+    done = 0
+    while done < n_examples:
+        c_perm = torch.randperm(4, generator=gen)[:3].tolist()
+        s_perm = torch.randperm(4, generator=gen)[:3].tolist()
+        pairs = [
+            (c_perm[0], s_perm[0]), (c_perm[0], s_perm[1]),
+            (c_perm[1], s_perm[1]), (c_perm[1], s_perm[2]),
+            (c_perm[2], s_perm[2]), (c_perm[2], s_perm[0]),
+        ]
+        operm = torch.randperm(6, generator=gen).tolist()
+        pairs = [pairs[k] for k in operm]
+        cells = torch.randperm(N_PATCHES, generator=gen)[:6].tolist()
+        cands = []
+        for idx, (c, s) in enumerate(pairs):
+            if (c, s) not in allowed:
+                continue
+            if required is not None and (c, s) not in required:
+                continue
+            if mode == "direct":
+                cands.append(("direct", c, s, cells[idx]))
+            else:
+                same_c = [j for j, (cj, _) in enumerate(pairs) if cj == c and j != idx][0]
+                same_s = [j for j, (_, sj) in enumerate(pairs) if sj == s and j != idx][0]
+                cands.append(("color", c, s, cells[same_c]))
+                cands.append(("shape", c, s, cells[same_s]))
+        if not cands:
+            continue
+        kind, c, s, target_cell = cands[int(torch.randint(len(cands), (1,), generator=gen).item())]
+        c_word = _COLOR_WORDS[c][int(torch.randint(2, (1,), generator=gen).item())]
+        s_word = _SHAPE_WORDS[s][int(torch.randint(2, (1,), generator=gen).item())]
+        if kind == "direct":
+            tmpls = _ATTR_TEMPLATES[split]
+        elif kind == "color":
+            tmpls = _PARTNER_COLOR_TEMPLATES[split]
+        else:
+            tmpls = _PARTNER_SHAPE_TEMPLATES[split]
+        sentence = tmpls[int(torch.randint(len(tmpls), (1,), generator=gen).item())].format(c=c_word, s=s_word)
+        if shuffle_words:
+            ws = sentence.split(" ")
+            wp = torch.randperm(len(ws), generator=gen).tolist()
+            sentence = " ".join(ws[k] for k in wp)
+        elif shuffle_chars:
+            cs = list(sentence)
+            cp = torch.randperm(len(cs), generator=gen).tolist()
+            sentence = "".join(cs[k] for k in cp)
+        if not zero_text:
+            texts[done] = _encode_chars(sentence)
+        images[done] = _render_scene_patches(cells, pairs, gen, noise_std=noise_std)
+        targets[done] = target_cell
+        done += 1
+    return [texts, images], targets
+
+
 def natural_vision_lang_task(seed: int, *, train_examples: int = 2048, eval_examples: int = 800,
                              noise_std: float = 0.10) -> dict:
     """Milestone 6-1: Raw 24x24 RGB Visual Patches `[16, 108]` + Raw Char-Level English `[48, 28]`.

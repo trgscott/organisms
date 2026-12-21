@@ -97,10 +97,14 @@ def lion_rule(lr: float = 3e-3, beta1: float = 0.9, beta2: float = 0.99,
 
 
 def adam_rule(lr: float = 1e-2, beta1: float = 0.9, beta2: float = 0.999,
-              eps: float = 1e-8) -> Graph:
-    """2-state (K=2) exact bias-corrected Adam built from the generic primitives."""
-    b = Builder(*rule_shapes(2)[0])
-    g, step, m, v = b.input(1), b.input(2), b.input(6), b.input(7)
+              eps: float = 1e-8, *, n_base: int = RULE_BASE_INPUTS) -> Graph:
+    """2-state (K=2) exact bias-corrected Adam built from the generic primitives.
+
+    Supports both legacy 6-base (`n_base=6`) and extended 10-base (`n_base=10`, exposing
+    `loss, loss_delta, hebb, post_sq` lazily for hybrid/gradient-free co-evolution).
+    """
+    b = Builder(*rule_shapes(2, n_base=n_base)[0])
+    g, step, m, v = b.input(1), b.input(2), b.input(n_base), b.input(n_base + 1)
     m_next = b.add("add", b.add("mul", b.const(beta1), m), b.add("mul", b.const(1.0 - beta1), g))
     v_next = b.add("add", b.add("mul", b.const(beta2), v),
                    b.add("mul", b.const(1.0 - beta2), b.add("mul", g, g)))
