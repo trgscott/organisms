@@ -14,7 +14,7 @@ import torch
 
 from substrate.graph import (
     MAX_RULE_STATES, RULE_BASE_INPUTS, Body, Graph, Node, Param, _body_arity, check, check_rule,
-    encode, forward, init_params, resolve, rule_shapes, trace_shapes,
+    encode, forward, init_params, resolve, rule_arity, rule_shapes, trace_shapes,
 )
 
 
@@ -38,41 +38,74 @@ def _sample_width(rng: random.Random, current: int | None = None,
     return max(low, min(high, int(round(math.exp(rng.uniform(math.log(low), math.log(high)))))))
 
 
+META_DEFAULTS = {
+    "_meta_sigma": (0.30, 0.05, 1.0),
+    "_meta_const_sigma": (0.45, 0.05, 1.5),
+    "_meta_p_residual": (0.50, 0.05, 0.95),
+    "_meta_p_splice": (0.75, 0.10, 0.95),
+}
+
+
+def _meta(graph: Graph, key: str) -> float:
+    default, lo, hi = META_DEFAULTS[key]
+    if not graph.op_weights or key not in graph.op_weights:
+        return default
+    return max(lo, min(hi, float(graph.op_weights[key])))
+
+
 def default_op_weights(names) -> dict[str, float]:
-    return {name: 1.0 for name in names}
+    out = {name: 1.0 for name in names}
+    for k, (val, _, _) in META_DEFAULTS.items():
+        out[k] = val
+    return out
 
 
 def evolve_op_weights(rng: random.Random, weights: dict[str, float] | None, names, *,
-                      sigma: float = 0.30, rate: float = 0.35) -> dict[str, float]:
-    """Copy a genome's operator weights and occasionally apply gentle log-normal drift."""
-    key_list = list(names)
+                      sigma: float | None = None, rate: float = 0.35) -> dict[str, float]:
+    """Copy a genome's operator weights and self-adaptive meta-parameters, applying gentle
+    log-normal drift using the genome's own `_meta_sigma` (Evolution-Strategies self-adaptation)."""
+    key_list = [k for k in names if not k.startswith("_meta_")]
     out = {k: float(weights.get(k, 1.0)) if weights else 1.0 for k in key_list}
+    meta_vals = {
+        k: max(lo, min(hi, float(weights.get(k, default)) if weights else default))
+        for k, (default, lo, hi) in META_DEFAULTS.items()
+    }
+    eff_sigma = meta_vals["_meta_sigma"] if sigma is None else float(sigma)
     if key_list and rng.random() < rate:
         for k in rng.sample(key_list, k=min(len(key_list), rng.randint(1, 2))):
-            out[k] = max(0.1, min(10.0, out[k] * math.exp(rng.gauss(0.0, sigma))))
+            out[k] = max(0.1, min(10.0, out[k] * math.exp(rng.gauss(0.0, eff_sigma))))
         mean = sum(out.values()) / len(out)
         if mean > 0:
             out = {k: round(v / mean, 4) for k, v in out.items()}
+    if rng.random() < rate:
+        mk = rng.choice(tuple(META_DEFAULTS))
+        _, lo, hi = META_DEFAULTS[mk]
+        meta_vals[mk] = round(max(lo, min(hi, meta_vals[mk] * math.exp(rng.gauss(0.0, 0.25)))), 4)
+    out.update(meta_vals)
     return out
 
 
 def blend_op_weights(rng: random.Random, wa: dict[str, float] | None,
                      wb: dict[str, float] | None, names) -> dict[str, float]:
-    """Recombine two parent genomes' operator policies and apply gentle mutation."""
-    key_list = list(names)
+    """Recombine two parent genomes' operator policies and self-adaptive meta-parameters."""
+    key_list = [k for k in names if not k.startswith("_meta_")]
     blended = {}
     for k in key_list:
         a = float(wa.get(k, 1.0)) if wa else 1.0
         b = float(wb.get(k, 1.0)) if wb else 1.0
         blended[k] = math.sqrt(a * b) if rng.random() < .5 else rng.choice((a, b))
+    for mk, (default, lo, hi) in META_DEFAULTS.items():
+        a = float(wa.get(mk, default)) if wa else default
+        b = float(wb.get(mk, default)) if wb else default
+        blended[mk] = max(lo, min(hi, math.sqrt(max(a * b, 1e-8)) if rng.random() < .5 else rng.choice((a, b))))
     return evolve_op_weights(rng, blended, key_list)
 
 
-def _perturb_const(rng: random.Random, value: float) -> float:
+def _perturb_const(rng: random.Random, value: float, *, sigma: float = 0.45) -> float:
     """Scale-aware generic constant perturbation covering 1e-8 to 10+ smoothly."""
     val = float(value)
     if val != 0.0 and rng.random() < .5:
-        factor = math.exp(rng.gauss(0.0, 0.45))
+        factor = math.exp(rng.gauss(0.0, sigma))
         if rng.random() < .15:
             factor = -factor
         return val * factor
@@ -169,14 +202,14 @@ def _residual_add(graph: Graph, edge, build):
 
 
 def _can_residual(graph: Graph) -> bool:
-    return bool(graph.params) and len(graph.nodes) <= 36
+    return bool(graph.params) and len(graph.nodes) <= 58
 
 
 def insert_unary(rng, graph, shapes):
     op = rng.choice(UNARY_CHOICES)
     edge = rng.choice(_edges(graph.nodes, graph.outputs))
     build = lambda s, base: [Node(op, (s,))]
-    if _can_residual(graph) and rng.random() < .35:
+    if _can_residual(graph) and rng.random() < _meta(graph, "_meta_p_residual"):
         return _residual_add(graph, edge, build)
     return (*_insert(graph.nodes, graph.outputs, edge, build), graph.bodies)
 
@@ -192,7 +225,7 @@ def insert_linear(rng, graph, shapes):
         width = rng.choice(dims)
     else:
         width = _sample_width(rng)
-    if shape and width == shape[-1] and _can_residual(graph) and rng.random() < .5:
+    if shape and width == shape[-1] and _can_residual(graph) and rng.random() < _meta(graph, "_meta_p_residual"):
         # Exact 2-node function-preserving zero-init residual linear: `s + W(s)` with W=0, b=0.
         name = _fresh(graph, "p")
         params = dict(graph.params)
@@ -215,7 +248,7 @@ def insert_shift(rng, graph, shapes):
     axis = rng.choice([ax for ax, dim in enumerate(shape) if dim >= 2])
     k = rng.choice((-1, 1))
     build = lambda s, base: [Node("shift", (s,), {"axis": axis, "k": k})]
-    if _can_residual(graph) and rng.random() < .5:
+    if _can_residual(graph) and rng.random() < _meta(graph, "_meta_p_residual"):
         return _residual_add(graph, edge, build)
     return (*_insert(graph.nodes, graph.outputs, edge, build), graph.bodies)
 
@@ -258,7 +291,7 @@ def change(rng, graph, shapes):
         else:
             attrs["keep"] = not bool(attrs.get("keep", False))
     elif op == "const":
-        attrs["value"] = _perturb_const(rng, attrs["value"])
+        attrs["value"] = _perturb_const(rng, attrs["value"], sigma=_meta(graph, "_meta_const_sigma"))
     elif op == "reshape":
         before, after = shapes[node.inputs[0]], shapes[target]
         if len(after) != len(before) + 1:
@@ -413,7 +446,7 @@ def insert_matmul(rng, graph, shapes):
     out_last = 1 if mode == "vec" else (sb[-1] if mode == "direct" else sb[-2])
     broadcasts = (out_last == 1 or out_last == sa[-1]) and (len(sb) <= 2 or sb[:-2] == sa[:-2])
     feeds_linear = consumer is not None and graph.nodes[consumer].op == "linear"
-    if broadcasts and _can_residual(graph) and (not feeds_linear or rng.random() < .6):
+    if broadcasts and _can_residual(graph) and (not feeds_linear or rng.random() < _meta(graph, "_meta_p_residual")):
         return _residual_add(graph, edge, build)
     return (*_insert(graph.nodes, graph.outputs, edge, build), graph.bodies)
 
@@ -469,7 +502,7 @@ def combine(rng, graph, shapes):
             build_in = lambda s, base: [Node("input", (), {"index": ref}),
                                         Node("linear", (base,), lin.attrs),
                                         Node(bop, (s, base + 1))]
-        if _can_residual(graph) and rng.random() < .35:
+        if _can_residual(graph) and rng.random() < _meta(graph, "_meta_p_residual"):
             return _residual_add(graph, edge, build_in)
         return (*_insert(graph.nodes, graph.outputs, edge, build_in), graph.bodies)
 
@@ -481,7 +514,7 @@ def combine(rng, graph, shapes):
             return [Node("const", (), {"value": 0.0}), Node("where", (other, s, base))]
         return [Node(op, pair)]
 
-    if _can_residual(graph) and rng.random() < .35:
+    if _can_residual(graph) and rng.random() < _meta(graph, "_meta_p_residual"):
         return _residual_add(graph, edge, build)
     return (*_insert(graph.nodes, graph.outputs, edge, build), graph.bodies)
 
@@ -913,7 +946,7 @@ def edit_body(rng, graph, shapes):
         if op == "linear":
             attrs["width"] = _sample_width(rng, current=int(attrs["width"]))
         elif op == "const":
-            attrs["value"] = _perturb_const(rng, attrs["value"])
+            attrs["value"] = _perturb_const(rng, attrs["value"], sigma=_meta(graph, "_meta_const_sigma"))
         elif op == "shift":
             attrs["k"] += rng.choice((-1, 1))
         elif op == "reduce":
@@ -1036,15 +1069,16 @@ def _mutate_inherit(rng: random.Random, scale: float) -> float:
 
 def add_rule_state(rng: random.Random, rule: Graph) -> Graph | None:
     """Append one generic carried state slot (delay register or running accumulator)."""
-    n_states = check_rule(rule)
+    check_rule(rule)
+    n_base, n_states = rule_arity(rule)
     if n_states >= MAX_RULE_STATES:
         return None
-    new_in_shapes, _ = rule_shapes(n_states + 1)
+    new_in_shapes, _ = rule_shapes(n_states + 1, n_base=n_base)
     nodes = list(rule.nodes)
     outputs = list(rule.outputs)
     src = rng.randrange(len(nodes))
     s_idx = len(nodes)
-    nodes.append(Node("input", (), {"index": RULE_BASE_INPUTS + n_states}))
+    nodes.append(Node("input", (), {"index": n_base + n_states}))
     if rng.random() < .5:
         new_out = src
     else:
@@ -1058,11 +1092,12 @@ def add_rule_state(rng: random.Random, rule: Graph) -> Graph | None:
 
 def drop_rule_state(rng: random.Random, rule: Graph) -> Graph | None:
     """Remove one carried state slot, replacing any reads of it with 0.0."""
-    n_states = check_rule(rule)
+    check_rule(rule)
+    n_base, n_states = rule_arity(rule)
     if n_states <= 0:
         return None
     drop_k = rng.randrange(n_states)
-    drop_in = RULE_BASE_INPUTS + drop_k
+    drop_in = n_base + drop_k
     nodes: list[Node] = []
     for n in rule.nodes:
         if n.op == "input":
@@ -1077,7 +1112,7 @@ def drop_rule_state(rng: random.Random, rule: Graph) -> Graph | None:
             nodes.append(n)
     outputs = [o for pos, o in enumerate(rule.outputs) if pos != 1 + drop_k]
     nodes, outputs = _prune(nodes, outputs)
-    new_in_shapes, _ = rule_shapes(n_states - 1)
+    new_in_shapes, _ = rule_shapes(n_states - 1, n_base=n_base)
     return resolve(Graph(list(new_in_shapes), nodes, outputs, dict(rule.params), dict(rule.bodies),
                          op_weights=dict(rule.op_weights) if rule.op_weights else None))
 
@@ -1118,7 +1153,8 @@ def crossover(rng: random.Random, parent_a: Graph, parent_b: Graph, *, max_nodes
         sb = shapes_b[donor_idx]
         can_merge = parent_a.complexity()["nodes"] < max_nodes - 12 and (
             sb == sa or (len(sb) == len(sa) >= 1 and sb[:-1] == sa[:-1]))
-        mode = "splice" if (sb == sa or is_linear) and (not can_merge or rng.random() < .75) else "merge"
+        p_splice = _meta(parent_a, "_meta_p_splice")
+        mode = "splice" if (sb == sa or is_linear) and (not can_merge or rng.random() < p_splice) else "merge"
         if mode == "merge" and not can_merge:
             mode = "splice"
 
@@ -1179,9 +1215,17 @@ def crossover(rng: random.Random, parent_a: Graph, parent_b: Graph, *, max_nodes
 def mutate_rule(rng: random.Random, rule: Graph, *, max_nodes: int = 36,
                 max_parameters: int = 0, tries: int = 60, op_tries: int = 5,
                 weights: dict[str, float] | None = None,
-                evolve_policy: bool = False) -> tuple[Graph, str] | None:
+                evolve_policy: bool = False,
+                forbid_grad: bool = False) -> tuple[Graph, str] | None:
     """Mutate a learning-rule Graph (including variable state count K in 0..4), verified by rollout_check."""
     from substrate.rules import rollout_check
+    from substrate.training import _rule_input_flags
+
+    def _valid_rule(cand: Graph) -> bool:
+        if forbid_grad and _rule_input_flags(cand)["use_grad"]:
+            return False
+        return rollout_check(cand)
+
     pkeys = policy_names(rule_mode=True) if evolve_policy else None
     effective_weights = weights if weights is not None else (rule.op_weights if evolve_policy else None)
     choices: list = list(RULE_OPERATORS) + ["add_rule_state", "drop_rule_state"]
@@ -1206,7 +1250,7 @@ def mutate_rule(rng: random.Random, rule: Graph, *, max_nodes: int = 36,
                                   op_weights=evolve_op_weights(rng, rule.op_weights, pkeys))
                 if _validate(child, None, max_nodes=max_nodes, max_parameters=max_parameters,
                              max_scan_steps=0, max_elements=64, originals=originals,
-                             validator=rollout_check):
+                             validator=_valid_rule):
                     return child, operator
             continue
         for _ in range(op_tries):
@@ -1226,7 +1270,7 @@ def mutate_rule(rng: random.Random, rule: Graph, *, max_nodes: int = 36,
                 continue
             if _validate(child, target, max_nodes=max_nodes, max_parameters=max_parameters,
                          max_scan_steps=0, max_elements=64, originals=originals,
-                         validator=rollout_check):
+                         validator=_valid_rule):
                 return child, operator.__name__
     return None
 

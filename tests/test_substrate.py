@@ -262,13 +262,15 @@ class SubstrateTests(unittest.TestCase):
         self.assertEqual(modes, {"crossover_splice", "crossover_merge"})
 
     def test_noisy_elite_verification_stays_within_declared_training_budget(self):
+        from substrate.mutation import META_DEFAULTS
         run = search(0, candidates=220, workers=1, steps=5, examples=32, batch=10,
                      verify_trainings=3, finalists=6)
         self.assertLessEqual(run["trainings_used"], 220)
         self.assertGreater(run["finalists"], 0)
         self.assertGreaterEqual(run["winner"]["evals"], 2)
+        self.assertEqual(run["parsimony"], 0.0)
         self.assertEqual(set(run["operator_weights"]),
-                         {op.__name__ for op in OPERATORS} | {"mutate_rule", "crossover"})
+                         {op.__name__ for op in OPERATORS} | {"mutate_rule", "crossover"} | set(META_DEFAULTS))
 
     def test_content_lookup_task_splits_slots_and_attention_generalizes(self):
         data = content_lookup_task(0, train_examples=512, eval_examples=400)
@@ -625,12 +627,14 @@ class SubstrateTests(unittest.TestCase):
         self.assertEqual(check(g_hgt), [(2,)])
         self.assertTrue(any(n.op == "call" for n in g_hgt.nodes))
 
-        # 4. Per-genome evolvable op_weights roundtrip + op-name-free generic archive descriptor.
+        # 4. Per-genome evolvable op_weights + self-adaptive meta-params roundtrip + generic archive descriptor.
+        from substrate.mutation import META_DEFAULTS
         keys = policy_names()
         w0 = default_op_weights(keys)
         w1 = evolve_op_weights(random.Random(1), w0, keys, rate=1.0)
         w2 = blend_op_weights(random.Random(2), w0, w1, keys)
-        self.assertEqual(set(w2), set(keys))
+        self.assertEqual(set(w2), set(keys) | set(META_DEFAULTS))
+        self.assertTrue(any(w1[mk] != w0[mk] for mk in META_DEFAULTS))
         g = start(20, 2)
         g.op_weights = w1
         self.assertEqual(decode(encode(g)).op_weights, w1)
@@ -655,13 +659,13 @@ class SubstrateTests(unittest.TestCase):
         self.assertNotEqual(bh_a, bh_b)
 
         p_conv = convolution(20, 5, 8, 2)
-        self.assertEqual([_alps_layer(a) for a in (0, 10, 11, 30, 31)], [0, 0, 1, 1, 2])
+        self.assertEqual([_alps_layer(a, age_gap=10) for a in (0, 9, 10, 29, 30)], [0, 0, 1, 1, 2])
         self.assertEqual([_node_band(n) for n in (5, 16, 17, 32, 33, 48, 60)], [0, 0, 1, 1, 2, 2, 3])
         ak = _archive_key({"nodes": 8, "parameters": 64, "max_rank": 2, "origin_gen": 10}, p_conv,
                           generation=12, archive_mode="generic")
         self.assertEqual(ak, ("alps", 0, 3, 0, 2, 0))
         ak_aged = _archive_key({"nodes": 8, "parameters": 64, "max_rank": 2, "origin_gen": 10}, p_conv,
-                               generation=45, archive_mode="generic")
+                               generation=45, archive_mode="generic", age_gap=10)
         self.assertEqual(ak_aged[1], 2)
 
         # Behavioral novelty picks distinct error-profile outliers over near-duplicate clones.
@@ -1128,6 +1132,212 @@ class SubstrateTests(unittest.TestCase):
         # CIFAR-10 ResNet executes cleanly on 32x32 RGB tensors.
         res = SmallResNetCIFAR(width=16)
         self.assertEqual(tuple(res(torch.randn(4, 3, 32, 32)).shape), (4, 10))
+
+    def test_milestone6_natural_vision_lang_world_witness_controls_and_search(self):
+        from substrate.natural_world import (
+            CHAR_VOCAB_SIZE, MAX_TEXT_LEN, N_PATCHES, PATCH_DIM,
+            eval_vit_vlm, natural_vision_lang_task, natural_vlm_witness,
+        )
+        from substrate.search import confirm
+
+        data = natural_vision_lang_task(0, train_examples=64, eval_examples=32)
+        (tx, im), y = data["train"]
+        self.assertEqual(tuple(tx.shape), (64, MAX_TEXT_LEN, CHAR_VOCAB_SIZE))
+        self.assertEqual(tuple(im.shape), (64, N_PATCHES, PATCH_DIM))
+        self.assertEqual(tuple(y.shape), (64,))
+        self.assertEqual(float(data["control_world_only"][0][0].abs().sum()), 0.0)
+        self.assertEqual(float(data["control_text_only"][0][1].abs().sum()), 0.0)
+
+        w = natural_vlm_witness(16)
+        self.assertEqual(check(w), [(N_PATCHES,)])
+        # Minimal start() preserves matching leading spatial axis M==n_out with 16x fewer params (109 vs 1744 on image stream).
+        st_nat = start([(MAX_TEXT_LEN, CHAR_VOCAB_SIZE), (N_PATCHES, PATCH_DIM)], N_PATCHES)
+        self.assertEqual(check(st_nat), [(N_PATCHES,)])
+        self.assertLess(st_nat.complexity()["parameters"], 600)
+        v_res = eval_vit_vlm(data, mode="grounded_only", d_model=16, n_layers=1, steps=5, seeds=1)
+        self.assertIn("control_shuffled_words", v_res)
+        self.assertIn("control_shuffled_chars", v_res)
+
+        run = search(0, candidates=16, workers=1, steps=8, examples=32, task="natural_vision_lang")
+        self.assertEqual(check(decode(run["winner_genome"])), [(N_PATCHES,)])
+        self.assertFalse(run["evolve_inheritance"])
+        self.assertEqual(run["parsimony"], 0.0)
+        conf = confirm(run["winner_genome"], 0, steps=8, examples=32, trainings=2, task="natural_vision_lang")
+        self.assertIn("control_world_only_mean", conf["winner"])
+        self.assertIn("control_shuffled_words_mean", conf["winner"])
+        self.assertIn("control_shuffled_chars_mean", conf["winner"])
+
+    def test_milestone62_evodevo_function_preservation_dev_rules_and_search(self):
+        import math
+        from substrate.evodevo import (
+            _candidate_growth_edges, confirm_evodevo, continual_grounded_rel_task,
+            continual_natural_vlm_task, dev_rule_check, develop_and_train,
+            grow_at_edge, mutate_dev_rule, plateau_dev_rule, search_evodevo, start_dev_rule,
+        )
+
+        # 1. dev_rule validation, serialization roundtrip, and parameter-free mutation.
+        dr0 = start_dev_rule()
+        dr_w = plateau_dev_rule()
+        self.assertTrue(dev_rule_check(dr0))
+        self.assertTrue(dev_rule_check(dr_w))
+        g0 = start([(4, 12), (6, 10)], 6)
+        g0.dev_rule = dr_w
+        self.assertEqual(encode(decode(encode(g0))), encode(g0))
+        rng = random.Random(5)
+        cur = dr0
+        for _ in range(15):
+            r = mutate_dev_rule(rng, cur)
+            self.assertIsNotNone(r)
+            cur = r[0]
+            self.assertTrue(dev_rule_check(cur))
+
+        # 2. Exact < 1e-6 function preservation across all 3 mid-lifetime growth operators.
+        gen = torch.Generator().manual_seed(0)
+        p0 = init_params(g0, gen)
+        xs = [torch.randn(4, 4, 12, generator=gen), torch.randn(4, 6, 10, generator=gen)]
+        with torch.no_grad():
+            y0 = forward(g0, p0, xs, gen)[0]
+        edges = _candidate_growth_edges(g0, trace_shapes(g0))
+        for op in ("residual_mlp", "residual_shift", "residual_couple"):
+            ok = False
+            for edge in edges:
+                res = grow_at_edge(g0, p0, edge, op, torch.Generator().manual_seed(1))
+                if res is not None and res[2] == op:
+                    g1, p1, _ = res
+                    with torch.no_grad():
+                        y1 = forward(g1, p1, xs, gen)[0]
+                    torch.testing.assert_close(y1, y0, atol=1e-5, rtol=1e-5)
+                    ok = True
+                    break
+            self.assertTrue(ok, f"growth op {op} did not apply")
+
+        # 3. Within-lifetime growth + critical-period consolidation executes cleanly across 2 continual stages
+        #    (including zero-replay continual shift & ecological fitness search).
+        d_rel = continual_grounded_rel_task(0, train_examples=64, eval_examples=32, s2_rel_fraction=1.0)
+        stages = [(*d_rel["train_s1"], 12), (*d_rel["train_s2"], 12)]
+        adult, p_fin, glog, tl = develop_and_train(g0, stages, seed=0, dev_interval=6, force_dev_mode="rule")
+        self.assertTrue(math.isfinite(tl))
+        self.assertGreater(len(glog), 0)
+        self.assertIn("keep_plastic", glog[0])
+        self.assertGreater(adult.complexity()["nodes"], g0.complexity()["nodes"])
+
+        d_vlm = continual_natural_vlm_task(0, train_examples=32, eval_examples=16)
+        self.assertEqual(tuple(d_vlm["train_s1"][0][1].shape), (32, 16, 108))
+
+        evo_run = search_evodevo(0, task="continual_verb_shift", evolve_dev=True, selection=True,
+                                 candidates=24, steps=12, screen_steps=6, examples=32, workers=1,
+                                 batch=6, verify_trainings=1, finalists=2, max_birth_nodes=16)
+        self.assertIsNotNone(decode(evo_run["winner_genome"]).dev_rule)
+        self.assertLessEqual(decode(evo_run["winner_genome"]).complexity()["nodes"], 16)
+        evo_conf = confirm_evodevo(evo_run["winner_genome"], 0, task="continual_verb_shift",
+                                   steps=12, examples=32, trainings=2, dev_interval=6)
+        for k in ("winner", "no_dev", "random_growth", "with_default_adam"):
+            self.assertIn(k, evo_conf)
+
+        eco_run = search(0, candidates=8, selection=True, batch=4, workers=1, steps=8,
+                         examples=32, task="natural_vision_lang", ecological_fitness=True,
+                         verify_trainings=1, finalists=2)
+        self.assertTrue(math.isfinite(eco_run["winner"]["valid_loss"]))
+
+    def test_milestone63_gradient_free_witnesses_zero_backward_and_discrete_reward(self):
+        from substrate.rules import (
+            hebbian_start_rule, hebbian_three_factor_rule, oja_rule, rollout_check,
+            spsa_perturbation_rule,
+        )
+        from substrate.training import _rule_input_flags
+
+        b = Builder((4,))
+        g = b.graph(b.linear(b.input(0), "w", 4, 2))
+        x = torch.randn(32, 4, dtype=torch.float64, generator=torch.Generator().manual_seed(7))
+        t = torch.randint(0, 2, (32,), generator=torch.Generator().manual_seed(8))
+        p_init = init_params(g, torch.Generator().manual_seed(0), dtype=torch.float64)
+
+        # 1. All 10-base gradient-free witnesses pass rollout_check, encode/decode, and forbid_grad mutation.
+        for r in (oja_rule(0.05), hebbian_three_factor_rule(0.05), spsa_perturbation_rule(0.05), hebbian_start_rule(0.05)):
+            self.assertTrue(rollout_check(r))
+            self.assertFalse(_rule_input_flags(r)["use_grad"])
+            self.assertEqual(encode(decode(encode(r))), encode(r))
+        rng = random.Random(11)
+        cur = hebbian_start_rule(0.05)
+        for _ in range(10):
+            res = mutate_rule(rng, cur, forbid_grad=True)
+            self.assertIsNotNone(res)
+            cur = res[0]
+            self.assertFalse(_rule_input_flags(cur)["use_grad"])
+
+        # 2. Exact float64 witness matches with literally ZERO Tensor.backward() calls.
+        orig_backward = torch.Tensor.backward
+        bwd_calls = [0]
+
+        def counted_backward(self_t, *a, **kw):
+            bwd_calls[0] += 1
+            return orig_backward(self_t, *a, **kw)
+
+        torch.Tensor.backward = counted_backward
+        try:
+            lr = 0.05
+            p_oja = {k: v.detach().clone().requires_grad_() for k, v in p_init.items()}
+            p_oja, _ = train(g, x, t, steps=10, batch=16, seed=3, params=p_oja, rule=oja_rule(lr))
+            gen_ref = torch.Generator().manual_seed(3)
+            W_ref, b_ref = p_init["w.w"].detach().clone(), p_init["w.b"].detach().clone()
+            for _ in range(10):
+                idx = torch.randint(len(t), (16,), generator=gen_ref)
+                xb = x[idx]
+                yb = xb @ W_ref + b_ref
+                ps = (yb * yb).mean(0)
+                W_ref = W_ref + lr * ((xb.T @ yb) / len(idx) - ps.unsqueeze(0) * W_ref)
+                b_ref = b_ref + lr * (yb.mean(0) - ps * b_ref)
+            self.assertLess((p_oja["w.w"] - W_ref).abs().max().item(), 1e-10)
+            self.assertLess((p_oja["w.b"] - b_ref).abs().max().item(), 1e-10)
+
+            decay, wd = 0.85, 0.02
+            p_3f = {k: v.detach().clone().requires_grad_() for k, v in p_init.items()}
+            p_3f, _ = train(g, x, t, steps=10, batch=16, seed=5, params=p_3f,
+                            rule=hebbian_three_factor_rule(lr, decay=decay, weight_decay=wd))
+            gen_ref = torch.Generator().manual_seed(5)
+            W_ref, b_ref = p_init["w.w"].detach().clone(), p_init["w.b"].detach().clone()
+            eW, eb = torch.zeros_like(W_ref), torch.zeros_like(b_ref)
+            prev_l = None
+            for _ in range(10):
+                idx = torch.randint(len(t), (16,), generator=gen_ref)
+                xb, tb = x[idx], t[idx]
+                yb = xb @ W_ref + b_ref
+                cur_l = float(torch.nn.functional.cross_entropy(yb, tb))
+                dl = 0.0 if prev_l is None else (cur_l - prev_l)
+                prev_l = cur_l
+                ps = (yb * yb).mean(0)
+                eW = decay * eW + (xb.T @ yb) / len(idx)
+                eb = decay * eb + yb.mean(0)
+                W_ref = W_ref + lr * (-dl * eW - wd * ps.unsqueeze(0) * W_ref)
+                b_ref = b_ref + lr * (-dl * eb - wd * ps * b_ref)
+            self.assertLess((p_3f["w.w"] - W_ref).abs().max().item(), 1e-10)
+            self.assertLess((p_3f["w.b"] - b_ref).abs().max().item(), 1e-10)
+
+            # 3. Non-differentiable discrete 0/1 hard-argmax task: Adam stuck, SPSA solves w/ 0 backward()!
+            g_sep = torch.Generator().manual_seed(42)
+            X_bin = torch.randn(64, 4, generator=g_sep)
+            Y_bin = (X_bin[:, 0] - 0.7 * X_bin[:, 1] > 0).long()
+
+            def discrete_zero_one_loss(outs, targets):
+                return (outs[0].argmax(dim=-1) != targets).float().mean()
+
+            p_adam, _ = train(g, X_bin, Y_bin, steps=200, batch=64, seed=0, loss_fn=discrete_zero_one_loss)
+            p_spsa, _ = train(g, X_bin, Y_bin, steps=200, batch=64, seed=0, loss_fn=discrete_zero_one_loss,
+                              rule=spsa_perturbation_rule(lr=0.1, sigma=0.05))
+            run_g = compile_graph(g)
+            acc_adam = float((run_g(p_adam, [X_bin])[0].argmax(-1) == Y_bin).float().mean())
+            acc_spsa = float((run_g(p_spsa, [X_bin])[0].argmax(-1) == Y_bin).float().mean())
+            self.assertGreater(acc_spsa, 0.75)
+            self.assertGreater(acc_spsa - acc_adam, 0.30)
+            self.assertEqual(bwd_calls[0], 0)
+        finally:
+            torch.Tensor.backward = orig_backward
+
+        # 4. Pure gradient-free rule evolution smoke test (`forbid_grad=True`, zero backward).
+        from substrate.rules import search_rules_discrete_gf
+        gf_run = search_rules_discrete_gf(0, start_gf="spsa", candidates=10, selection=True,
+                                          batch=5, workers=1, steps=20, verify_trainings=1, finalists=2)
+        self.assertFalse(_rule_input_flags(decode(gf_run["winner_genome"]))["use_grad"])
 
 
 if __name__ == "__main__":

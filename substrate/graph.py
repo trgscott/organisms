@@ -29,15 +29,35 @@ ARITY = {"input": (0,), "param": (0,), "const": (0,), "noise": (1,), "index": (1
          "reduce": (1,), "gather": (1, 2), "shift": (1,), "matmul": (2,), "linear": (1,),
          "scan": (2,), "call": None}
 MAX_SCAN_DEPTH = 4
-RULE_BASE_INPUTS = 6  # (w, g, step, progress, w_rms, g_rms) + K carried state inputs
+RULE_BASE_INPUTS = 6       # (w, g, step, progress, w_rms, g_rms) + K carried state inputs
+RULE_BASE_INPUTS_EXT = 10  # + (loss, loss_delta, hebb, post_sq) for gradient-free / hybrid plasticity
+VALID_RULE_BASES = (RULE_BASE_INPUTS, RULE_BASE_INPUTS_EXT)
 MAX_RULE_STATES = 4
 
 
-def rule_shapes(n_states: int) -> tuple[list[tuple[int, ...]], list[tuple[int, ...]]]:
+DEV_RULE_INPUTS = 7   # (progress, loss_cur, loss_delta, act_rms, grad_rms, edge_depth, node_util)
+DEV_RULE_OUTPUTS = 3  # (grow_score, op_logit, consolidate_logit)
+
+
+def dev_rule_shapes(n_outputs: int = DEV_RULE_OUTPUTS) -> tuple[list[tuple[int, ...]], list[tuple[int, ...]]]:
+    """Input and output shapes for a within-lifetime developmental growth controller Graph."""
+    return [(1,)] * DEV_RULE_INPUTS, [(1,)] * n_outputs
+
+
+def rule_shapes(n_states: int, *, n_base: int = RULE_BASE_INPUTS) -> tuple[list[tuple[int, ...]], list[tuple[int, ...]]]:
     """Input and output shapes for a learning rule carrying `n_states` per-parameter state slots."""
     if type(n_states) is not int or not 0 <= n_states <= MAX_RULE_STATES:
         raise ValueError(f"rule state count must be an integer in 0..{MAX_RULE_STATES}")
-    return [(1,)] * (RULE_BASE_INPUTS + n_states), [(1,)] * (1 + n_states)
+    if n_base not in VALID_RULE_BASES:
+        raise ValueError(f"rule base input count must be in {VALID_RULE_BASES}")
+    return [(1,)] * (n_base + n_states), [(1,)] * (1 + n_states)
+
+
+def rule_arity(rule: Graph) -> tuple[int, int]:
+    """Return `(n_base, n_states)` for a 6-base (legacy) or 10-base (gradient-free/hybrid) learning rule."""
+    n_states = len(rule.outputs) - 1
+    n_base = len(rule.input_shapes) - n_states
+    return n_base, n_states
 
 
 @dataclass(frozen=True)
@@ -71,6 +91,7 @@ class Graph:
     bodies: dict[str, Body] = field(default_factory=dict)
     inherit_scale: float = 0.0
     rule: Graph | None = None
+    dev_rule: Graph | None = None
     op_weights: dict[str, float] | None = None
 
     def complexity(self) -> dict:
@@ -78,7 +99,9 @@ class Graph:
                 "parameters": sum(math.prod(p.shape) for p in self.params.values())}
         if self.rule is not None:
             info["rule_nodes"] = self.rule.complexity()["nodes"]
-            info["rule_states"] = len(self.rule.input_shapes) - RULE_BASE_INPUTS
+            info["rule_states"] = len(self.rule.outputs) - 1
+        if self.dev_rule is not None:
+            info["dev_rule_nodes"] = self.dev_rule.complexity()["nodes"]
         return info
 
 
@@ -290,14 +313,57 @@ def inherit_params(graph: Graph, parent_params: dict[str, torch.Tensor] | None,
     return params
 
 
-def _compile_nodes(nodes: list[Node], compiled_bodies: dict):
+def _record_linear_stats(acc: dict, x: torch.Tensor, y: torch.Tensor,
+                         w_key: str, b_key: str | None) -> None:
+    """Accumulate same-shape local Hebbian (X^T Y / N) and post-squared (mean(Y^2)) statistics."""
+    with torch.no_grad():
+        xd = x.detach().reshape(-1, x.shape[-1])
+        yd = y.detach().reshape(-1, y.shape[-1])
+        n_rows = max(xd.shape[0], 1)
+        h_w = (xd.transpose(0, 1) @ yd) / float(n_rows)
+        ps_vec = (yd * yd).mean(dim=0)
+        ps_w = ps_vec.unsqueeze(0).expand(xd.shape[-1], yd.shape[-1])
+        prev = acc.get(w_key)
+        if prev is None:
+            acc[w_key] = [h_w, ps_w.clone(), 1]
+        else:
+            prev[0] = prev[0] + h_w
+            prev[1] = prev[1] + ps_w
+            prev[2] += 1
+        if b_key:
+            h_b = yd.mean(dim=0)
+            prev_b = acc.get(b_key)
+            if prev_b is None:
+                acc[b_key] = [h_b, ps_vec.clone(), 1]
+            else:
+                prev_b[0] = prev_b[0] + h_b
+                prev_b[1] = prev_b[1] + ps_vec
+                prev_b[2] += 1
+
+
+def _compile_nodes(nodes: list[Node], compiled_bodies: dict, local_acc: dict | None = None):
     """Pre-resolve static node attributes and input indices into direct per-node closures."""
     steps = []
     for node in nodes:
         op, ins, a = node.op, node.inputs, node.attrs
         if op == "linear":
             i0, w_key, b_key = ins[0], a["weight"], a.get("bias")
-            if b_key:
+            if local_acc is not None:
+                if b_key:
+                    def _lin_b(v, args, p, g, dt, i0=i0, wk=w_key, bk=b_key, acc=local_acc):
+                        x = v[i0]
+                        y = (x @ p[wk]) + p[bk]
+                        _record_linear_stats(acc, x, y, wk, bk)
+                        return y
+                    steps.append(_lin_b)
+                else:
+                    def _lin(v, args, p, g, dt, i0=i0, wk=w_key, acc=local_acc):
+                        x = v[i0]
+                        y = x @ p[wk]
+                        _record_linear_stats(acc, x, y, wk, None)
+                        return y
+                    steps.append(_lin)
+            elif b_key:
                 steps.append(lambda v, args, p, g, dt, i0=i0, wk=w_key, bk=b_key: (v[i0] @ p[wk]) + p[bk])
             else:
                 steps.append(lambda v, args, p, g, dt, i0=i0, wk=w_key: v[i0] @ p[wk])
@@ -440,6 +506,41 @@ def compile_graph(graph: Graph):
     return run_compiled
 
 
+def compile_graph_with_local_stats(graph: Graph):
+    """Compile a Graph with zero-overhead-when-unused local Hebbian & post-squared hooks.
+
+    Exposes `run.reset_stats()` and `run.get_stats() -> dict[str, tuple[Tensor, Tensor]]`
+    while keeping the exact same `(params, inputs, generator=None) -> list[Tensor]` signature
+    as `compile_graph` so all `env["train_loss"]` hooks work unchanged.
+    """
+    local_acc: dict = {}
+    compiled_bodies: dict = {}
+    for name, body in graph.bodies.items():
+        compiled_bodies[name] = (_compile_nodes(body.nodes, compiled_bodies, local_acc), body.output)
+    main_steps = _compile_nodes(graph.nodes, compiled_bodies, local_acc)
+    n_main = len(main_steps)
+    outputs = tuple(graph.outputs)
+
+    def run_compiled(params: dict[str, torch.Tensor], inputs: list[torch.Tensor],
+                     generator: torch.Generator | None = None) -> list[torch.Tensor]:
+        dt = inputs[0].dtype
+        vals = [None] * n_main
+        for k, fn in enumerate(main_steps):
+            vals[k] = fn(vals, inputs, params, generator, dt)
+        return [vals[o] for o in outputs]
+
+    def reset_stats() -> None:
+        local_acc.clear()
+
+    def get_stats() -> dict[str, tuple[torch.Tensor, torch.Tensor]]:
+        return {k: (h / float(cnt), ps / float(cnt)) for k, (h, ps, cnt) in local_acc.items()}
+
+    run_compiled.input_shapes = tuple(graph.input_shapes)
+    run_compiled.reset_stats = reset_stats
+    run_compiled.get_stats = get_stats
+    return run_compiled
+
+
 def forward(graph: Graph, params: dict[str, torch.Tensor], inputs: list[torch.Tensor],
             generator: torch.Generator | None = None) -> list[torch.Tensor]:
     if len(inputs) != len(graph.input_shapes) or any(
@@ -451,18 +552,32 @@ def forward(graph: Graph, params: dict[str, torch.Tensor], inputs: list[torch.Te
 
 
 def check_rule(rule: Graph) -> int:
-    """Validate a learning-rule Graph `(w,g,step,prog,w_rms,g_rms,*states)->(dw,*states')`; return K."""
-    if rule.rule is not None:
-        raise ValueError("learning rules cannot themselves carry nested learning rules")
-    n_states = len(rule.input_shapes) - RULE_BASE_INPUTS
-    if not 0 <= n_states <= MAX_RULE_STATES:
-        raise ValueError(f"learning rule must take 6..{RULE_BASE_INPUTS + MAX_RULE_STATES} scalar (1,) inputs")
-    in_shapes, out_shapes = rule_shapes(n_states)
+    """Validate a 6-base or 10-base learning-rule Graph; return carried state count K."""
+    if rule.rule is not None or rule.dev_rule is not None:
+        raise ValueError("learning rules cannot themselves carry nested learning or developmental rules")
+    n_base, n_states = rule_arity(rule)
+    if n_base not in VALID_RULE_BASES or not 0 <= n_states <= MAX_RULE_STATES:
+        raise ValueError(
+            f"learning rule must take base {VALID_RULE_BASES} + 0..{MAX_RULE_STATES} state scalar (1,) inputs"
+        )
+    in_shapes, out_shapes = rule_shapes(n_states, n_base=n_base)
     if [tuple(s) for s in rule.input_shapes] != in_shapes:
         raise ValueError("learning rule inputs must all have shape (1,)")
     if check(rule) != out_shapes:
         raise ValueError(f"learning rule with {n_states} state(s) must return {1 + n_states} scalar (1,) outputs")
     return n_states
+
+
+def check_dev_rule(dev_rule: Graph) -> None:
+    """Validate a within-lifetime developmental controller Graph `(7 scalar inputs) -> (2 or 3 scalar outputs)`."""
+    if dev_rule.rule is not None or dev_rule.dev_rule is not None:
+        raise ValueError("developmental rules cannot carry nested learning or developmental rules")
+    in_shapes, _ = dev_rule_shapes()
+    if [tuple(s) for s in dev_rule.input_shapes] != in_shapes:
+        raise ValueError(f"developmental rule must take {DEV_RULE_INPUTS} scalar (1,) inputs")
+    actual = check(dev_rule)
+    if actual not in ([(1,)] * 2, [(1,)] * DEV_RULE_OUTPUTS):
+        raise ValueError(f"developmental rule must return 2 or {DEV_RULE_OUTPUTS} scalar (1,) outputs")
 
 
 def check(graph: Graph) -> list[tuple[int, ...]]:
@@ -478,6 +593,8 @@ def check(graph: Graph) -> list[tuple[int, ...]]:
             raise ValueError("op_weights must map operator names to finite positive numbers")
     if graph.rule is not None:
         check_rule(graph.rule)
+    if graph.dev_rule is not None:
+        check_dev_rule(graph.dev_rule)
     _check_nodes(graph.nodes, len(graph.input_shapes), graph)
     for body in graph.bodies.values():
         _check_nodes(body.nodes, None, graph)
@@ -573,6 +690,7 @@ def resolve(graph: Graph) -> Graph:
                    {name: body for name, body in graph.bodies.items() if name in called},
                    inherit_scale=float(graph.inherit_scale),
                    rule=resolve(graph.rule) if graph.rule is not None else None,
+                   dev_rule=resolve(graph.dev_rule) if graph.dev_rule is not None else None,
                    op_weights=dict(graph.op_weights) if graph.op_weights is not None else None)
     check(result)
     return result
@@ -590,6 +708,8 @@ def encode(graph: Graph) -> dict:
         out["inherit_scale"] = float(graph.inherit_scale)
     if graph.rule is not None:
         out["rule"] = encode(graph.rule)
+    if graph.dev_rule is not None:
+        out["dev_rule"] = encode(graph.dev_rule)
     if graph.op_weights is not None:
         out["op_weights"] = {k: round(float(v), 6) for k, v in sorted(graph.op_weights.items())}
     return out
@@ -602,6 +722,7 @@ def decode(value: dict) -> Graph:
         def nodes(items):
             return [Node(op, tuple(inputs), dict(attrs)) for op, inputs, attrs in items]
         rule = decode(value["rule"]) if value.get("rule") is not None else None
+        dev_rule = decode(value["dev_rule"]) if value.get("dev_rule") is not None else None
         raw_w = value.get("op_weights")
         op_weights = {str(k): float(v) for k, v in raw_w.items()} if raw_w is not None else None
         graph = Graph([tuple(s) for s in value["input_shapes"]], nodes(value["nodes"]),
@@ -609,7 +730,7 @@ def decode(value: dict) -> Graph:
                       {k: Param(tuple(shape), std, mean) for k, (shape, std, mean) in value["params"].items()},
                       {k: Body(nodes(items), output) for k, (items, output) in value["bodies"].items()},
                       inherit_scale=float(value.get("inherit_scale", 0.0)),
-                      rule=rule, op_weights=op_weights)
+                      rule=rule, dev_rule=dev_rule, op_weights=op_weights)
     except (KeyError, TypeError, ValueError) as error:
         raise ValueError(f"malformed tensor-graph genome: {error}") from error
     check(graph)

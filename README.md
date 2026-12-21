@@ -31,18 +31,22 @@ Active development lives in [substrate/](substrate/):
   (arithmetic, reshaping, shifting, reductions, matrix multiplication,
   sequential `scan` loops, and reusable `call` modules). No named neural layers
   are supplied.
-- **Evolution finds structure; learning sets weights:** Evolution mutates and
-  recombines graph topologies using **18 pure-atomic operators** (no compound
-  convolution or attention macros by default), while PyTorch automatic
-  differentiation trains weights inside each lifetime.
-- **Everything is evolvable by default:** Layer widths, weight inheritance,
-  per-genome mutation policies, callable sub-modules, and even the **learning
-  rule itself** (optimizers expressed as ordinary 28-primitive graphs) are all
-  part of the genome.
-- **Strict, op-name-free search & controls:** Selection uses an op-name-free
-  True ALPS archive, behavioral novelty, and a strictly proper bounded Brier
-  score — judged on held-out test splits, ablations, tuned baselines, and
-  matching no-selection control arms.
+- **Three timescales — Evolution → Development → Learning:** Pure Darwinian
+  evolution mutates and recombines birth topologies using **18 pure-atomic
+  operators** (zero compound macros by default), `Graph.dev_rule` governs
+  function-preserving within-lifetime structural growth and synaptic
+  consolidation, and PyTorch automatic differentiation trains weights inside
+  each lifetime.
+- **Everything is evolvable by default:** Layer widths, persistent state widths
+  (`resize_state`), per-genome self-adaptive mutation policies, callable
+  sub-modules, **learning rules (`Graph.rule`)**, and **developmental rules
+  (`Graph.dev_rule`)** are all ordinary 28-primitive graphs (`--evolve-inherit`
+  remains opt-in after pure Darwinian screening beat inherited screening 5/5).
+- **100% debt-free search & controls:** Selection uses an op-name-free True
+  ALPS archive (uniform 4-way symmetric parent roles, `O(√G)` ALPS layers,
+  `parsimony = 0.0`, adaptive successive halving), behavioral novelty, and
+  bounded Brier or ecological action fitness (`--ecological-fitness`) — judged
+  on held-out splits, causal ablations, tuned baselines, and paired controls.
 
 ---
 
@@ -88,6 +92,33 @@ Active development lives in [substrate/](substrate/):
   `softmax`/`exp`), while cosine-scheduled **`RMS-Modulated Adam`** beat tuned
   `AdamW` and `Lion` on **both** TinyShakespeare 808k GPT (`1.7424` vs `1.7569`)
   and **CIFAR-10 1.04M ResNet** (`88.49%` vs `88.29%`).
+- **Milestone 6-1 & 6-2 (100% debt-free search, raw `24×24×3` RGB + raw char English, and Evo-Devo):**
+  All 6 non-compute search heuristics in [docs/design.md](docs/design.md) are
+  now retired (self-adaptive mutation meta-params, `parsimony = 0.0`, uniform
+  4-way symmetric parent selection, `O(√G)` ALPS layers, adaptive successive
+  halving). In [natural_world.py](substrate/natural_world.py) (`[16, 108]` noisy
+  RGB patches + `[48, 28]` raw character-level English, zero tokenizers or
+  `(x, y)` inputs) and [evodevo.py](substrate/evodevo.py) (`Graph.dev_rule` +
+  bit-exact `0.00e+00` function-preserving mid-lifetime growth), diagnosing a
+  **sharp-logit calibration trap** and switching to ecological action fitness
+  unlocked a **15-node, 2,529-param Dual-Stream Bilinear Patch-Gram VLM**
+  (`38.9%` combined OOD, `-30.3 pp` world-only, `-18.6 pp` word-order, `-17.3 pp`
+  char-order — zero nonlinearities, 21× smaller than 54k `ViTVLM` `42.0%`) and
+  jumped flat `natural_vision_lang` to **`39.7%` / `41.3%` Adam** (`32.2%` vs
+  `27.2%` control, Seed 990 `8,460p` via a 4-char n-gram reader + weight-tied
+  MLP-Mixer). On zero-replay conflicting `continual_verb_shift`, peer-subsystem
+  Evo-Devo cleared **3/3 strict causal passes** (**`59.0%`** vs `20.0%`
+  `no_dev` [`+39.0 pp`], `25.0%` `random_growth` [`+34.0 pp`], `35.2%` Static
+  [`+23.8 pp`], `23.8%` Control, `36.5%` 40k Transformer), discovering a
+  loss-gated two-stage morphogenesis rule (`sqrt(loss - 0.1)`, **`73.5%`**,
+  `S2 98.4%`, `+11.9 pp` co-evolved `Graph.rule`) and a 42p born-blind organism
+  that wires its own visual cortex mid-lifetime (**`72.9%`**, `+56.9 pp >
+  no_dev`). **Milestone 6-3** further retired backpropagation as the sole
+  learning paradigm via a 10-base `Graph.rule` with lazy `backward()` skipping
+  and local Hebbian hooks (`Oja`, `3-factor Hebbian`, `SPSA` verified with **0
+  `backward()` calls**), evolving **Asymmetric Probe-Keep SPSA** (`43.3%` vs
+  `40.8%` tuned textbook SPSA across 3 unseen non-differentiable hard-`argmax`
+  discrete-reward tasks where PyTorch Adam is dead at chance).
 
 Explore the full documentation:
 
@@ -122,12 +153,13 @@ baselines (a few seconds, no search):
 .venv/bin/python -m substrate.grounded --task both
 ```
 
-Run a pure-atomic evolutionary search (pass `--no-evolve-rule` for fixed
-PyTorch Adam, or `--allow-compound-ops` for historical compound-macro
-comparisons), or evolve standalone learning rules from vanilla SGD:
+Run a pure-atomic evolutionary search (flat grounded world, raw-RGB + raw-char
+VLM, or three-timescale Evo-Devo), or evolve standalone learning rules:
 
 ```bash
 .venv/bin/python -m substrate.search --task grounded_rel --seeds 0 --candidates 2000 --output runs/example.json
+.venv/bin/python -m substrate.search --task natural_vision_lang --ecological-fitness --seeds 0 --candidates 1000 --examples 2048 --output runs/vlm-example.json
+.venv/bin/python -m substrate.evodevo --task continual_natural_vlm --seeds 0 --candidates 500 --examples 2048 --output runs/evodevo-example.json
 .venv/bin/python -m substrate.rules --seeds 0 --candidates 1500 --output runs/rules-example.json
 ```
 

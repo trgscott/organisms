@@ -26,6 +26,7 @@ from substrate.tasks import (
     pattern_task, pattern_xor_task, unsegmented_lookup_task,
 )
 from substrate.training import accuracy, bounded_loss, example_losses, train
+from substrate.natural_world import natural_vision_lang_task
 from substrate.world import (
     grounded_clarify_task, grounded_dialogue_task, grounded_prod_task,
     grounded_rel_task, grounded_vocab_task,
@@ -68,6 +69,8 @@ def _data(seed: int, examples: int, task: str = "pattern") -> dict:
             _DATA[key] = grounded_dialogue_task(seed, train_examples=examples)
         elif task == "grounded_clarify":
             _DATA[key] = grounded_clarify_task(seed, train_examples=examples)
+        elif task == "natural_vision_lang":
+            _DATA[key] = natural_vision_lang_task(seed, train_examples=examples)
         else:
             raise ValueError(f"unknown task {task!r}")
     return _DATA[key]
@@ -116,11 +119,11 @@ def behavior_hash(case_losses: list[float]) -> int:
     return bits
 
 
-def _alps_layer(age: int) -> int:
-    """3 generous True-ALPS generational age layers (enough time to grow 10-15 atomic edits)."""
-    if age <= 10:
+def _alps_layer(age: int, age_gap: int = 25) -> int:
+    """3 geometric True-ALPS generational age layers scaled strictly by `age_gap`."""
+    if age < age_gap:
         return 0
-    if age <= 30:
+    if age < 3 * age_gap:
         return 1
     return 2
 
@@ -195,14 +198,18 @@ def evaluate(job) -> dict:
     parent_params = None
     early_stop = False
     return_params = False
+    ecological_fitness = False
     if len(job) == 6:
         genome, data_seed, train_seed, steps, examples, trainings = job
         task = "pattern"
     elif len(job) == 7:
         genome, data_seed, train_seed, steps, examples, trainings, task = job
-    else:
+    elif len(job) == 10:
         (genome, data_seed, train_seed, steps, examples, trainings, task,
          parent_params, early_stop, return_params) = job
+    else:
+        (genome, data_seed, train_seed, steps, examples, trainings, task,
+         parent_params, early_stop, return_params, ecological_fitness) = job
     torch.set_num_threads(1)
     graph, data = decode(genome), _data(data_seed, examples, task)
     env = data.get("env")
@@ -219,8 +226,11 @@ def evaluate(job) -> dict:
                     **graph.complexity(), "struct": struct_bucket(graph),
                     "max_rank": max_rank, "join_bin": join_bin, "behavior": 0, "_cases": [],
                     "inherit_scale": float(graph.inherit_scale)}
-        totals["valid_loss"] += bounded_loss(graph, params, *data["valid"], env=env) / trainings
-        totals["valid_accuracy"] += accuracy(graph, params, *data["valid"], env=env) / trainings
+        raw_vl = bounded_loss(graph, params, *data["valid"], env=env)
+        va = accuracy(graph, params, *data["valid"], env=env)
+        vl = ((1.0 - va) + 0.1 * raw_vl) if ecological_fitness else raw_vl
+        totals["valid_loss"] += vl / trainings
+        totals["valid_accuracy"] += va / trainings
         totals["held_out_accuracy"] += accuracy(graph, params, *data["held_out"], env=env) / trainings
         cases = example_losses(graph, params, *data["valid"], limit=64, env=env)
         agg_cases = cases if agg_cases is None else [a + b for a, b in zip(agg_cases, cases)]
@@ -240,8 +250,10 @@ def evaluate(job) -> dict:
 def start(length: int | list[tuple[int, ...]] | tuple[tuple[int, ...], ...] = 20,
           n_out: int = 2,
           output_shapes: list[tuple[int, ...]] | None = None) -> Graph:
-    """The smallest valid graph: one linear layer per input (mean-pooled if rank >= 2) summing
-    to each required output shape (supporting 1D logits, 2D sequence outputs, and multi-output cells)."""
+    """The smallest valid graph: one minimal linear layer per input summing to each required
+    output shape. Whenever a rank-2 input already matches a 1D output's leading axis (`s[0] == n_out`),
+    a shared per-element projection `(M, C) -> (M, 1) -> (M,)` is strictly smaller (by factor `M`)
+    and preserves element/spatial correspondence without any task-specific assumptions."""
     if output_shapes is None:
         if isinstance(length, int):
             b = Builder((length,))
@@ -250,9 +262,12 @@ def start(length: int | list[tuple[int, ...]] | tuple[tuple[int, ...], ...] = 20
         b = Builder(*shapes)
         terms = []
         for i, s in enumerate(shapes):
-            h = b.linear(b.input(i), f"p{i}", s[-1], n_out)
-            for _ in range(len(s) - 1):
-                h = b.add("reduce", h, kind="mean", axis=0)
+            if len(s) == 2 and s[0] == n_out:
+                h = b.add("reshape", b.linear(b.input(i), f"p{i}", s[-1], 1), shape=[n_out])
+            else:
+                h = b.linear(b.input(i), f"p{i}", s[-1], n_out)
+                for _ in range(len(s) - 1):
+                    h = b.add("reduce", h, kind="mean", axis=0)
             terms.append(h)
         out = terms[0]
         for term in terms[1:]:
@@ -267,9 +282,12 @@ def start(length: int | list[tuple[int, ...]] | tuple[tuple[int, ...], ...] = 20
         terms = []
         for i, s in enumerate(shapes):
             pname = f"p{i}" if o_idx == 0 else f"p{o_idx}_{i}"
-            h = b.linear(b.input(i), pname, s[-1], flat_out)
-            for _ in range(len(s) - 1):
-                h = b.add("reduce", h, kind="mean", axis=0)
+            if len(out_sh) == 1 and len(s) == 2 and s[0] == out_sh[0]:
+                h = b.add("reshape", b.linear(b.input(i), pname, s[-1], 1), shape=[out_sh[0]])
+            else:
+                h = b.linear(b.input(i), pname, s[-1], flat_out)
+                for _ in range(len(s) - 1):
+                    h = b.add("reduce", h, kind="mean", axis=0)
             terms.append(h)
         summed = terms[0]
         for term in terms[1:]:
@@ -290,14 +308,15 @@ def cell(metrics: dict, archive_mode: str = "generic") -> tuple[int, int, int]:
             int(metrics.get("join_bin", 0)))
 
 
-def _archive_key(rec: dict, graph: Graph, generation: int, archive_mode: str) -> tuple:
+def _archive_key(rec: dict, graph: Graph, generation: int, archive_mode: str,
+                 age_gap: int = 25) -> tuple:
     """Single-cell True-ALPS MAP-Elites key: zero op names, zero multi-cell colonization,
     preserving generational age, parameter capacity (`log2(params)//2`), compact `node_band`,
     tensor rank, and multi-input sensory connectivity."""
     if archive_mode == "legacy":
         return ("geo", *cell(rec, "legacy"))
     age = max(0, generation - int(rec.get("origin_gen", 0)))
-    layer = _alps_layer(age)
+    layer = _alps_layer(age, age_gap=age_gap)
     p_band = min(int(math.log2(max(int(rec.get("parameters", 1)), 1))) // 2, 6)
     nb = _node_band(int(rec.get("nodes", 1)))
     mr = int(rec.get("max_rank", 1))
@@ -329,7 +348,7 @@ def _lexicase_pick(rng: random.Random, ids: list[int], case_losses: dict[int, li
 
 
 def _pick_parent(rng: random.Random, archive: dict, records: list[dict], *,
-                 focused: bool, top_k: int, score_fn,
+                 focused: bool, top_k: int | None, score_fn,
                  case_losses: dict[int, list[float]] | None = None,
                  novelty_ids: list[int] | None = None,
                  hall_ids: list[int] | None = None,
@@ -339,26 +358,30 @@ def _pick_parent(rng: random.Random, archive: dict, records: list[dict], *,
     if not focused or not ids:
         return rng.choice(ids) if ids else 0
     if archive_mode == "legacy":
-        if len(ids) <= top_k or rng.random() < 0.65:
+        k_leg = top_k if top_k is not None else max(2, int(round(math.sqrt(len(ids)))))
+        if len(ids) <= k_leg or rng.random() < 0.65:
             return rng.choice(ids)
-        return rng.choice(sorted(ids, key=score_fn)[:top_k])
+        return rng.choice(sorted(ids, key=score_fn)[:k_leg])
 
+    # Equal 4-way symmetric role balance (zero hand-tuned mixture probabilities):
+    #   0: young Layer-0 lineages, 1: behavioral novelty / lexicase, 2: uniform archive, 3: top-sqrt(N) elites.
     young_ids = [idx for key, idx in archive.items() if key[0] == "alps" and key[1] == 0]
     nov_pool = list(novelty_ids or [])
-    u = rng.random()
-    if u < 0.18 and young_ids:
+    role = rng.randrange(4)
+    if role == 0 and young_ids:
         return rng.choice(young_ids)
-    if u < 0.35:
+    if role == 1:
         if nov_pool and rng.random() < 0.5:
             return rng.choice(nov_pool)
         combined = list(set(ids) | set(nov_pool))
         if case_losses and len(combined) >= 2:
             return _lexicase_pick(rng, combined, case_losses)
         return rng.choice(combined)
-    if u < 0.75 or not has_signal:
-        return rng.choice(ids)
-    elite_pool = list(set(ids) | set(hall_ids or []))
-    return rng.choice(sorted(elite_pool, key=score_fn)[:min(top_k, len(elite_pool))])
+    if role == 3 and has_signal:
+        elite_pool = list(set(ids) | set(hall_ids or []))
+        elite_k = top_k if top_k is not None else max(2, int(round(math.sqrt(len(elite_pool)))))
+        return rng.choice(sorted(elite_pool, key=score_fn)[:min(elite_k, len(elite_pool))])
+    return rng.choice(ids)
 
 
 def harvest_library(run_paths: list[Path], output: Path | None = None) -> list:
@@ -489,11 +512,12 @@ def _merge_finalists(verified_ids: set[int] | list[int], candidate_pool: set[int
 def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: int = 20,
            workers: int = 8, steps: int = 1000, screen_steps: int | None = None,
            examples: int = 128, trainings: int = 1,
-           top_k: int = 12, crossover_rate: float = 0.15, adaptive_ops: bool = True,
+           top_k: int | None = None, crossover_rate: float = 0.15, adaptive_ops: bool = True,
            policy: str = "genome", archive_mode: str = "generic", allow_compound: bool = False,
            evolve_inheritance: bool = False, evolve_rule: bool = True, start_rule: str = "adam",
            early_stop: bool = True, verify_trainings: int = 5, finalists: int = 12,
-           parsimony: float = 0.0005, seed_library: list[Body] | None = None,
+           parsimony: float = 0.0, seed_library: list[Body] | None = None,
+           ecological_fitness: bool = False,
            task: str = "pattern") -> dict:
     """Pure-atomic one-base-system archive search with True ALPS generational layers,
     compact-graph protection, behavioral novelty, strictly proper Brier selection,
@@ -534,8 +558,9 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
 
     total_budget = candidates * trainings
     step_budget = total_budget * steps
+    adaptive_screen = (screen_steps is None)
     if screen_steps is None:
-        eff_screen = 250 if (steps >= 500 and candidates >= 200) else steps
+        eff_screen = max(1, steps // 4) if (steps >= 16 and candidates >= 200) else steps
     elif screen_steps <= 0 or screen_steps >= steps:
         eff_screen = steps
     else:
@@ -549,7 +574,10 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
     hall_of_fame: list[int] = []
     verified_hall: list[int] = []
     generation = 0
-    age_gap = 25
+    est_gens = max(step_budget // max(batch * eff_screen * trainings, 1), 1)
+    age_gap = max(5, int(round(math.sqrt(est_gens))))
+    screen_verified = 0
+    screen_confirmed = 0
     start_loss = math.inf
     seeded_bodies = list(seed_library or [])
 
@@ -630,7 +658,7 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
 
     def place_in_archive(idx: int) -> bool:
         rec = records[idx]
-        key = _archive_key(rec, graphs[idx], generation, archive_mode)
+        key = _archive_key(rec, graphs[idx], generation, archive_mode, age_gap=age_gap)
         if key not in archive:
             archive[key] = idx
             return True
@@ -657,7 +685,7 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
             if key[0] != "alps":
                 continue
             idx = archive[key]
-            new_key = _archive_key(records[idx], graphs[idx], generation, "generic")
+            new_key = _archive_key(records[idx], graphs[idx], generation, "generic", age_gap=age_gap)
             if new_key != key:
                 del archive[key]
                 moved.append(idx)
@@ -670,7 +698,8 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
         return restarted
 
     def eval_batch(new_items, reeval_ids):
-        nonlocal trainings_used, steps_used, novelty_ids
+        nonlocal trainings_used, steps_used, novelty_ids, eff_screen, multi_fidelity
+        nonlocal screen_verified, screen_confirmed
         jobs = []
         for k, (graph, parent, _, _, _) in enumerate(new_items):
             t_seed = seed * 1_000_003 + trainings_used + k * trainings
@@ -684,7 +713,7 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
                          else None)
             want_params = evolve_inheritance and selection
             jobs.append((encode(graph), seed, t_seed, eff_screen, examples, trainings, task,
-                         p_weights, early_stop and not multi_fidelity, want_params))
+                         p_weights, early_stop and not multi_fidelity, want_params, ecological_fitness))
         offset = len(new_items) * trainings
         want_verify_params = evolve_inheritance and selection
         for k, idx in enumerate(reeval_ids):
@@ -692,7 +721,7 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
             # Verification always trains from scratch for full `steps` without early stopping,
             # and returns fresh-trained weights to overwrite any stale inherited weight cache.
             jobs.append((encode(graphs[idx]), seed, t_seed, steps, examples, 1, task,
-                         None, False, want_verify_params))
+                         None, False, want_verify_params, ecological_fitness))
         trainings_used += offset + len(reeval_ids)
         steps_used += offset * eff_screen + len(reeval_ids) * steps
 
@@ -739,6 +768,7 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
                         op_wins[bucket] += 1.0 + (0.5 if entered and metrics["valid_loss"] < median_loss else 0.0)
 
         for idx, metrics in zip(reeval_ids, reeval_results):
+            was_screen_only = (records[idx]["full_evals"] == 0)
             fresh_params = metrics.pop("_params", None)
             if want_verify_params:
                 if fresh_params is not None:
@@ -749,6 +779,16 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
             metrics.pop("_cases", None)
             place_in_archive(idx)
             update_hall(idx)
+            if adaptive_screen and multi_fidelity and was_screen_only and math.isfinite(start_loss):
+                screen_verified += 1
+                if metrics["valid_loss"] < start_loss:
+                    screen_confirmed += 1
+                if screen_verified >= 4:
+                    if screen_confirmed * 2 < screen_verified:
+                        eff_screen = min(steps, eff_screen * 2)
+                        multi_fidelity = eff_screen < steps
+                    screen_verified = 0
+                    screen_confirmed = 0
 
         if archive_mode == "generic" and selection and new_ids:
             # Viability-gated behavioral novelty: only non-broken stepping stones earn novelty slots.
@@ -765,7 +805,7 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
     try:
         eval_batch([(init_graph, None, None, "start", 0)], [])
         start_loss = records[0]["screen_loss"]
-        verify_threshold = 0.95 * start_loss
+        verify_threshold = start_loss
         reserve_steps = (finalists * (verify_trainings if multi_fidelity else (verify_trainings - 1)) * steps
                          if use_verification else 0)
         parent_score = screen_score if multi_fidelity else archive_score
@@ -782,9 +822,9 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
                         if records[cid]["evals"] < 2
                         and records[cid]["valid_loss"] < verify_threshold
                         and (
-                            _archive_key(records[cid], graphs[cid], generation, archive_mode) not in archive
+                            _archive_key(records[cid], graphs[cid], generation, archive_mode, age_gap=age_gap) not in archive
                             or records[cid]["valid_loss"]
-                            < records[archive[_archive_key(records[cid], graphs[cid], generation, archive_mode)]]["valid_loss"]
+                            < records[archive[_archive_key(records[cid], graphs[cid], generation, archive_mode, age_gap=age_gap)]]["valid_loss"]
                         )
                     ]
                     challengers.sort(key=lambda cid: records[cid]["valid_loss"])
@@ -837,7 +877,8 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
 
                 if policy == "genome":
                     gw = p_graph.op_weights or default_op_weights(op_names)
-                    c_prob = gw.get("crossover", 1.0) / max(sum(gw.values()), 1e-6)
+                    op_sum = sum(v for k, v in gw.items() if not k.startswith("_meta_"))
+                    c_prob = gw.get("crossover", 1.0) / max(op_sum, 1e-6)
                 elif has_signal and b_weights:
                     c_prob = min(crossover_rate, b_weights["crossover"] / sum(b_weights.values()))
                 elif has_signal:
@@ -1198,7 +1239,7 @@ def main():
                                            "content_lookup_keys", "unsegmented_lookup",
                                            "grounded_rel", "grounded_vocab",
                                            "grounded_prod", "grounded_dialogue",
-                                           "grounded_clarify"),
+                                           "grounded_clarify", "natural_vision_lang"),
                         default="pattern")
     parser.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2])
     parser.add_argument("--candidates", type=int, default=2000)
@@ -1211,7 +1252,7 @@ def main():
     parser.add_argument("--examples", type=int, default=128)
     parser.add_argument("--trainings", nargs="+", type=int, default=[1],
                         help="trainings averaged per candidate; several values run several arms")
-    parser.add_argument("--top-k", type=int, default=12)
+    parser.add_argument("--top-k", type=int, default=None)
     parser.add_argument("--crossover-rate", type=float, default=0.15)
     parser.add_argument("--policy", choices=("genome", "bandit"), default="genome")
     parser.add_argument("--archive-mode", choices=("generic", "legacy"), default="generic")
@@ -1228,7 +1269,9 @@ def main():
     parser.add_argument("--no-early-stop", action="store_true", help="disable dead-candidate early stopping")
     parser.add_argument("--verify-trainings", type=int, default=5)
     parser.add_argument("--finalists", type=int, default=12)
-    parser.add_argument("--parsimony", type=float, default=0.0005)
+    parser.add_argument("--parsimony", type=float, default=0.0)
+    parser.add_argument("--ecological-fitness", action="store_true",
+                        help="rank by grounded action error (1 - valid_accuracy) + 0.1 * bounded_loss")
     parser.add_argument("--no-control", action="store_true", help="skip the no-selection arm")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
@@ -1252,7 +1295,8 @@ def main():
                          early_stop=not args.no_early_stop,
                          verify_trainings=args.verify_trainings,
                          finalists=args.finalists, parsimony=args.parsimony,
-                         seed_library=seeded, task=args.task)
+                         seed_library=seeded, ecological_fitness=args.ecological_fitness,
+                         task=args.task)
             run["confirmation"] = confirm(run["winner_genome"], seed, steps=args.steps,
                                           examples=args.examples, task=args.task)
             runs.append(run)

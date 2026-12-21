@@ -52,12 +52,18 @@ evolved and *why* it works is part of the research.
   archive subsidies for target operations, no compound architecture macros
   masquerading as atomic rediscovery, and no curriculum or seeded solution that
   a claim cannot stand without.
-- **Evolution finds structure; learning sets weights.** Evolution searches
-  network topologies and learning rules. Lifetime learning sets weights, using
-  gradient descent via automatic differentiation as the default engine.
-- **Inheritance scale is an evolvable feature.** Offspring may inherit learned parent
-  weights whenever that helps (with final confirmation always trained from
-  scratch to verify genuine structural capability).
+- **Three timescales: Evolution → Development → Learning.** Cross-generational
+  **Evolution** is pure Darwinian (fresh weights at birth, evolving compact
+  seeds, learning rules `Graph.rule`, and developmental rules `Graph.dev_rule`).
+  **Development** modifies topology and consolidates synaptic plasticity
+  *within* one continuous lifetime via function-preserving growth. **Learning**
+  updates weights and working memory rapidly via automatic differentiation.
+- **Weight inheritance is opt-in, not default.** Our Milestone 5b v3 A/B proved
+  that Lamarckian weight inheritance across generations hurts from-scratch
+  architecture search (`-27.8 pp`, 0/5 paired wins) by letting poor topologies
+  hoard free gradient steps. Pure Darwinian screening (`evolve_inheritance =
+  False`) is now default; `--evolve-inherit` remains available for explicit A/B
+  checks, while within-lifetime continuity is handled by Evo-Devo.
 - **Search is open.** Crossover, quality-diversity, age-layered populations,
   behavioral novelty, evolved mutation policies, and horizontal sharing of
   evolved modules are all in scope.
@@ -80,7 +86,11 @@ evolved and *why* it works is part of the research.
 | **4. Advantage** | An evolved structure beats properly validation-tuned hand-designed baselines at equal training budget | Confirmed on fresh seeds against tuned single-paradigm and hybrid baselines |
 | **5a. Grounded comprehension** | Agents learn compositional relational language and unseen vocabularies from a scripted teacher | Unseen combinations & untouched vocabularies, zero leakage, syntax controls, fair comparison against a tuned next-token baseline |
 | **5b. Grounded production & multi-turn worlds** | Agents act over multi-turn state-changing worlds and produce grounded language back to a teacher/listener | Communicative success & interactive repair without corpus next-token likelihood |
-| **6. Natural language & environments** | Scale the same generic modality interface (`[L, V]` language, `[M, F]` perception) to natural perception and natural-language teachers | Generalization in realistic open-ended interactive environments |
+| **External scaling & transfer** | Distill evolved architectures and learning rules and test them on harder scaled worlds and neutral external benchmarks (MQAR, ListOps, GPT, CIFAR-10) | Matched-parameter gains or parity against strongly tuned standard baselines |
+| **6-1. Natural sensory modalities** | Scale the exact same generic interface (`[L, V]` raw characters, `[M, F]` raw noisy RGB patches) without tokenizers or explicit `(x, y)` coordinates | Grounded generalization on unseen combos & phrasings with full modality/order controls vs. tuned ViT-VLM baselines |
+| **6-2. Causal Evo-Devo** | Evolve coupled learning (`Graph.rule`) and developmental growth/consolidation (`Graph.dev_rule`) programs operating within one continual lifetime | Evolved `dev_rule` causally beats Static Evolution, `no_dev`, and `random_growth` on zero-replay continual shifts (symbolic + raw RGB/char) |
+| **6-3. Gradient-free & discrete-reward plasticity** | Extend `Graph.rule` with lazy `backward()`, global `(loss, loss_delta)`, and same-shape local Hebbian correlation $H = \frac{1}{B} X^\top Y$ so evolution can discover non-backprop (3-factor Hebbian, zeroth-order perturbation) or hybrid learning rules | Expressiveness witnesses (Oja, 3-factor Hebbian, SPSA/MeZO) match references to `< 1e-10`; evolved gradient-free or hybrid rules train on non-differentiable discrete-action worlds without Gumbel-Softmax or differentiable listeners |
+| **7. Unified open-ended grounded organisms** | Combine natural perception/chars (6-1), atomic Evo-Devo growth (6-2), and evolved credit assignment (6-3) in multi-turn physical worlds at larger accelerator scale | Sustained continual grounded language & interactive skill acquisition in rich open-ended environments |
 
 ## Key design decisions
 
@@ -99,35 +109,47 @@ evolved and *why* it works is part of the research.
   (`neighbourhood`, `bilinear`) are disabled by default (opt-in only via
   `--allow-compound-ops` for historical comparisons) so discoveries are
   genuinely assembled from atomic edits and evolved `call` modules.
-- **Learning rules as ordinary graphs (`Graph.rule`):** Optimizers use the exact
-  same 28 primitives with variable state count `K = 0..4` and lazy per-tensor
-  RMS norms (`w_rms`, `g_rms`), enabled by default (`--no-evolve-rule` for
-  fixed PyTorch Adam).
-- **Op-name-free selection & proper scoring:** Validation selection uses the
-  strictly proper, bounded `[0, 1]` Brier score (preventing overconfident logit
-  outliers from discarding high-accuracy stepping stones) inside a True ALPS
-  MAP-Elites archive keyed strictly by `(age_layer, param_band, node_band,
-  max_rank, all_in)` with periodic Layer-0 restarts and viability-gated
-  behavioral novelty — zero op names anywhere.
+- **Learning & developmental rules as ordinary graphs (`Graph.rule`, `Graph.dev_rule`):**
+  Optimizers (`Graph.rule`, variable state count `K = 0..4`, lazy per-tensor RMS
+  norms `w_rms`, `g_rms`, enabled by default) and within-lifetime developmental
+  controllers (`Graph.dev_rule`, parameter-free, mapping 7 local telemetry
+  inputs to `(grow_score, op_logit, consolidate_logit)`) are both ordinary
+  28-primitive tensor graphs.
+- **Op-name-free selection, proper Brier & ecological action fitness:**
+  Search runs inside a 100% debt-free True ALPS MAP-Elites archive (uniform
+  4-way symmetric parent selection, `top_k = sqrt(|P|)`, `O(sqrt(G))` geometric
+  ALPS layers, `parsimony = 0.0`, adaptive successive halving, zero op names
+  anywhere). Synthetic/early tasks use strictly proper bounded Brier loss;
+  hard raw-sensory grounded worlds also support `--ecological-fitness`
+  (`(1 - valid_accuracy) + 0.1 * bounded_loss`) after Milestone 6-2 exposed a
+  sharp-logit calibration trap where uncalibrated OOD loss penalized higher-accuracy
+  models.
 - **Generic modality streams for language:** Environments expose raw ordered
-  token sequences `[L, V]` and shuffled perceptual feature sets `[M, F]` with
-  zero ontology decoders or forced word-embedding tables, ensuring the exact
-  same genome interface scales smoothly from Milestone 5a to Milestone 6.
+  sequences `[L, V]` (word tokens or raw ASCII characters) and shuffled
+  perceptual sets `[M, F]` (object vectors or raw `24×24×3` RGB pixel patches)
+  with zero ontology decoders or forced tokenizers, ensuring the exact same
+  genome interface scales seamlessly from Milestone 5a through Milestone 6.
 
 ### Open design questions
 
-- **Pure-atomic multi-step search reliability:** Frozen v5 cleared pure-atomic
-  reliability bars on unseen `grounded_rel` (`5/5`) and `content_lookup_keys`
-  (`3/5`), while IID-validated `pattern` weight sharing remains unsolved
-  (`0/5`) because dense memorizers score competitively on the IID validation
-  split. Improving neutral stepping-stone search without smuggling in target
-  priors remains an ongoing research direction alongside Milestone 5b.
-- **Unbounded cyclic / adaptive computation:** Top-level graphs are currently
-  DAGs with bounded `scan` loops. Cross-turn persistent memory and adaptive
-  halting (e.g., for looped transformers and multi-turn dialogue) are planned
-  for Milestone 5b+.
-- **Natural-environment scaling:** Moving from one-hot words and object vectors
-  to raw bytes/subwords, visual patches, and open-ended interactive teachers.
+- **Causal Evo-Devo (`M6-2`) — 3/3 causal pass on symbolic shift; natural-modality Evo-Devo next:**
+  Peer-subsystem co-evolution (`arch / rule / dev_rule`) + 1-step live silent
+  `start_dev_rule` cleared **3/3 strict causal passes** on conflicting
+  zero-replay `continual_verb_shift` (`59.0%` vs `20.0%` `no_dev`, `25.0%`
+  `random_growth`, `35.2%` Static Evolution, `23.8%` Control, `36.5%` 40k
+  Continual Transformer) — discovering a loss-gated two-stage morphogenesis
+  switch (`sqrt(loss_cur - 0.1)`, `73.5%` / `S2 98.4%`, `+11.9 pp` co-evolved
+  `Graph.rule`) and a born-blind organism (`42p → 1,230p`, `72.9%`) that wires
+  its own visual cortex mid-lifetime. Scaling causal Evo-Devo onto raw RGB +
+  raw character English (`M6-3`) is the next open frontier.
+- **Raw 2D visual + raw character binding (`M6-1`):** Ecological fitness jumped
+  pure-atomic search on raw `24×24×3` RGB + raw 48-char English to `39.7%`
+  (`41.3%` Adam, `8.5k` params) via a spontaneously evolved 4-char n-gram reader
+  + weight-tied MLP-Mixer; reliably overtaking the 54k `ViTVLM` (`46.0%`) across
+  seeds remains open.
+- **Multi-head co-adaptation & IID generalization:** Three-head bidirectional
+  clarification (`grounded_clarify`, `0/5` past 50%) and IID-validated `pattern`
+  (`0/5`) remain open neutral-valley challenges.
 
 ### Active un-hardcoding debt (planned removals)
 
@@ -140,10 +162,34 @@ codebase is treated as explicit technical debt with a concrete retirement path:
 |---|---|---|---|
 | ~~Fixed persistent memory shape `DIALOGUE_STATE_DIM = 8`~~ | [world.py](../substrate/world.py), [mutation.py](../substrate/mutation.py) | **Retired in Milestone 5b-3:** multi-turn cells start minimal (`D = 2`) and freely mutate persistent state width `D ∈ [1, 32]` via `resize_state` | **Done (M5b-3)** |
 | ~~Lamarckian `evolve_inheritance = True` default~~ | [search.py](../substrate/search.py) | **Retired after M5b v3 A/B (`+27.8 pp`, 5/5 Darwinian wins):** pure Darwinian (`evolve_inheritance = False`) is now default for from-scratch architecture search (`--evolve-inherit` opt-in for future continual-lifetime deployment) | **Done (M5b-3)** |
-| Fixed parent-selection mixture (`18 / 17 / 40 / 25%`) & ALPS cutoffs (`age <= 10, 30`, `age_gap = 25`) | [search.py](../substrate/search.py) | Replace hand-tuned mixture & restart thresholds with quantile/rank-based population dynamics or meta-evolved selection schedules | Milestone 6 prep |
-| Fixed `parsimony = 0.0005 * nodes` tie-breaker | [search.py](../substrate/search.py) | Replace explicit node penalty with real wall-clock / FLOP compute-budget accounting (smaller graphs naturally buy more evaluations inside a fixed compute budget) | Milestone 6 |
-| Fixed mutation step scales (`sigma = 0.30/0.45`, `0.5` residual wrap, `0.75` splice/merge) | [mutation.py](../substrate/mutation.py) | Fold per-genome mutation step-size & splice/merge weights into `Graph.op_weights` (self-adaptive evolution strategies) | Milestone 6 prep |
-| Fixed `screen_steps = 250` & `verify_threshold = 0.95 * start_loss` | [search.py](../substrate/search.py) | Replace fixed screening fraction with adaptive successive halving driven directly by validation rank stability | Milestone 6 prep |
+| ~~Fixed parent-selection mixture (`18 / 17 / 40 / 25%`) & ALPS cutoffs (`age <= 10, 30`, `age_gap = 25`)~~ | [search.py](../substrate/search.py) | **Retired in Step 6a-2:** uniform 4-way symmetric parent selection across evolutionary roles, `top_k = sqrt(|P|)`, and budget-scaled `O(sqrt(G))` geometric ALPS layers (`age < age_gap`, `< 3 * age_gap`) | **Done (M6a-2)** |
+| ~~Fixed `parsimony = 0.0005 * nodes` tie-breaker~~ | [search.py](../substrate/search.py) | **Retired in Step 6a:** default `parsimony = 0.0` (compact graphs remain protected via `_node_band` archive diversity and explicit `max_nodes`/`max_parameters` compute boundaries, zero artificial loss penalty) | **Done (M6a)** |
+| ~~Fixed mutation step scales (`sigma = 0.30/0.45`, `0.5` residual wrap, `0.75` splice/merge)~~ | [mutation.py](../substrate/mutation.py) | **Retired in Step 6a:** self-adaptive `_meta_sigma`, `_meta_const_sigma`, `_meta_p_residual`, and `_meta_p_splice` now evolve & recombine per genome inside `Graph.op_weights` | **Done (M6a)** |
+| ~~Fixed `screen_steps = 250` & `verify_threshold = 0.95 * start_loss`~~ | [search.py](../substrate/search.py) | **Retired in Step 6a-2:** zero-threshold `verify_threshold = start_loss` (`< start_loss`) and adaptive successive-halving screening (`steps // 4`, automatically doubling rung if `< 50%` of promoted candidates confirm at full `steps`) | **Done (M6a-2)** |
+| Fixed 3-template mid-lifetime growth operators (`residual_mlp`, `residual_shift`, `residual_couple`) | [evodevo.py](../substrate/evodevo.py) | Decompose into function-preserving atomic developmental edits (zero-init residual `linear`/`shift`/`matmul`, channel widening, `call`-module duplication) selected by `Graph.dev_rule` so morphogenesis matches evolutionary atomicity | **Planned (M6-2b)** |
+| ~~Backpropagation (`value.backward()`) as the only within-lifetime weight-update signal~~ | [training.py](../substrate/training.py), [graph.py](../substrate/graph.py), [rules.py](../substrate/rules.py) | **Retired in Milestone 6-3:** backward-compatible 10-base `Graph.rule` (`+ loss, loss_delta, hebb, post_sq`), lazy `_rule_uses_grad` skipping `value.backward()` completely when `g` is unused, zero-overhead local linear Hebbian hooks, 3 verified `< 1e-10` gradient-free witnesses (`Oja`, `3-factor Hebbian`, `SPSA`), and pure gradient-free evolution (`--mode discrete_gf`) on non-differentiable hard-`argmax` discrete rewards | **Done (M6-3)** |
+
+### Active frontier: Evolution into Development (Evo-Devo, Milestone 6-2)
+
+With all 6 non-compute search heuristics above retired, [evodevo.py](../substrate/evodevo.py)
+implements the **three-timescale** substrate:
+1. **Evolution** (across lifetimes, pure Darwinian): co-evolves a compact birth
+   seed + `Graph.rule` (weight plasticity) + `Graph.dev_rule` (structural growth
+   and synaptic consolidation), all in the exact same 28 generic primitives.
+2. **Development** (within one continual lifetime): bit-exact (`0.00e+00`)
+   function-preserving residual growth (`residual_mlp`, `residual_shift`,
+   pure-bilinear `residual_couple`) plus critical-period synaptic consolidation
+   (`plasticity[k] *= sigmoid(-consolidate_logit)` on pre-existing weights while
+   newly grown branches enter at plasticity `1.0`), preserving 100% of surviving
+   weights and optimizer state.
+3. **Learning** (fast within-lifetime weight & working-memory updates).
+
+On true conflicting zero-replay `continual_verb_shift`, pure-atomic
+peer-subsystem co-evolution (`arch / rule / dev_rule`) cleared **3/3 strict
+causal passes** (`59.0%` vs `20.0%` `no_dev`, `25.0%` `random_growth`, `35.2%`
+Static, `23.8%` Control, `36.5%` 40k Continual Transformer), discovering
+coupled learning + loss-gated two-stage morphogenesis rules (`73.5%`, `S2
+98.4%`, `+11.9 pp` over PyTorch Adam).
 
 ## Risks
 
@@ -176,8 +222,18 @@ Active code lives in [substrate/](../substrate/):
 - [rules.py](../substrate/rules.py): 9 verified optimizer witnesses and
   standalone learning-rule evolution.
 - [world.py](../substrate/world.py) & [grounded.py](../substrate/grounded.py):
-  Milestone 5a grounded relational world, scripted teacher, leakage controls,
-  and tuned grounded vs. next-token baselines.
+  Milestone 5a/5b grounded comprehension, communicative production, 2-turn
+  interactive repair, bidirectional clarification, leakage controls, and tuned
+  grounded vs. next-token baselines.
+- [scaling.py](../substrate/scaling.py) & [external_bench.py](../substrate/external_bench.py):
+  12–16 object noisy 2-hop/2-turn scaling audit and neutral external MPS
+  benchmarks (MQAR, ListOps, 808k TinyShakespeare GPT, 1.04M CIFAR-10 ResNet).
+- [natural_world.py](../substrate/natural_world.py): Milestone 6-1 raw noisy
+  `24×24×3` RGB visual patches (`[16, 108]`) + raw character-level English
+  (`[48, 28]`) grounded world, witness, and tuned `ViTVLM` baselines.
+- [evodevo.py](../substrate/evodevo.py): Milestone 6-2 three-timescale Evo-Devo
+  engine (`Graph.dev_rule`, bit-exact function-preserving growth, critical-period
+  synaptic consolidation, continual worlds, and causal ablation suite).
 - [witnesses.py](../substrate/witnesses.py), [tasks.py](../substrate/tasks.py),
   [reachability.py](../substrate/reachability.py): hand-built architecture
   witnesses and synthetic rediscovery benchmarks.

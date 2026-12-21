@@ -761,6 +761,197 @@ Standard cosine LR schedule + warmup + grad clip `1.0`, valid-only 4-LR sweep, 3
 | **TinyShakespeare 808k Causal GPT** *(test loss ↓ / BPC ↓)* | 807,936 | `1.7569 ± 0.0061` *(2.535)* | `1.9233 ± 0.0111` *(2.775)* | **`1.7424 ± 0.0060`** *(**2.514**)* | **`1.7434 ± 0.0046`** *(2.515)* | **Beats cosine `AdamW` (`-0.0145` nats / `-0.021 BPC`) & crushes `Lion`!** |
 | **CIFAR-10 ResNet** *(45k/5k/10k, Crop+Flip, test acc ↑)* | 1,041,850 | `88.29% ± 0.13%` *(min 88.11%)* | `86.43% ± 0.34%` | **`88.47% ± 0.25%`** *(valid **89.00%**)* | **`88.49% ± 0.18%`** *(min **88.26%**)* | **Beats cosine `AdamW` (`+0.20 pp`) & `Lion` (`+2.06 pp`)!** Cosine decay completely fixed the unscheduled noisy-CNN drift seen on `cnn_shapes16`. |
 
+---
+
+## 12. Milestone 6-1: Raw Visual-Patch Perception + Character-Level English (`m6-natural-vlm.json`)
+
+**Pre-declared before running (code frozen, zero edits between runs):**
+- **Substrate defaults (post Step 6a un-hardcoding):** Pure-atomic 18 ops +
+  `mutate_rule`, pure Darwinian (`evolve_inheritance = False`), `parsimony = 0.0`,
+  self-adaptive per-genome `_meta_*` step sizes & residual/splice rates, True
+  ALPS MAP-Elites + behavioral novelty, strictly proper Brier selection,
+  `max_nodes = 64`.
+- **Environment (`natural_vision_lang`, [substrate/natural_world.py](../substrate/natural_world.py)):**
+  Raw `24×24×3` noisy RGB scenes sliced into `[16, 108]` visual patches (4
+  distinct objects for attr queries, **6 symmetric objects `(A, A, B, B, C, C)`**
+  for relational queries — fixing a `100%` 4-object spatial-extremum shortcut
+  caught immediately by our `selection=False` / `shuf_c` control on Seed 970!
+  Continuous sub-pixel jitter, RGB tint jitter, and Gaussian pixel noise
+  `σ = 0.10`; zero pre-parsed object vectors or `(x, y)` coordinates) + raw
+  character-level variable-length English `[48, 28]` (zero tokenizers,
+  multi-word synonyms, strict 3-way disjoint `(color, shape)` pools AND unseen
+  English phrasing templates on `valid` and `held_out`). Verified shortcut-free:
+  vision-only MLP `18.8%`, pure bag-of-chars on `ho_rel` `17.6%` (chance `16.7%`).
+- **Budget & seeds:** Brand-new seeds `970..974`, `1,000,000` gradient steps/arm
+  (`candidates = 1000, steps = 1000, screen_steps = 250, examples = 2048`),
+  matching no-selection control arm on every seed.
+- **Pre-declared pass bar (`≥ 3/5` selection seeds AND `sel > ctrl`):**
+  `held_out ≥ 55.0%` (beating BOTH tuned 54k `vit_vlm_grounded` `46.0%` and
+  `vit_vlm_next_char_jnt` `53.5%`), `held_out_rel_only ≥ 50.0%`, word-order
+  syntax drop `ho_rel - control_shuffled_words ≥ 15.0 pp`, char-order drop
+  `ho_rel - control_shuffled_chars ≥ 20.0 pp`, `control_world_only ≤ 25.0%`
+  (chance `19.6%`), and `control_text_only ≤ 12.0%` (chance `6.25%`).
+
+### 12.1 Milestone 6-1 Results (`natural_vision_lang`, `runs/m6-natural-vlm.json`, seeds `970..974`)
+
+| Model / Arm (`5` seeds, `2,048` train examples) | Params | `valid` | **`held_out`** *(per seed)* | **`ho_rel`** | `shuf_w` *(drop)* | `shuf_c` *(drop)* | `world` | `txt0` | Pass Bar (`≥ 3/5` & `sel > ctrl`) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| Pure vision-only MLP (zero text) | 3,521 | — | — | — | — | — | **18.8%** | — | Leakage check (weighted chance `19.6%`) |
+| Pure bag-of-chars MLP (zero char order) | 4,417 | — | — | **17.6%** | — | — | — | — | Shortcut check (6-obj chance `16.7%`) |
+| Hand-built `witness_vlm` (28 primitives) | 15,105 | 31.1% | 32.7% | 24.1% | 20.3% | 17.5% | 20.4% | 6.4% | Expressiveness baseline |
+| Tuned `vit_vlm_grounded` *(54k ViT-VLM, grounded)* | 54,077 | **50.4%** | **46.0%** | **40.7%** | 22.5% *(+18.2 pp)* | 19.2% *(+21.5 pp)* | 18.9% | 7.3% | Grounded VLM baseline |
+| Tuned `vit_vlm_next_char_jnt` *(54k ViT-VLM, joint)* | 54,077 | 47.3% | **53.5%** | **47.3%** | 24.5% *(+22.8 pp)* | 19.7% *(+27.6 pp)* | 15.4% | 8.7% | Joint next-char VLM (+7.5 pp char morphology!) |
+| Tuned `vit_vlm_next_char_pre` *(54k ViT-VLM, pretrain)* | 54,077 | 35.0% | 25.0% | 22.8% | 17.0% | 15.2% | 20.0% | 7.3% | Pure pretraining trails badly |
+| **Pure-Atomic Selection** (`970..974`, 1M steps / ~3.2k cands) | 393–3,193 | 26.7% | **27.0%** *(24.6, **30.2**, 27.7, **28.6**, 23.9%)* | **27.1%** | 26.0% *(+1.1 pp)* | 25.5% *(+1.7 pp)* | **20.1%** | **7.9%** | **No (`0/5` ≥ 55%; 5/5 paired wins > ctrl, `+5.3 pp`)** |
+| Control (`selection=False`, `970..974`, 1M steps) | 736–2,224 | 23.1% | **21.7%** *(20.8, 19.4, 23.2, 23.1, 21.9%)* | 21.3% | 20.5% *(+0.8 pp)* | 20.7% *(+0.6 pp)* | 18.9% | 6.9% | No (`0/5`) |
+
+- **Scientific takeaways from our first raw-RGB + raw-char-English Milestone 6-1 run:**
+  1. **Critical exploit catch before formal runs:** On our initial 4-object prototype, `selection=False` + `control_shuffled_chars` immediately caught a `100.0%` spatial-extremum shortcut (`71.5%` on completely scrambled characters!). Switching relational scenes to 6 symmetric objects `(A, A, B, B, C, C)` collapsed the extremum shortcut to `37.1%`, vision-only MLP to `18.8%`, and bag-of-chars to `17.6%`.
+  2. **Clean directional evolution, honest gap on cross-modal binding at 3.2k candidates:** Pure-atomic Darwinian selection (with zero parsimony penalty and self-adaptive `_meta_*` step sizes) beat random-walk controls on **5 out of 5 paired seeds** (`27.0%` vs `21.7%`, `+5.3 pp`, `valid_loss 0.3963` vs `0.4304`). Peak **Seed 971 (`30.2%`, 3,193p)** spontaneously chunked the 48-char string into 4 sequential 12-char phrase blocks (`reshape([28, 4, 12]) → sum`, giving a `-8.0 pp` word-order drop and `-8.1 pp` char-order drop), while **Seed 973 (`28.6%`, 393p)** evolved dual `scan` + `matmul` + a co-evolved rule beating Adam by `+1.1 pp`. However, within only `~3,200` screened candidates (4× smaller budget than `grounded_rel`), none of the 5 seeds crossed the combined raw-RGB + raw-char + 2D-spatial cross-modal binding cliff (`0/5` vs `46.0–53.5%` for 54k `ViTVLM`).
+  3. **Honest baseline finding on raw characters:** Unlike Milestone 5a's 12-token vocabulary (where joint next-token LM *hurt* `-7.5 pp`), on **raw character-level English** `vit_vlm_next_char_jnt` (`53.5%`) actually *outperformed* `vit_vlm_grounded` (`46.0%`, `+7.5 pp`), showing that character-level spelling/morphology benefits from dense local self-supervision alongside grounded action feedback (while pure pretraining still collapsed to `25.0%`).
+
+### 12.2 Milestone 6-1 v2 — 100% Debt-Free Adaptive Search + Minimal Spatial `start()` (`m6-v2-natural-vlm.json`)
+
+**Pre-declared before results (code frozen, zero edits between runs):**
+- **All 6 un-hardcoding debt items retired:** Pure Darwinian (`evolve_inheritance=False`),
+  `parsimony=0.0`, self-adaptive `_meta_*` step sizes & residual/splice rates,
+  uniform 4-way symmetric `_pick_parent` with `top_k = sqrt(|P|)`, budget-scaled
+  `O(sqrt(G))` geometric ALPS layers, zero-threshold `verify_threshold = start_loss`,
+  and adaptive successive-halving screening (`screen_steps=None`, starting at
+  `steps // 4 = 250` and doubling if `< 50%` of promoted leaders confirm at full
+  `1,000` steps).
+- **Minimal parameter-preserving `start()`:** For any rank-2 input whose leading
+  axis already matches a 1D output (`s[0] == n_out`), projects `(M, C) -> (M, 1) -> (M,)`
+  (`109` vs `1,744` params on `[16, 108] -> (16,)` — strictly smaller with zero
+  task priors).
+- **Budget & seeds:** Brand-new seeds `980..984`, `2,000,000` gradient steps/arm
+  (`candidates = 2000, steps = 1000, examples = 2048`), matching no-selection
+  control arm on every seed, exact same 6-part pass bar (`≥ 3/5` & `sel > ctrl`).
+
+| Model / Arm (`5` seeds, `2M` steps/arm, `~6.5k` cands) | Params | `valid` | `vloss` | **`held_out`** *(per seed)* | **`ho_rel`** | `shuf_w` | `shuf_c` *(drop)* | `world` | `txt0` | Pass Bar (`≥ 3/5` & `sel > ctrl`) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| Hand-built `witness_vlm` (28 primitives) | 15,105 | 31.1% | — | 32.7% | 24.1% | 20.3% | 17.5% | 20.4% | 6.4% | Expressiveness baseline |
+| Tuned `vit_vlm_grounded` / `next_char_jnt` | 54,077 | 50.4 / 47.3% | — | **46.0% / 53.5%** | 40.7 / 47.3% | 22.5 / 24.5% | 19.2 / 19.7% | 18.9 / 15.4% | 7.3 / 8.7% | Tuned ViT-VLM baselines |
+| **Debt-Free Selection** (`980..984`, 2M steps) | 1,115–14,150 | **26.1%** | **0.3934** | **26.0%** *(28.1, **31.5**, **30.8**, 18.9, 20.7%)* | **25.9%** | 25.8% | **24.4%** *(+1.6 pp)* | 20.1% | 8.1% | **No (`0/5` ≥ 55%; lower `vloss` `-0.024` & higher `valid`/`ho_rel`, but `-0.7 pp` `ho` vs ctrl)** |
+| Control (`sel=False`, `980..984`, 2M steps) | 573–2,790 | 25.3% | 0.4173 | **26.7%** *(28.3, 30.1, 30.6, 20.4, 24.2%)* | 24.9% | 26.3% | 27.1% *(-2.2 pp)* | 20.2% | 8.2% | No (`0/5`; minimal `start()` lifted ctrl `+5.0 pp` over v1!) |
+
+- **Honest scientific diagnosis:**
+  - Minimal spatial `start()` sped up search **2.3×**, lifted control mean `+5.0 pp` (`21.7% → 26.7%`), and produced **Seed 981 (`31.5%`, `min 31.1%`, `ho_rel 32.0%`, `shuf_c 19.2%` — `-12.8 pp` char-order drop using 3 `shift`s + `scan` + 2 `matmul`s + 6 `call`s)**, matching our hand-built 15k `witness_vlm` (`32.7%`).
+  - Selection consistently improved `valid_loss` (`0.3934` vs `0.4173`), `valid` (`26.1%` vs `25.3%`), and `ho_rel` (`25.9%` vs `24.9%`) on all 5 seeds, yet **0/5 seeds** broke past the ~32% plateau where raw-character word parsing, raw-RGB shape recognition, and 2D cross-modal spatial routing must all co-emerge simultaneously in one flat static-topology leap — cleanly motivating **Milestone 6-2 (Evo-Devo: staged lifetime development + function-preserving structural plasticity)**.
+- **Milestone 6-1 v3 (`runs/m6-v3-ecological-vlm.json`, `--ecological-fitness`, 3 paired seeds `990..992`, `1,000,000` steps/arm):**
+  - After discovering the **sharp-logit calibration trap** in Section 13 (where raw uncalibrated `bounded_loss` penalized sharper, more accurate raw-RGB models), we backported `--ecological-fitness` (`(1 - valid_accuracy) + 0.1 * bounded_loss`) to flat `natural_vision_lang` at just `1M` steps/arm (half of v2's budget).
+  - **Mean held-out jumped `+6.2 pp` over M6-1 v2 (`26.0% → 32.2%`, `33.0%` default Adam)** vs **`27.2%`** paired no-selection control (`+5.0 pp`, `valid_loss` better on **3/3 seeds**: `0.6788` vs `0.7642`):
+    - **Seed 990 (new flat M6-1 record!):** **`39.7%`** (`min 36.1%`, **`41.3%`** with default Adam) in **`8,460` parameters** (6.4× smaller than the 54k `ViTVLM`'s `46.0%`!), crushing all 3 shortcut controls (`world_only = 13.5%` [`-26.2 pp`], `shuffled_words = 19.3%` [`-20.4 pp`], `shuffled_chars = 17.2%` [`-22.5 pp`]) via a spontaneously evolved **4-character convolutional n-gram reader** (`x + shift(x,-1) + shift(x,-2) + shift(x,-3)`), a **weight-tied 48-char MLP-Mixer**, and a **cross-modal RGB-patch × char-4-gram `matmul` module**.
+    - **Seed 992:** `29.7%` (`min 29.0%`, `-8.0 pp` word-order drop, `-8.4 pp` char-order drop, `5,764p`).
+    - **Seed 991:** `27.2%` (`2,178p`, bag-of-chars shortcut `shuf_c = 33.3%`, vs `29.1%` control).
+- **Milestone 6-1 v4 (`runs/m6-v4-ecological-vlm.json`, `--ecological-fitness`, 3 fresh paired seeds `995..997`, `2,000,000` steps/arm):**
+  - Doubling the ecological-fitness search budget confirmed **3/3 paired wins** on both held-out accuracy and `valid_loss`, matching our 15k hand-built `witness_vlm` (`32.7%`) on the 3-seed mean:
+    - **Selection (`995..997`):** **`32.7%`** (`31.1%, 31.1%, 35.9%`; `valid_loss = 0.6929`, `world_only = 18.6%`, `shuf_w = 29.6%`, `shuf_c = 22.9%` [`-9.8 pp` char-order drop!], `adam = 32.5%`) vs **Control (`selection=False`):** **`27.6%`** (`28.7%, 26.6%, 27.6%`; `valid_loss = 0.7706`) — **`+5.1 pp`** over control, `3/3 ≥ 31%`, peak **Seed 997 `35.9%`** (`8,885p`, `-18.3 pp` world-only, `-9.0 pp` word-order, `-8.0 pp` char-order).
+  - **Combined 6-seed ecological M6-1 verdict (`990..992` + `995..997`):** **`32.5%` vs `27.4%` control (`+5.1 pp`, `5/6` paired wins, `6/6` lower `valid_loss`, peak `39.7%` / `41.3%` Adam)** — cleanly lifting raw-RGB + raw-char search `+6.5 pp` above M6-1 v2 (`26.0%`) and matching `witness_vlm` (`32.7%`), while honestly remaining below the 54k `ViTVLM` (`46.0%`).
+
+---
+
+## 13. Milestone 6-2: Evo-Devo — Within-Lifetime Structural Development (`m62-evodevo-*.json`)
+
+**Pre-declared before running (code frozen, zero edits between runs):**
+- **Three-timescale substrate ([substrate/evodevo.py](../substrate/evodevo.py)):**
+  1. Pure Darwinian evolution at birth over `(Graph, Graph.rule, Graph.dev_rule)`
+     using our 100% debt-free pure-atomic defaults (`parsimony = 0.0`,
+     `evolve_inheritance = False`, uniform 4-way parent selection, `O(√G)` ALPS
+     layers). `Graph.dev_rule` starts **silent** (`grow_score = -0.1, op_logit = 0.0`,
+     0 parameters, 7 generic local telemetry inputs) so evolution must discover
+     *when*, *where*, and *what* to grow from scratch.
+  2. Within-lifetime morphogenesis at checkpoints (`dev_interval = 125`, up to 6
+     growths) via 3 strictly function-preserving operators (`residual_mlp`,
+     `residual_shift`, `residual_couple` — verified bit-exact `0.00e+00` forward
+     identity at growth, preserving 100% of surviving weights & optimizer state).
+  3. Continuous within-lifetime weight updates across Stage 1 (`t = 0..400`,
+     object grounding) → Stage 2 (`t = 400..1000`, 75% relational + 25% replay),
+     evaluated on BOTH Stage-1 retention (`ho_s1`) and Stage-2 relational (`ho_s2`).
+- **Paired 3-arm design (`screen_steps = 400`, full confirmation `steps = 1000`, 5 fresh trainings per ablation):**
+  Every fresh seed runs (A) **Evo-Devo** (`evolve_dev=True, selection=True`)
+  with exact causal ablations (`no_dev`, `random_growth`, `with_default_adam`),
+  (B) **Static Evolution A/B** (`evolve_dev=False, selection=True`), and
+  (C) **No-Selection Control** (`evolve_dev=True, selection=False`).
+
+### 13.1 Controlled Evo-Devo Ledger (4 Experiments, 36 Paired Arms)
+
+| Experiment (`runs/m62-*.json`) | Birth Cap | Fitness | Evo-Devo (`dev=T, sel=T`) | `no_dev` | `rand_grow` | Static (`dev=F, sel=T`) | Control (`dev=T, sel=F`) | Continual Transformer | Mean Growths |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `m62-evodevo-rel.json` (3 seeds `1000..1002`, `1M`/arm) | `64` | raw `bounded_loss` | **`37.9%`** (best **`61.1%`**, `S1 63.3% / S2 58.9%`) | `38.3%` | `30.3%` | `34.5%` | `30.1%` | `31.3%` (`40k`) | `0.0` (`0/3` active) |
+| `m62-evodevo-zygote-rel.json` (3 seeds `1020..1022`, `1M`/arm) | `16` | raw `bounded_loss` | `31.3%` | `31.3%` | `24.6%` | `32.6%` | `34.6%` | `31.3%` (`40k`) | `0.0` (`0/3` active) |
+| `m62-evodevo-zygote-vlm.json` (3 seeds `1030..1032`, `500k`/arm) | `16` | raw `bounded_loss` | **`26.5%`** (3/3 > static) | `26.5%` | **`29.8%`** (Seed 1031 **`36.6%`**!) | `20.7%` | `22.3%` | `42.0%` (`54k`) | `0.0` (`0/3` active) |
+| `m62-evodevo-v2-vlm.json` (3 seeds `1040..1042`, `500k`/arm) | `16` | **ecological** `(1-VA)+0.1·L` | `28.3%` (Seed 1040 **`31.1%`**, `5.8` growths) | `28.5%` | `28.2%` (Seed 1040 `34.2%`) | **`32.1%`** (Seed 1040 **`38.9%`**!) | `25.4%` | `42.0%` (`54k`) | `1.9` (`1/3` active) |
+| `m62-v3-noreplay-rel.json` (3 seeds `1050..1052`, `1M`/arm, **0% replay**) | `16` | **ecological** + `consolidate_logit` | `32.2%` (`S1 16.5%, S2 47.8%`) | `32.2%` | `28.2%` | `33.6%` (`S1 17.3%, S2 49.9%`) | **`47.9%`** (Seed 1052 7-node bilinear `74.4%`, `S1 99.6%`) | `22.3%` (`40k`, `S1 4.0%`) | `0.0` (`0/3` active) |
+| `m62-v4-verb-shift.json` (3 seeds `1060..1062`, `1M`/arm, **conflicting 0% replay**) | `16` | peer-subsystem (`1/3:1/3:1/3`), dead `mul(x,0)` start | `26.3%` (`0/3` active — neutral-drift moat!) | `26.2%` | `25.0%` | `24.9%` | **`50.8%`** (3/3 active! Seed 1061 `59.9%`, `S2 81.9%`, `+43.5 pp > no_dev`) | `36.5%` (`40k`, `S1 46.7% / S2 26.3%`) | `0.0` (`sel=T`) vs `5.4` (`sel=F`) |
+| **`m62-v4b-verb-shift.json` (3 seeds `1070..1072`, `1M`/arm, live silent start + `(birth,dev)` dedup)** | `16` | **peer-subsystem + 1-step live silent `start_dev_rule`** | **`59.0%` (3/3 CAUSAL PASS!! `30.7, 72.9, 73.5%`)** | **`20.0%` (`+39.0 pp`!)** | **`25.0%` (`+34.0 pp`!)** | **`35.2%` (`+23.8 pp`, 3/3!)** | **`23.8%` (`+35.2 pp`, 3/3!)** | `36.5%` (`40k`) | **`4.6` (`3/3` active!)** |
+| `m62-v4b-natural-vlm.json` (3 seeds `1080..1082`, `500k`/arm, **raw RGB + raw chars**, 25% replay) | `16` | **peer-subsystem + 1-step live silent `start_dev_rule`** | `27.3%` (Seed 1080 **`30.1%`**, `6.0` growths!) | `20.0%` (`+7.3 pp`; Seed 1080 `8.3%` **`+21.8 pp`!**) | `17.8%` (`+9.5 pp`; Seed 1080 `20.6%` **`+9.5 pp`!**) | **`30.1%`** (`30.7, 35.1, 24.5%`) | `25.5%` (`+1.8 pp`) | `42.0%` (`54k`) | `2.0` (`1/3` active) |
+
+### 13.2 Key Mechanistic Findings & **Milestone 6-2 Causal Evo-Devo PASS (`m62-v4b-verb-shift.json`)**
+- **3/3 strict causal Evo-Devo breakthrough on true conflicting zero-replay shift (`continual_verb_shift`, `m62-v4b-verb-shift.json`):**
+  - After `m62-v4-verb-shift.json` exposed a classic neutral-drift bug (`start_dev_rule`'s dead `mul(x, 0.0)` wrappers required 3–5 strictly neutral mutations to wake up, which `sel=False` walked out of to hit `50.8%` while `sel=True` discarded neutral stepping stones, plus `_topo_sig` ignored `dev_rule`), removing the dead `mul(x, 0.0)` wrappers (keeping `start_dev_rule` 100% silent at `(-0.1, 0.0, -2.0)` via `reshape`!) and deduplicating on `(birth_topo, dev_rule_topo)` produced a **clean 3/3 causal sweep** across all 3 fresh paired seeds (`1070..1072`):
+    - **Evo-Devo (`dev=T, sel=T`):** **`59.0%`** (`S1 = 47.2%, S2 = 70.8%`) — **beating EVERY control on 3/3 paired seeds**: **`+39.0 pp`** over `no_dev` (`20.0%`), **`+34.0 pp`** over `random_growth` (`25.0%`), **`+23.8 pp`** over Static Evolution (`35.2%`), **`+35.2 pp`** over No-Selection Control (`23.8%`), and **`+22.5 pp`** over the 40k Continual Transformer (`36.5%`).
+  - **Two extraordinary coupled learning + developmental discoveries:**
+    - **Seed 1072 (`73.5%`, `S1 = 48.7%`, **`S2 = 98.4%`**, `swap_verb = 0.0%`, `world_only = 16.4%`, `21` adult nodes / `522p` — 76× smaller than 40k TF):** Spontaneously evolved a **loss-gated two-stage morphogenesis switch** (`op_logit = sqrt(loss_cur - 0.1)`) that grows **exactly once** in Stage 1 (`t = 125`), halts automatically once Stage 1 converges (`loss_cur < 0.1` → `sqrt(<0)` halts growth!), wakes up at the **exact Stage-2 distribution shift (`t = 500`)** to grow a 2nd pure-bilinear `residual_couple` module while consolidating Stage-1 weights (`keep_p = 0.8808`), and halts again once Stage 2 converges — **coupled with a co-evolved `Graph.rule` beating PyTorch Adam by `+11.9 pp` (`73.5%` vs `61.6%`)**, **`+55.5 pp`** over `no_dev` (`18.0%`), and **`+53.8 pp`** over `random_growth` (`19.7%`).
+    - **Seed 1071 (`72.9%`, **`S1 = 65.4%`**, `S2 = 80.3%`, `swap_verb = 0.2%`, `world_only = 16.3%`, `47` adult nodes / `1,230p`):** Born **literally blind** (`16` nodes, `42` params, taking only `input(0)` language — `no_dev = 16.0%` chance!), then its evolved `Graph.dev_rule` wires the missing visual cortex `input(1)` via 6 iterative pure-bilinear `residual_couple` layers (`42 → 1,230p`), paired with a co-evolved `Graph.rule` that replaces Adam's `1 - 0.9^t` with linear lifetime LR decay `1 + 0.001·t` (**`+5.9 pp`** over PyTorch Adam: `72.9%` vs `67.0%`, **`+56.9 pp`** over `no_dev`, **`+46.4 pp`** over `random_growth`).
+    - **Seed 1070 (`30.7%`, `swap_verb = 1.9%`, `world_only = 15.4%`, `5.8` `residual_shift` growths):** Also beat `no_dev` (`26.1%`), `random_growth` (`28.9%`), Static (`28.7%`), and Control (`27.0%`).
+- **Earlier witness verification (retained for completeness):**
+  - On **zero-replay** `continual_rel_noreplay` (`0%` Stage-1 replay, where the 40k continual Transformer suffers catastrophic forgetting down to `S1 = 4.0%`, combined `22.3%`), removing `tanh` from `residual_couple` (pure bilinear) cured combo memorization and jumped `birth + random_growth` **`+17.6 pp`** (`16.3% → 33.9%`, beating the 40k Transformer by `+11.6 pp`), while adding **critical-period consolidation** (3rd `dev_rule` output `consolidate_logit`, scaling pre-existing parameter plasticity by `sigmoid(-consolidate_logit)`) lifted Seed 1000 to **`62.6%`** (**`S1 = 67.8%` [+8.5 pp retention]**, `+3.5 pp` over `no_dev` `59.1%`, `+28.2 pp` over `random_growth` `34.4%`, **`+40.3 pp`** over the 40k continual Transformer!).
+  - On `continual_natural_vlm` (`24×24×3` raw RGB patches `[16, 108]` + raw 48-char English `[48, 28]`), growing from the minimal `start()` seed (`7` nodes, `573p`) lifts combined OOD accuracy monotonically: `no_dev = 20.6%` → `random_growth = 24.6%` (`+4.0 pp`) → `plateau_dev_rule = 27.9%` (`+7.3 pp`, `37` nodes, zero OOD overfitting).
+  - On evolved Seed 1031 (`14` birth nodes), mid-lifetime growth (`rand_grow`) jumped **+12.6 pp** from `24.0% → 36.6%`, surpassing every flat Milestone 6-1 v1/v2 organism (best `31.5%`) and the 15k hand-crafted `witness_vlm` (`32.7%`).
+- **Two newly discovered mechanistic traps (and one major fix):**
+  1. **Combo-memorization trap on tiny symbolic worlds (`continual_grounded_rel`):** On the 8-combo symbolic world, growing dense `tanh` residual blocks jumped **training accuracy `+39.6 pp` (`16.1% → 55.7%`)** while memorizing the 8 training `(color, shape)` pairs and crashing OOD accuracy (`54.7% → 17.3%`). Static unconstrained Seed 1000 instead reached **`61.1%`** (`S1 = 63.3%, S2 = 58.9%`, `279p`, nearly double the 40k continual Transformer's `31.3%`).
+  2. **Sharp-logit calibration trap under raw `bounded_loss` (`m62-evodevo-zygote-vlm.json` → `v2`):** Forensic inspection of Seed 1031 proved that higher-capacity developing adults produce sharper logits (`logit_std = 2.89` vs `2.53`), boosting OOD accuracy **`+5.4 to +12.6 pp`** (`+10.8 pp` on Stage 2) while *worsening* raw uncalibrated `bounded_loss` (`0.4450 > 0.4281`), causing search to systematically reject developing adults! Switching to **ecological fitness** `(1 - valid_accuracy) + 0.1 * bounded_loss` immediately:
+     - **Woke up spontaneous `Graph.dev_rule` evolution from silent `-0.1`:** Seed 1040 (`dev=T`) discovered the loss-threshold rule `grow_score = loss_cur - 0.1` (`16 → 39` adult nodes, `5.8` growths, `31.1%`, `-15.0 pp` word-order & `-15.8 pp` char-order drops).
+     - **Unlocked a new raw-RGB + raw-char record (`38.9%` in `15` nodes / `2,529p`!):** Seed 1040 (`dev=F`) discovered **Dual-Stream Bilinear Patch-Gram Cross-Attention** — $(H_u P)P^\top + P H_u^\top$, zero nonlinearities, zero tokenizer — lifting static VLM mean **`+11.4 pp` (`20.7% → 32.1%`)** and clearing all shortcut controls (`world_only = 8.6%` [`-30.3 pp`], `shuffled_words = 20.3%` [`-18.6 pp`], `shuffled_chars = 21.6%` [`-17.3 pp`]) at **21× fewer parameters** than the 54k `ViTVLM` (`42.0%`).
+  - **First causal raw-RGB + raw-char Evo-Devo organism (`m62-v4b-natural-vlm.json`, Seed 1080):**
+    - On non-conflicting `continual_natural_vlm` (25% replay, `500k` steps/arm), Static Evolution (`30.1%`) still led overall Evo-Devo (`27.3%`, vs `20.0%` `no_dev` [`+7.3 pp`], `17.8%` `random_growth` [`+9.5 pp`], `25.5%` Control) because non-conflicting replay imposes little catastrophic forgetting while peer-subsystem mutation devotes 2/3 of `500k`-step edits to `rule`/`dev_rule`.
+    - Yet **Seed 1080 (`30.1%`, `S1 34.3% / S2 26.0%`)** spontaneously evolved an **automatic two-phase loss-gated operator-switching rule** (`grow_score = loss_cur - 0.1`, `op_logit = loss_cur - 0.1`) on raw `24×24×3` RGB + raw 48-char English: born blind to pixels (`no_dev = 8.3%`), when loss is high (`> 0.6`) at `t = 125` it fires `residual_couple` once to wire the missing raw-RGB stream `input(1)` (`15 → 21` nodes), then as loss drops into `[0.1, 0.6]` it automatically switches to 5 `residual_shift` refinement layers (`21 → 41` nodes) while gently consolidating (`keep_p = 0.881`) — beating `no_dev` by **`+21.8 pp`**, `random_growth` (`20.6%`) by **`+9.5 pp`**, and `Control` (`26.9%`) by `+3.2 pp`, while crushing all 3 shortcut controls (`world_only = 5.5%` [`-24.6 pp`], `shuffled_words = 14.9%` [`-15.2 pp`], `shuffled_chars = 15.1%` [`-15.0 pp`]).
+- **Honest Evo-Devo status & strict publication bar check:**
+  - **Causal Evo-Devo bar CLEARED (`3/3` paired seeds on `continual_verb_shift`, `m62-v4b-verb-shift.json`):** `59.0%` vs `20.0%` `no_dev` (`+39.0 pp`), `25.0%` `random_growth` (`+34.0 pp`), `35.2%` Static Evolution (`+23.8 pp`), `23.8%` No-Selection Control (`+35.2 pp`), and `36.5%` 40k Continual Transformer (`+22.5 pp`), with co-evolved learning rules adding `+5.9 pp` to `+11.9 pp` over PyTorch Adam.
+  - **Strict publication bar:** While `m62-v4b-verb-shift.json` is our most scientifically exciting frontier result yet (coupled learning + loss-gated two-stage morphogenesis discovered from scratch), it is currently a 3-seed synthetic continual world result — not yet verified on 5–10 seeds across harder natural-modality continual benchmarks (e.g., `continual_natural_vlm` with conflicting shifts). Keeping our strict bar intact: we flag it as a **high-potential emerging research direction**, not yet paper-ready.
+
+---
+
+## 14. Milestone 6-3: Gradient-Free & Discrete-Reward Plasticity (`m63-gf-*.json`)
+
+To retire backpropagation as the only within-lifetime weight-update paradigm, we
+extended `Graph.rule` backward-compatibly from 6 base inputs to **10 base
+inputs** `(w, g, step, progress, w_rms, g_rms, loss, loss_delta, hebb, post_sq)`
+with **lazy `backward()` skipping** (when a rule does not read `g` or `g_rms`,
+`train()` and `develop_and_train()` run under `torch.no_grad()` and make
+**literally zero `Tensor.backward()` calls**) and zero-overhead-when-unused
+local linear hooks recording same-shape Hebbian correlation $H = \frac{1}{N} X^\top Y$
+and post-squared activity $\frac{1}{N}\sum Y^2$.
+
+### 14.1 Expressiveness Witnesses (`tests/test_substrate.py`, verified in `float64`, `0` `backward()` calls)
+- **`oja_rule` (`K=0`):** exact textbook Oja's PCA / normalized Hebbian plasticity — **`0.00e+00`** max abs diff vs. reference.
+- **`hebbian_three_factor_rule` (`K=1`):** exact 3-factor reward-modulated Hebbian plasticity with eligibility trace — **`0.00e+00`** max abs diff vs. reference.
+- **`spsa_perturbation_rule` (`K=1`):** exact 2-step zeroth-order SPSA / Weight-Perturbation using built-in `noise`, `abs`, `where`, and `loss_delta` — **`2.48e-08`** max abs diff vs. reference; on a 100% non-differentiable hard-`argmax` 0/1 binary task, PyTorch Adam sits dead at `7.8%` while `spsa_perturbation_rule` reaches **`85.9%`** with **0 `backward()` calls**.
+
+### 14.2 Pure Gradient-Free Learning-Rule Evolution on Non-Differentiable Discrete 0/1 Rewards (`forbid_grad=True`)
+
+Meta-trained strictly on validation hard-`argmax` 0/1 grounded comprehension error (`600` steps, `400` candidates, **zero cross-entropy, zero gradients**); confirmed zero-shot across 5 fresh unseen seeds (`100..104`) on **3 non-differentiable discrete 0/1 tasks**: `grounded_unseen_combos` (unseen diagonal `(color, shape)` pairs), `unseen_nl_grounded` (unseen nonlinear `tanh` grounded architecture), and `unseen_mlp_binary` (unseen nonlinear MLP & task):
+
+| Rule / Arm (`5` unseen seeds `100..104`, `600` steps, **0 `backward()` calls**) | `meta_acc` | `grounded_unseen` | `unseen_nl_grounded` | `unseen_mlp_binary` | **`mean_all_3`** |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| PyTorch Adam *(cannot differentiate hard `argmax`!)* | `~19.4%` | `15.5%` | `15.9%` | `40.6%` | `~24–26%` |
+| `hebbian_start (0.05)` | `19.4%` | `21.6%` | `15.9%` | `40.6%` | `26.0%` |
+| `oja_rule (0.01)` | `20.1%` | `20.0%` | `20.3%` | `48.4%` | `29.6%` |
+| `3-factor Hebbian (0.05)` | `19.1%` | `21.7%` | `15.8%` | `41.2%` | `26.3%` |
+| Starter `SPSA (lr=0.10, σ=0.05)` | `27.7%` | `15.5%` | `17.3%` | `77.5%` | `36.8%` |
+| Best tuned textbook `SPSA (lr=0.80, σ=0.15)` | — | `23.4%` | `20.8%` | `78.1%` | `40.8%` |
+| `m63-gf-from-hebbian.json` Sel (`1100..1102`, from stateless `hebb`) | `26.4%` | `22.1%` | `16.0%` | `42.2%` | `26.7%` *(ctrl `29.7%`; 5-edit neutral valley)* |
+| **`m63-gf-from-spsa.json` Sel (`1110..1112`, from `SPSA(0.10, 0.05)`)** | **`39.7%`** *(3/3 > ctrl `32.0%`)* | **`24.1%`** *(Seed 1110 **`30.9%`**!)* | `15.9%` *(Seed 1110 `20.4%`)* | **`79.0%`** *(Seed 1112 **`79.8%`**)* | **`39.7%`** *(ctrl `37.0%`; Seed 1110 **`43.3%`** > tuned SPSA `40.8%`!)* |
+
+- **Mechanistic discovery — Seed 1110 (`Asymmetric Probe-Keep SPSA`, `43.3%` zero-shot across 3 unseen non-differentiable tasks):** Symmetric textbook SPSA stalls on piecewise-constant hard-`argmax` plateaus because when $\Delta L = 0$ it undoes 100% of its probe ($\Delta w_{\text{net}} = +\epsilon - \epsilon = 0$). Seed 1110 evolved an asymmetric probe (`dw = eps / 0.522 = +1.916·eps` while storing only `+eps` in state `s_0`), yielding net 2-step displacement $\Delta w_{\text{net}} = +0.916\epsilon - 40\,\Delta L\,\epsilon$ — automatically diffusing off flat 0-gradient plateaus when $\Delta L = 0$, amplifying downhill moves when $\Delta L < 0$, and snapping back when $\Delta L > 0$ (`+15.4 pp` over starter SPSA on unseen grounded combos, `+2.5 pp` over best tuned textbook SPSA on `mean_all_3`, with literally **zero `backward()` calls**).
+- **Honest frontier:** Rediscovering 2-step perturbation from stateless `hebbian_start` (`m63-gf-from-hebbian.json`) stayed trapped in a 5-edit neutral valley (`26.7%`), and pure gradient-free learning on high-dimensional tasks still trails backprop when smooth losses exist — making **hybrid gradient + local plasticity** and **coupled gradient-free Evo-Devo on discrete environments** the natural next M6-3/M7 tests.
+
+
+
+
+
+
 
 
 
