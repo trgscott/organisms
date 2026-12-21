@@ -1241,6 +1241,7 @@ class SubstrateTests(unittest.TestCase):
         self.assertTrue(math.isfinite(eco_run["winner"]["valid_loss"]))
 
     def test_milestone63_gradient_free_witnesses_zero_backward_and_discrete_reward(self):
+        import math
         from substrate.rules import (
             hebbian_start_rule, hebbian_three_factor_rule, oja_rule, rollout_check,
             spsa_perturbation_rule,
@@ -1339,6 +1340,44 @@ class SubstrateTests(unittest.TestCase):
         gf_run = search_rules_discrete_gf(0, start_gf="spsa", candidates=10, selection=True,
                                           batch=5, workers=1, steps=20, verify_trainings=1, finalists=2)
         self.assertFalse(_rule_input_flags(decode(gf_run["winner_genome"]))["use_grad"])
+
+        # 5. Unified zero-backprop Evo-Devo (0 backward() calls across growth + discrete 0/1 training)
+        #    and ContinualResNet bit-exact zero-init branch growth + ZeroMemSignSGD smoke check.
+        from substrate.evodevo import _get_data, _init_evodevo_rule, _make_stages, develop_and_train, plateau_dev_rule
+        from substrate.continual_bench import ContinualResNet, ZeroMemSignSGD
+
+        orig_backward2 = torch.Tensor.backward
+        bwd2 = [0]
+        def _cnt2(self_t, *a, **kw):
+            bwd2[0] += 1
+            return orig_backward2(self_t, *a, **kw)
+        torch.Tensor.backward = _cnt2
+        try:
+            d_vs = _get_data("continual_verb_shift", 0, 64)
+            g_zb = start(d_vs["input_shapes"], d_vs["n_out"])
+            g_zb.rule = _init_evodevo_rule("spsa")
+            g_zb.dev_rule = plateau_dev_rule()
+            ad, _, glog, tl = develop_and_train(g_zb, _make_stages(d_vs, 20), seed=0, dev_interval=10,
+                                                force_dev_mode="rule", discrete_reward=True, full_batch=True)
+            self.assertTrue(math.isfinite(tl))
+            self.assertGreater(len(glog), 0)
+            self.assertEqual(bwd2[0], 0)
+        finally:
+            torch.Tensor.backward = orig_backward2
+
+        net = ContinualResNet(width=8, n_branches_init=1, branch_mid=8, num_classes=10)
+        net.eval()
+        xb = torch.randn(2, 3, 32, 32, generator=torch.Generator().manual_seed(0))
+        with torch.no_grad():
+            y_before = net(xb)
+            net.grow_branch(torch.device("cpu"))
+            y_after = net(xb)
+        torch.testing.assert_close(y_after, y_before, atol=1e-6, rtol=1e-6)
+        opt_zm = ZeroMemSignSGD(net.parameters(), lr=1e-3)
+        net.train()
+        net(xb).sum().backward()
+        opt_zm.step()
+        self.assertEqual(opt_zm.step_count, 1)
 
 
 if __name__ == "__main__":

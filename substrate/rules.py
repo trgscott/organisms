@@ -37,9 +37,9 @@ from substrate.graph import (
 )
 
 
-def sgd_rule(lr: float = 1e-2) -> Graph:
+def sgd_rule(lr: float = 1e-2, *, n_base: int = RULE_BASE_INPUTS) -> Graph:
     """Stateless (K=0) vanilla gradient descent: dw = -lr * g."""
-    b = Builder(*rule_shapes(0)[0])
+    b = Builder(*rule_shapes(0, n_base=n_base)[0])
     dw = b.add("mul", b.const(-lr), b.input(1))
     return b.graph(dw)
 
@@ -357,7 +357,7 @@ def evaluate_rule(job) -> dict:
 def search_rules(seed: int, *, candidates: int = 800, selection: bool = True, batch: int = 20,
                  workers: int = 8, steps: int = 250, verify_trainings: int = 5,
                  finalists: int = 8, policy: str = "genome",
-                 parsimony: float = 0.002) -> dict:
+                 parsimony: float = 0.0) -> dict:
     """Evolve a variable-state learning-rule Graph starting from stateless `sgd_rule(1e-2)`.
 
     Meta-trained strictly on `pattern_task` validation loss across `convolution` and
@@ -450,14 +450,14 @@ def search_rules(seed: int, *, candidates: int = 800, selection: bool = True, ba
 
     finalist_ids: list[int] = []
     try:
-        start_rule = sgd_rule(1e-2)
+        start_rule = sgd_rule(1e-2, n_base=RULE_BASE_INPUTS_EXT)
         if policy == "genome":
             start_rule = Graph(start_rule.input_shapes, start_rule.nodes, start_rule.outputs,
                                start_rule.params, start_rule.bodies,
                                op_weights=default_op_weights(op_names))
         eval_batch([(start_rule, None, None, "start")], [])
         start_loss = records[0]["valid_loss"]
-        verify_threshold = 0.65 * start_loss
+        verify_threshold = start_loss
         reserve = finalists * (verify_trainings - 1) if use_verification else 0
         while evals_used + reserve < candidates:
             remaining = candidates - reserve - evals_used
@@ -487,12 +487,13 @@ def search_rules(seed: int, *, candidates: int = 800, selection: bool = True, ba
             has_signal = selection and best_loss < verify_threshold
             b_weights = bandit_weights() if (policy == "bandit" and has_signal) else None
             ids = list(archive.values())
-            top_ids = sorted(ids, key=score_of)[:min(8, len(ids))]
+            elite_k = max(2, int(round(math.sqrt(len(ids)))))
+            top_ids = sorted(ids, key=score_of)[:min(elite_k, len(ids))]
 
             while len(children) < max(0, new_slots):
                 second_parent, result = None, None
                 if selection:
-                    parent = rng.choice(ids) if rng.random() < 0.6 else rng.choice(top_ids)
+                    parent = rng.choice(ids) if rng.random() < 0.5 else rng.choice(top_ids)
                 else:
                     parent = rng.randrange(len(records))
                 p_graph = graphs[parent]
@@ -502,7 +503,7 @@ def search_rules(seed: int, *, candidates: int = 800, selection: bool = True, ba
                 else:
                     c_prob = 0.20 if has_signal else 0.0
                 if has_signal and c_prob > 0 and len(ids) >= 2 and rng.random() < c_prob:
-                    other = rng.choice(ids) if rng.random() < 0.6 else rng.choice(top_ids)
+                    other = rng.choice(ids) if rng.random() < 0.5 else rng.choice(top_ids)
                     if other == parent:
                         other = rng.choice([i for i in ids if i != parent])
                     result = crossover_rule(rng, p_graph, graphs[other],

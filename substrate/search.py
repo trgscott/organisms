@@ -16,7 +16,9 @@ import random
 
 import torch
 
-from substrate.graph import Body, Builder, Graph, Node, check, decode, encode, resolve, trace_shapes
+from substrate.graph import (
+    RULE_BASE_INPUTS_EXT, Body, Builder, Graph, Node, check, decode, encode, resolve, trace_shapes,
+)
 from substrate.mutation import (
     crossover, default_op_weights, mutate, policy_names,
 )
@@ -546,7 +548,9 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
         else:
             init_graph = start(int(train_x.shape[1]), n_out)
     if evolve_rule:
-        init_graph.rule = sgd_rule(1e-2) if start_rule == "sgd" else adam_rule(1e-2)
+        init_graph.rule = (sgd_rule(1e-2, n_base=RULE_BASE_INPUTS_EXT)
+                           if start_rule == "sgd"
+                           else adam_rule(1e-2, n_base=RULE_BASE_INPUTS_EXT))
 
     state_io = env.get("state_io") if env is not None else None
     op_names = policy_names(allow_compound=allow_compound, evolve_rule=evolve_rule,

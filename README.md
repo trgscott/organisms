@@ -123,7 +123,11 @@ Active development lives in [substrate/](substrate/):
   `SPSA` verified with **0 `backward()` calls**), evolving **Asymmetric
   Probe-Keep SPSA** (`43.3%` vs `40.8%` tuned textbook SPSA across 3 unseen
   non-differentiable hard-`argmax` discrete-reward tasks where PyTorch Adam is
-  dead at chance).
+  dead at chance). On a **neutral 0%-replay Split-CIFAR-10 audit**
+  ([continual_bench.py](substrate/continual_bench.py), `464k` matched final
+  params on MPS), Evo-Devo growth + `keep_p` won **#1 (`76.1%`, fastest)** over
+  `Online-EWC` (`73.4%`), `AdamW` (`71.8%`), and static `keep_p` (`67.4%`),
+  while Seed 1122's `ZeroMemSignSGD + keep_p` cut forgetting **3.7×** (`+5.8%`).
 
 Explore the full documentation:
 

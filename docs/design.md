@@ -178,10 +178,10 @@ the system is completely prior-free:
 | Remaining subtle prior | Location | Honest nature & future un-hardcoding path |
 |---|---|---|
 | `adam_rule(1e-2)` starter in architecture & Evo-Devo search | [search.py](../substrate/search.py), [evodevo.py](../substrate/evodevo.py) | Supplies a strong starting optimizer instead of starting at `sgd_rule` or `hebbian_start_rule` (though `rules.py` shows Adam-class optimizers are reachable from SGD) |
-| Deterministic missing-input preference & 5-node residual contraction in `atomic_couple` | [evodevo.py](../substrate/evodevo.py) | Prefers wiring an absent input stream first when `atomic_couple` fires, and bundles `linear -> permute -> matmul -> linear` inside one developmental step; future `dev_rule` could choose the source edge directly |
+| ~~Deterministic missing-input preference in `atomic_couple`~~ & 5-node residual contraction | [evodevo.py](../substrate/evodevo.py) | **Missing-input preference retired in M6-2c:** `atomic_couple` now samples uniformly across absent inputs and existing nodes (quantifying the prior's exact ~15–20 pp search-reliability boost while still reaching `66.6%` / `+48.8 pp > no_dev` unbiased); decomposing the 5-node contraction so `dev_rule` selects the source edge directly remains open |
 | Fixed developmental cadence (`dev_interval = steps // 8`, `max_growths = 6`), `op_logit` bins, & `sigmoid(-c)` plasticity floor `0.01` | [evodevo.py](../substrate/evodevo.py) | Fixed checkpoint spacing and consolidation mapping; eventually `dev_rule` can output continuous step-interval / per-edge plasticity directly |
 | Fixed `batch = 64`, Xavier init on `linear`, & `early_stop` (`0.99/0.97 * chance`) | [graph.py](../substrate/graph.py), [training.py](../substrate/training.py) | Convenient training defaults; `Param.std`/`mean` on `linear` and minibatch size are not yet evolvable |
-| Standalone `rules.py` legacy heuristics (`parsimony = 0.002`, `60/40%` parent pick, `0.65 * start_loss`) & `all_in` multi-input niche in `search.py` | [rules.py](../substrate/rules.py), [search.py](../substrate/search.py) | `rules.py` has not yet been migrated to `search.py`'s debt-free `parsimony = 0.0` / uniform-4-way archive; `all_in` explicitly protects multi-stream graphs |
+| ~~Standalone `rules.py` legacy heuristics (`parsimony = 0.002`, `60/40%`, `0.65 * start_loss`)~~ & `all_in` multi-input niche in `search.py` | [rules.py](../substrate/rules.py), [search.py](../substrate/search.py) | **`rules.py` migrated to `parsimony = 0.0`, 50/50 top-$\sqrt{|P|}$, and `< start_loss` in M6-2c;** `all_in` in `search.py` still explicitly protects multi-stream graphs |
 | Acyclic top-level DAG + bounded `scan` (`max_scan_steps = 32`) | [graph.py](../substrate/graph.py) | Prevents unbounded cyclic / adaptive-halting computation (deferred to Milestone 7) |
 
 ### Active frontier: Evolution into Development (Evo-Devo, Milestone 6-2)
@@ -240,9 +240,10 @@ Active code lives in [substrate/](../substrate/):
   Milestone 5a/5b grounded comprehension, communicative production, 2-turn
   interactive repair, bidirectional clarification, leakage controls, and tuned
   grounded vs. next-token baselines.
-- [scaling.py](../substrate/scaling.py) & [external_bench.py](../substrate/external_bench.py):
-  12–16 object noisy 2-hop/2-turn scaling audit and neutral external MPS
-  benchmarks (MQAR, ListOps, 808k TinyShakespeare GPT, 1.04M CIFAR-10 ResNet).
+- [scaling.py](../substrate/scaling.py), [external_bench.py](../substrate/external_bench.py) & [continual_bench.py](../substrate/continual_bench.py):
+  12–16 object noisy 2-hop/2-turn scaling audit, neutral external MPS benchmarks
+  (MQAR, ListOps, 808k TinyShakespeare GPT, 1.04M CIFAR-10 ResNet), and 0%-replay
+  continual-learning audit (Split-CIFAR-10 & Domain-IL CIFAR-10).
 - [natural_world.py](../substrate/natural_world.py): Milestone 6-1 raw noisy
   `24×24×3` RGB visual patches (`[16, 108]`) + raw character-level English
   (`[48, 28]`) grounded world, witness, and tuned `ViTVLM` baselines.

@@ -630,6 +630,34 @@ plasticity):
   bins, fixed `batch = 64`/Xavier init/`early_stop`, legacy `rules.py` search
   heuristics, and acyclic top-level DAGs).
 
+### Stage 24 — External Continual-Learning Audit (Split/Domain-CIFAR-10), Audit Retirements & Zero-Backprop Evo-Devo
+
+- **Neutral external continual-learning audit ([continual_bench.py](../substrate/continual_bench.py), MPS, 0% replay, exact matched `464,362` final params):**
+  - On **Split-CIFAR-10**, **`adamw_evodevo`** (zero-init residual branch
+    growth + critical-period `keep_p`) won **#1 overall (`76.1%`, `forget
+    +12.9%`, fastest `71.9s`)**, beating `Online-EWC` (`73.4%`, `forget +20.4%`),
+    `AdamW` (`71.8%`, `forget +21.7%`), and `static_adamw_keep` (`67.4%`,
+    `+8.7 pp` causal proof of mid-lifetime growth!). Seed 1122's
+    `static_zeromem_keep` hit `72.0% ± 1.4%` with the **lowest forgetting of all
+    9 methods (`+5.8%`, 3.7× less than `AdamW`, zero `m, v` memory)**.
+  - On **task-free Domain-CIFAR-10** (single shared 10-class head),
+    `adamw_evodevo` (`23.4%`, fastest `97.3s`) beat `Online-EWC` (`22.5%`) and
+    `static_adamw_keep` (`22.7%`) while trailing `AdamW` (`25.0%`), and pure
+    SignSGD/SGD underfit (`15–16%`).
+- **Audit retirements (`m62c-unbiased-*.json`):** Removed `atomic_couple`'s
+  `missing_in` preference (proving unbiased pure-atomic Evo-Devo still hits
+  `66.6%` / `S1 64.7% / S2 68.6%` / `+48.8 pp > no_dev` on Seed 1162 while
+  transparently quantifying the bias's ~15–20 pp search-reliability boost),
+  migrated `rules.py` to debt-free `parsimony = 0.0` / 50-50 top-$\sqrt{|P|}$ /
+  `< start_loss`, and tested `--start-rule sgd` (`19.7%`, showing simultaneous
+  `SGD→Adam + dev_rule` co-evolution needs more search budget).
+- **Unified zero-backprop Evo-Devo (`m63b-zerobackprop-evodevo.json`):**
+  Verified end-to-end continual morphogenesis + discrete hard-`argmax` 0/1
+  training with **literally `0` `Tensor.backward()` calls** (Seed 1151 grew
+  `3.6` times → `21` adult nodes), while honestly marking the 6-class
+  zeroth-order sample-efficiency frontier (`17.6%`).
+
+
 
 
 

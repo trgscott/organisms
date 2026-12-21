@@ -952,7 +952,40 @@ Meta-trained strictly on validation hard-`argmax` 0/1 grounded comprehension err
 | **`m63-gf-from-spsa.json` Sel (`1110..1112`, from `SPSA(0.10, 0.05)`)** | **`39.7%`** *(3/3 > ctrl `32.0%`)* | **`24.1%`** *(Seed 1110 **`30.9%`**!)* | `15.9%` *(Seed 1110 `20.4%`)* | **`79.0%`** *(Seed 1112 **`79.8%`**)* | **`39.7%`** *(ctrl `37.0%`; Seed 1110 **`43.3%`** > tuned SPSA `40.8%`!)* |
 
 - **Mechanistic discovery — Seed 1110 (`Asymmetric Probe-Keep SPSA`, `43.3%` zero-shot across 3 unseen non-differentiable tasks):** Symmetric textbook SPSA stalls on piecewise-constant hard-`argmax` plateaus because when $\Delta L = 0$ it undoes 100% of its probe ($\Delta w_{\text{net}} = +\epsilon - \epsilon = 0$). Seed 1110 evolved an asymmetric probe (`dw = eps / 0.522 = +1.916·eps` while storing only `+eps` in state `s_0`), yielding net 2-step displacement $\Delta w_{\text{net}} = +0.916\epsilon - 40\,\Delta L\,\epsilon$ — automatically diffusing off flat 0-gradient plateaus when $\Delta L = 0$, amplifying downhill moves when $\Delta L < 0$, and snapping back when $\Delta L > 0$ (`+15.4 pp` over starter SPSA on unseen grounded combos, `+2.5 pp` over best tuned textbook SPSA on `mean_all_3`, with literally **zero `backward()` calls**).
-- **Honest frontier:** Rediscovering 2-step perturbation from stateless `hebbian_start` (`m63-gf-from-hebbian.json`) stayed trapped in a 5-edit neutral valley (`26.7%`), and pure gradient-free learning on high-dimensional tasks still trails backprop when smooth losses exist — making **hybrid gradient + local plasticity** and **coupled gradient-free Evo-Devo on discrete environments** the natural next M6-3/M7 tests.
+- **Honest frontier:** Rediscovering 2-step perturbation from stateless `hebbian_start` (`m63-gf-from-hebbian.json`) stayed trapped in a 5-edit neutral valley (`26.7%`), and pure gradient-free learning on high-dimensional tasks still trails backprop when smooth losses exist.
+
+### 14.3 Track 3 — Unified Zero-Backprop Evo-Devo (`m63b-zerobackprop-evodevo.json`)
+- Combined 10-base pure gradient-free `Graph.rule` (`--start-rule spsa --forbid-grad`) with `Graph.dev_rule` morphogenesis (and zero-`backward()` edge telemetry) on non-differentiable hard-`argmax` 0/1 `continual_verb_shift` (`3` fresh seeds `1150..1152`, `300` cands, `600` steps, **literally `0` `Tensor.backward()` calls** end-to-end!):
+  - Mechanism executed cleanly end-to-end (including active morphogenesis on Seed 1151: `3.6` growths → `21` adult nodes), while honestly quantifying the zeroth-order sample-efficiency wall on 6-way conflicting discrete shifts (`Evo-Devo = 17.6%`, `Static = 17.3%`, `Control = 17.5%`).
+
+### 14.4 Track 2 — Unbiased `atomic_couple` & Zero-Adam-Prior Isolation (`m62c-unbiased-*.json`)
+- After the Hidden Priors Audit flagged `atomic_couple`'s deterministic `missing_in` preference and the `adam_rule` starter, we removed the `missing_in` bias (uniform sampling over absent inputs + existing tensors) and ran two controlled 3-seed isolation runs on `continual_verb_shift`:
+  - **`m62c-unbiased-sgd-verb-shift.json` (`--start-rule sgd`, seeds `1140..1142`):** `Evo-Devo = 19.7%`, `Static = 19.8%`, `Control = 19.1%` (`0/3` active) — showing simultaneous `SGD → adaptive optimizer` + `dev_rule` co-evolution from scratch is currently too steep at `1M` steps.
+  - **`m62c-unbiased-adam-verb-shift.json` (`--start-rule adam`, seeds `1160..1162`):** **Seed 1162 hit `66.6%` (`S1 64.7% / S2 68.6%`, `+48.8 pp > no_dev`, `+48.9 pp > rand_grow`, `+18.5 pp > Static`, `+30.1 pp > 40k TF`)** with zero `missing_in` bias, while overall Evo-Devo reliability dropped from `3/3` (`59.0%`) to `1/3` (`38.6%` vs `45.2%` Static / `38.4%` Control) — transparently quantifying the exact reliability boost that the hidden missing-input bias had provided.
+
+---
+
+## 15. Neutral External Continual-Learning Audit (`external-continual.json`, Apple Silicon MPS, 0% Replay)
+
+To test whether Seed 1122's pure-atomic Evo-Devo discoveries — **Zero-Memory Warmed-Up SignSGD**, **Function-Preserving Zero-Init Residual Growth**, and **Critical-Period Plasticity Consolidation (`keep_p = 0.5`)** — generalize outside custom worlds to real `32×32×3` RGB images, we built [substrate/continual_bench.py](../substrate/continual_bench.py) and ran 9 valid-LR-tuned methods across 3 seeds at **exact matched final parameter count (`464,362` params)** on two zero-replay 5-task CIFAR-10 benchmarks:
+
+| Method (`464,362` matched final params, `3` seeds, **0% replay**) | Split-CIFAR-10 **Test** | Split-CIFAR-10 **Forgetting** | Split Time | Domain-CIFAR-10 **Test** *(0 task IDs)* | Domain **Forgetting** |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `adamw` *(standard continual)* | `71.8% ± 1.3%` | `+21.7%` | `88.4s` | **`25.0% ± 1.3%`** | `+35.6%` |
+| `adamw_reset` *(clear `m, v` per task)* | `63.9% ± 3.4%` | `+32.7%` | `87.7s` | `24.6% ± 0.9%` | `+35.8%` |
+| `sgd` *(stateless, `momentum = 0`)* | `69.6% ± 2.2%` | `+13.3%` | `85.1s` | `16.0% ± 0.9%` | `+23.3%` |
+| `zeromem_sign` *(Seed 1122 rule, no `keep_p`)* | `64.4% ± 4.3%` | `+11.5%` | `103.4s` | `14.8% ± 1.8%` | `+23.5%` |
+| `adamw_ewc` *(Online-EWC baseline)* | `73.4% ± 2.0%` | `+20.4%` | `104.4s` | `22.5% ± 0.9%` | `+36.0%` |
+| `static_adamw_keep` *(ablation: `keep_p`, no growth)* | `67.4% ± 2.8%` | `+24.2%` | `87.3s` | `22.7% ± 1.4%` | `+31.6%` |
+| **`static_zeromem_keep`** *(Seed 1122 rule + `keep_p`)* | **`72.0% ± 1.4%`** | **`+5.8%` (LOWEST!)** | `103.4s` | `15.1% ± 0.8%` | `+24.1%` |
+| **`adamw_evodevo`** *(Zero-Init Res Growth + `keep_p`)* | **`76.1% ± 4.6%` (#1!)** | **`+12.9%`** | **`71.9s` (FASTEST!)** | `23.4% ± 1.2%` *(> EWC `22.5%`)* | `+35.3%` |
+| `zeromem_evodevo` *(Full Seed 1122 transplant)* | `67.9% ± 2.3%` | **`+8.0%`** | `83.1s` | `16.3% ± 0.6%` | `+24.9%` |
+
+- **Three sharp external findings:**
+  1. **Evo-Devo morphogenesis (`adamw_evodevo`) won #1 overall on real Split-CIFAR-10 (`76.1%`) at matched final parameters and fastest wall-clock time (`71.9s`):** beat `Online-EWC` (`73.4%`, `+2.7 pp` accuracy, `-7.5 pp` forgetting, 31% faster), `AdamW` (`71.8%`, `+4.3 pp` accuracy, `-8.8 pp` forgetting), and `static_adamw_keep` (`67.4%`, **`+8.7 pp` causal proof** that mid-lifetime zero-init branch growth itself — not mere LR decay — drives the gain!).
+  2. **Seed 1122's `ZeroMemSignSGD + keep_p` (`static_zeromem_keep`) cut backward forgetting 3.7× (`+5.8%` vs `+21.7%` AdamW, `+20.4%` EWC)** while matching `AdamW` (`72.0%` vs `71.8%`) with **zero optimizer state memory (`m, v`)** — a real, clean continual-stability property (though pure SignSGD underfits harder 10-class Domain-CIFAR-10 in 300 steps: `15–16%` vs `25.0%` `AdamW`).
+  3. **Strict publication / IP bar verdict:** Strong positive validation of Evo-Devo morphogenesis on Split-CIFAR-10 (`76.1%` vs `73.4%` EWC), balanced by an honest mixed result on task-free Domain-CIFAR-10 (`23.4%` vs `25.0%` AdamW) and higher seed variance (`±4.6%`) — encouraging, not yet at our strict paper/commercialisation threshold; safe to keep public.
+
 
 
 

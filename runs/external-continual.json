@@ -1,0 +1,897 @@
+{
+ "device": "mps",
+ "steps_per_task": 300,
+ "seeds": [
+  0,
+  1,
+  2
+ ],
+ "benchmarks": {
+  "split_cifar10": {
+   "adamw": {
+    "lr": 0.001,
+    "parameters": 464362,
+    "valid_mean": 0.7187578443697781,
+    "test_mean": 0.7177666666666666,
+    "test_std": 0.01308748341822141,
+    "forgetting": 0.21658333333333335,
+    "runs": [
+     {
+      "parameters": 464362,
+      "valid_mean": 0.717568990855767,
+      "test_mean": 0.7196,
+      "test_per_task": [
+       0.752,
+       0.57,
+       0.581,
+       0.773,
+       0.922
+      ],
+      "forgetting": 0.217625
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.7081381165231059,
+      "test_mean": 0.7009000000000001,
+      "test_per_task": [
+       0.764,
+       0.6065,
+       0.6265,
+       0.583,
+       0.9245
+      ],
+      "forgetting": 0.23249999999999998
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.7305664257304613,
+      "test_mean": 0.7327999999999999,
+      "test_per_task": [
+       0.7765,
+       0.587,
+       0.59,
+       0.799,
+       0.9115
+      ],
+      "forgetting": 0.19962500000000002
+     }
+    ]
+   },
+   "adamw_reset": {
+    "lr": 0.001,
+    "parameters": 464362,
+    "valid_mean": 0.6424193032922777,
+    "test_mean": 0.6390333333333333,
+    "test_std": 0.033901950124177585,
+    "forgetting": 0.32712499999999994,
+    "runs": [
+     {
+      "parameters": 464362,
+      "valid_mean": 0.6052253689366422,
+      "test_mean": 0.5911,
+      "test_per_task": [
+       0.4995,
+       0.499,
+       0.4985,
+       0.559,
+       0.8995
+      ],
+      "forgetting": 0.38812499999999994
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.6591733777426001,
+      "test_mean": 0.6639,
+      "test_per_task": [
+       0.6665,
+       0.529,
+       0.5215,
+       0.6675,
+       0.935
+      ],
+      "forgetting": 0.291625
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.6628591631975909,
+      "test_mean": 0.6621,
+      "test_per_task": [
+       0.7075,
+       0.5915,
+       0.5405,
+       0.536,
+       0.935
+      ],
+      "forgetting": 0.3016249999999999
+     }
+    ]
+   },
+   "sgd": {
+    "lr": 0.1,
+    "parameters": 464362,
+    "valid_mean": 0.6941012295968205,
+    "test_mean": 0.6959,
+    "test_std": 0.022140912356991973,
+    "forgetting": 0.13316666666666666,
+    "runs": [
+     {
+      "parameters": 464362,
+      "valid_mean": 0.7052749907811069,
+      "test_mean": 0.7122999999999999,
+      "test_per_task": [
+       0.6635,
+       0.6665,
+       0.565,
+       0.844,
+       0.8225
+      ],
+      "forgetting": 0.10512500000000002
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.7103369566804816,
+      "test_mean": 0.7108,
+      "test_per_task": [
+       0.767,
+       0.636,
+       0.5225,
+       0.7915,
+       0.837
+      ],
+      "forgetting": 0.11299999999999999
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.6666917413288729,
+      "test_mean": 0.6646,
+      "test_per_task": [
+       0.797,
+       0.6465,
+       0.509,
+       0.549,
+       0.8215
+      ],
+      "forgetting": 0.18137499999999998
+     }
+    ]
+   },
+   "zeromem_sign": {
+    "lr": 0.003,
+    "parameters": 464362,
+    "valid_mean": 0.6456269924565486,
+    "test_mean": 0.6437333333333334,
+    "test_std": 0.04348074925246296,
+    "forgetting": 0.11479166666666667,
+    "runs": [
+     {
+      "parameters": 464362,
+      "valid_mean": 0.6231341060382617,
+      "test_mean": 0.6214999999999999,
+      "test_per_task": [
+       0.5425,
+       0.5515,
+       0.551,
+       0.679,
+       0.7835
+      ],
+      "forgetting": 0.1475
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.7091771267793401,
+      "test_mean": 0.7045,
+      "test_per_task": [
+       0.664,
+       0.639,
+       0.687,
+       0.7775,
+       0.755
+      ],
+      "forgetting": 0.026749999999999996
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.6045697445520444,
+      "test_mean": 0.6052,
+      "test_per_task": [
+       0.5,
+       0.528,
+       0.542,
+       0.7045,
+       0.7515
+      ],
+      "forgetting": 0.17012499999999997
+     }
+    ]
+   },
+   "adamw_ewc": {
+    "lr": 0.001,
+    "parameters": 464362,
+    "valid_mean": 0.7383492339219083,
+    "test_mean": 0.7341666666666667,
+    "test_std": 0.01961467704438582,
+    "forgetting": 0.20375,
+    "runs": [
+     {
+      "parameters": 464362,
+      "valid_mean": 0.771134098189896,
+      "test_mean": 0.7619,
+      "test_per_task": [
+       0.789,
+       0.652,
+       0.5935,
+       0.842,
+       0.933
+      ],
+      "forgetting": 0.175
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.7243639164378695,
+      "test_mean": 0.7198,
+      "test_per_task": [
+       0.819,
+       0.5925,
+       0.642,
+       0.6315,
+       0.914
+      ],
+      "forgetting": 0.207375
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.7195496871379594,
+      "test_mean": 0.7208,
+      "test_per_task": [
+       0.772,
+       0.607,
+       0.5315,
+       0.752,
+       0.9415
+      ],
+      "forgetting": 0.228875
+     }
+    ]
+   },
+   "static_adamw_keep": {
+    "lr": 0.003,
+    "parameters": 464362,
+    "valid_mean": 0.6684802231883414,
+    "test_mean": 0.6736666666666666,
+    "test_std": 0.02798539301532537,
+    "forgetting": 0.24229166666666668,
+    "runs": [
+     {
+      "parameters": 464362,
+      "valid_mean": 0.6542712809272171,
+      "test_mean": 0.6577999999999999,
+      "test_per_task": [
+       0.781,
+       0.501,
+       0.5015,
+       0.6335,
+       0.872
+      ],
+      "forgetting": 0.26412500000000005
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.6476814795028443,
+      "test_mean": 0.6502,
+      "test_per_task": [
+       0.8105,
+       0.5125,
+       0.537,
+       0.5065,
+       0.8845
+      ],
+      "forgetting": 0.27
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.7034879091349631,
+      "test_mean": 0.713,
+      "test_per_task": [
+       0.799,
+       0.5,
+       0.5,
+       0.8745,
+       0.8915
+      ],
+      "forgetting": 0.19275
+     }
+    ]
+   },
+   "static_zeromem_keep": {
+    "lr": 0.0003,
+    "parameters": 464362,
+    "valid_mean": 0.7097485335633188,
+    "test_mean": 0.7203666666666667,
+    "test_std": 0.013552941460148845,
+    "forgetting": 0.05837500000000001,
+    "runs": [
+     {
+      "parameters": 464362,
+      "valid_mean": 0.7223536037685714,
+      "test_mean": 0.7299,
+      "test_per_task": [
+       0.778,
+       0.694,
+       0.6235,
+       0.741,
+       0.813
+      ],
+      "forgetting": 0.048375
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.716387121255181,
+      "test_mean": 0.73,
+      "test_per_task": [
+       0.7795,
+       0.688,
+       0.644,
+       0.7285,
+       0.81
+      ],
+      "forgetting": 0.04687500000000003
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.6905048756662043,
+      "test_mean": 0.7012,
+      "test_per_task": [
+       0.539,
+       0.701,
+       0.6735,
+       0.7975,
+       0.795
+      ],
+      "forgetting": 0.079875
+     }
+    ]
+   },
+   "adamw_evodevo": {
+    "lr": 0.001,
+    "parameters": 464362,
+    "valid_mean": 0.7610432731668931,
+    "test_mean": 0.7611,
+    "test_std": 0.045913469338165466,
+    "forgetting": 0.12929166666666667,
+    "runs": [
+     {
+      "parameters": 464362,
+      "valid_mean": 0.7037213913142988,
+      "test_mean": 0.7060000000000001,
+      "test_per_task": [
+       0.789,
+       0.7605,
+       0.5625,
+       0.51,
+       0.908
+      ],
+      "forgetting": 0.216
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.7595811814212927,
+      "test_mean": 0.7589,
+      "test_per_task": [
+       0.762,
+       0.7535,
+       0.6645,
+       0.7195,
+       0.895
+      ],
+      "forgetting": 0.13225
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.8198272467650878,
+      "test_mean": 0.8183999999999999,
+      "test_per_task": [
+       0.8355,
+       0.725,
+       0.765,
+       0.889,
+       0.8775
+      ],
+      "forgetting": 0.03962500000000002
+     }
+    ]
+   },
+   "zeromem_evodevo": {
+    "lr": 0.003,
+    "parameters": 464362,
+    "valid_mean": 0.6751058042759542,
+    "test_mean": 0.6794333333333333,
+    "test_std": 0.023452268310099368,
+    "forgetting": 0.08029166666666664,
+    "runs": [
+     {
+      "parameters": 464362,
+      "valid_mean": 0.6936094517188464,
+      "test_mean": 0.6993,
+      "test_per_task": [
+       0.6985,
+       0.681,
+       0.6925,
+       0.684,
+       0.7405
+      ],
+      "forgetting": 0.06162499999999996
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.6381443030759261,
+      "test_mean": 0.6465,
+      "test_per_task": [
+       0.5845,
+       0.711,
+       0.596,
+       0.5605,
+       0.7805
+      ],
+      "forgetting": 0.11725
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.6935636580330902,
+      "test_mean": 0.6925000000000001,
+      "test_per_task": [
+       0.665,
+       0.6725,
+       0.685,
+       0.672,
+       0.768
+      ],
+      "forgetting": 0.061999999999999944
+     }
+    ]
+   }
+  },
+  "domain_cifar10": {
+   "adamw": {
+    "lr": 0.001,
+    "parameters": 464362,
+    "valid_mean": 0.24793333333333334,
+    "test_mean": 0.25046666666666667,
+    "test_std": 0.013344745116420264,
+    "forgetting": 0.35566666666666663,
+    "runs": [
+     {
+      "parameters": 464362,
+      "valid_mean": 0.2596,
+      "test_mean": 0.25949999999999995,
+      "test_per_task": [
+       0.205,
+       0.1325,
+       0.245,
+       0.152,
+       0.563
+      ],
+      "forgetting": 0.356
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.22840000000000002,
+      "test_mean": 0.23159999999999997,
+      "test_per_task": [
+       0.182,
+       0.096,
+       0.225,
+       0.0985,
+       0.5565
+      ],
+      "forgetting": 0.359375
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.2558,
+      "test_mean": 0.26030000000000003,
+      "test_per_task": [
+       0.2385,
+       0.122,
+       0.241,
+       0.146,
+       0.554
+      ],
+      "forgetting": 0.35162499999999997
+     }
+    ]
+   },
+   "adamw_reset": {
+    "lr": 0.001,
+    "parameters": 464362,
+    "valid_mean": 0.24533333333333332,
+    "test_mean": 0.24636666666666665,
+    "test_std": 0.009370995441016687,
+    "forgetting": 0.357875,
+    "runs": [
+     {
+      "parameters": 464362,
+      "valid_mean": 0.2518,
+      "test_mean": 0.2444,
+      "test_per_task": [
+       0.1915,
+       0.1165,
+       0.241,
+       0.1295,
+       0.5435
+      ],
+      "forgetting": 0.367375
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.23020000000000002,
+      "test_mean": 0.236,
+      "test_per_task": [
+       0.1875,
+       0.0965,
+       0.216,
+       0.1105,
+       0.5695
+      ],
+      "forgetting": 0.352
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.254,
+      "test_mean": 0.2587,
+      "test_per_task": [
+       0.237,
+       0.1155,
+       0.2355,
+       0.1395,
+       0.566
+      ],
+      "forgetting": 0.35425
+     }
+    ]
+   },
+   "sgd": {
+    "lr": 0.03,
+    "parameters": 464362,
+    "valid_mean": 0.14659999999999998,
+    "test_mean": 0.15956666666666666,
+    "test_std": 0.008671921483859391,
+    "forgetting": 0.2330833333333333,
+    "runs": [
+     {
+      "parameters": 464362,
+      "valid_mean": 0.1654,
+      "test_mean": 0.1716,
+      "test_per_task": [
+       0.126,
+       0.113,
+       0.161,
+       0.1125,
+       0.3455
+      ],
+      "forgetting": 0.223
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.1356,
+      "test_mean": 0.15150000000000002,
+      "test_per_task": [
+       0.098,
+       0.0915,
+       0.1295,
+       0.095,
+       0.3435
+      ],
+      "forgetting": 0.24149999999999996
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.13879999999999998,
+      "test_mean": 0.15560000000000002,
+      "test_per_task": [
+       0.102,
+       0.101,
+       0.13,
+       0.0915,
+       0.3535
+      ],
+      "forgetting": 0.23475000000000001
+     }
+    ]
+   },
+   "zeromem_sign": {
+    "lr": 0.0003,
+    "parameters": 464362,
+    "valid_mean": 0.14186666666666667,
+    "test_mean": 0.14759999999999998,
+    "test_std": 0.01788183435780569,
+    "forgetting": 0.2354166666666667,
+    "runs": [
+     {
+      "parameters": 464362,
+      "valid_mean": 0.16340000000000002,
+      "test_mean": 0.1696,
+      "test_per_task": [
+       0.122,
+       0.114,
+       0.1685,
+       0.124,
+       0.3195
+      ],
+      "forgetting": 0.213375
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.1222,
+      "test_mean": 0.1258,
+      "test_per_task": [
+       0.068,
+       0.057,
+       0.1065,
+       0.0565,
+       0.341
+      ],
+      "forgetting": 0.25825
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.13999999999999999,
+      "test_mean": 0.1474,
+      "test_per_task": [
+       0.089,
+       0.074,
+       0.1355,
+       0.0855,
+       0.353
+      ],
+      "forgetting": 0.234625
+     }
+    ]
+   },
+   "adamw_ewc": {
+    "lr": 0.003,
+    "parameters": 464362,
+    "valid_mean": 0.22240000000000001,
+    "test_mean": 0.22506666666666666,
+    "test_std": 0.00887593500552038,
+    "forgetting": 0.3600833333333333,
+    "runs": [
+     {
+      "parameters": 464362,
+      "valid_mean": 0.2306,
+      "test_mean": 0.23759999999999998,
+      "test_per_task": [
+       0.195,
+       0.1025,
+       0.219,
+       0.142,
+       0.5295
+      ],
+      "forgetting": 0.348875
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.2152,
+      "test_mean": 0.2182,
+      "test_per_task": [
+       0.159,
+       0.0935,
+       0.196,
+       0.1075,
+       0.535
+      ],
+      "forgetting": 0.363
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.22139999999999999,
+      "test_mean": 0.21939999999999998,
+      "test_per_task": [
+       0.1545,
+       0.0975,
+       0.215,
+       0.1245,
+       0.5055
+      ],
+      "forgetting": 0.368375
+     }
+    ]
+   },
+   "static_adamw_keep": {
+    "lr": 0.001,
+    "parameters": 464362,
+    "valid_mean": 0.2194,
+    "test_mean": 0.22663333333333335,
+    "test_std": 0.014413265494752464,
+    "forgetting": 0.3157083333333333,
+    "runs": [
+     {
+      "parameters": 464362,
+      "valid_mean": 0.217,
+      "test_mean": 0.2197,
+      "test_per_task": [
+       0.19,
+       0.1305,
+       0.219,
+       0.117,
+       0.442
+      ],
+      "forgetting": 0.3195
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.2048,
+      "test_mean": 0.21350000000000002,
+      "test_per_task": [
+       0.176,
+       0.1365,
+       0.1975,
+       0.1155,
+       0.442
+      ],
+      "forgetting": 0.32387499999999997
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.2364,
+      "test_mean": 0.2467,
+      "test_per_task": [
+       0.227,
+       0.1355,
+       0.244,
+       0.1415,
+       0.4855
+      ],
+      "forgetting": 0.30374999999999996
+     }
+    ]
+   },
+   "static_zeromem_keep": {
+    "lr": 0.0003,
+    "parameters": 464362,
+    "valid_mean": 0.14473333333333335,
+    "test_mean": 0.15053333333333332,
+    "test_std": 0.008159384508377797,
+    "forgetting": 0.24079166666666665,
+    "runs": [
+     {
+      "parameters": 464362,
+      "valid_mean": 0.1498,
+      "test_mean": 0.15760000000000002,
+      "test_per_task": [
+       0.1045,
+       0.113,
+       0.1555,
+       0.1025,
+       0.3125
+      ],
+      "forgetting": 0.234125
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.13140000000000002,
+      "test_mean": 0.1391,
+      "test_per_task": [
+       0.088,
+       0.0955,
+       0.1355,
+       0.0955,
+       0.281
+      ],
+      "forgetting": 0.2465
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.153,
+      "test_mean": 0.15489999999999998,
+      "test_per_task": [
+       0.1135,
+       0.124,
+       0.136,
+       0.106,
+       0.295
+      ],
+      "forgetting": 0.24175000000000002
+     }
+    ]
+   },
+   "adamw_evodevo": {
+    "lr": 0.003,
+    "parameters": 464362,
+    "valid_mean": 0.22793333333333332,
+    "test_mean": 0.23403333333333332,
+    "test_std": 0.01226630434247506,
+    "forgetting": 0.35316666666666663,
+    "runs": [
+     {
+      "parameters": 464362,
+      "valid_mean": 0.236,
+      "test_mean": 0.24330000000000002,
+      "test_per_task": [
+       0.1825,
+       0.1055,
+       0.273,
+       0.1275,
+       0.528
+      ],
+      "forgetting": 0.3435
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.2104,
+      "test_mean": 0.21669999999999998,
+      "test_per_task": [
+       0.164,
+       0.093,
+       0.2085,
+       0.107,
+       0.511
+      ],
+      "forgetting": 0.36487499999999995
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.2374,
+      "test_mean": 0.24209999999999998,
+      "test_per_task": [
+       0.184,
+       0.118,
+       0.248,
+       0.129,
+       0.5315
+      ],
+      "forgetting": 0.351125
+     }
+    ]
+   },
+   "zeromem_evodevo": {
+    "lr": 0.0003,
+    "parameters": 464362,
+    "valid_mean": 0.1522,
+    "test_mean": 0.16303333333333334,
+    "test_std": 0.0063299991223450276,
+    "forgetting": 0.24866666666666667,
+    "runs": [
+     {
+      "parameters": 464362,
+      "valid_mean": 0.1584,
+      "test_mean": 0.1709,
+      "test_per_task": [
+       0.117,
+       0.1035,
+       0.163,
+       0.1185,
+       0.3525
+      ],
+      "forgetting": 0.23650000000000002
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.14079999999999998,
+      "test_mean": 0.1554,
+      "test_per_task": [
+       0.101,
+       0.064,
+       0.165,
+       0.095,
+       0.352
+      ],
+      "forgetting": 0.26337499999999997
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.15739999999999998,
+      "test_mean": 0.1628,
+      "test_per_task": [
+       0.1085,
+       0.07,
+       0.1715,
+       0.095,
+       0.369
+      ],
+      "forgetting": 0.246125
+     }
+    ]
+   }
+  }
+ }
+}
