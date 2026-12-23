@@ -124,13 +124,14 @@ Active development lives in [substrate/](substrate/):
   Probe-Keep SPSA** (`43.3%` vs `40.8%` tuned textbook SPSA across 3 unseen
   non-differentiable hard-`argmax` discrete-reward tasks where PyTorch Adam is
   dead at chance). On a **neutral 0%-replay CIFAR-10 continual audit**
-  ([continual_bench.py](substrate/continual_bench.py), ~`465k` matched final
-  params on MPS, **0 task IDs at test**), **Local Hebbian Prototype-Routed
-  Evo-Devo (`proto_gated_evodevo`)** swept all 3 regimes **30–46% faster** than
-  `Online-EWC`: **Task-Free Domain-CIFAR-10 `31.3%`** (`+6.3 pp > AdamW`,
-  `+8.8 pp > EWC`, 3.7× less forgetting), **Split Class-IL `28.5%`** (`+11.2 pp
-  > AdamW`, `+10.8 pp > EWC`), and **Split Task-IL `81.7%`** (`+9.9 pp >
-  AdamW`, `+8.3 pp > EWC`, `forget +4.0%`).
+  ([continual_bench.py](substrate/continual_bench.py), ~`465k` cap on MPS,
+  **0 task boundaries at train OR test**), autonomous **`surprise_proto_evodevo`**
+  detected hidden shifts within 3 steps — hitting **`34.0%`** on Task-Free
+  Domain-CIFAR-10 (`394k` params, `+9.0 pp > AdamW`, `+10.2 pp > SI`, `+11.5 pp
+  > EWC`; boundary-oracle `LwF` `37.1%`), **`28.4% ± 0.9%`** on 10-way Split
+  Class-IL (**`+10.6 pp`** over collapsed `LwF` `17.8%` / `EWC` `17.7%` / `SI`
+  `17.6%`, 35% faster), and **`79.8%`** on Split Task-IL (`proto_gated_evodevo`
+  `81.7%`, `LwF` `88.1%`).
 
 Explore the full documentation:
 

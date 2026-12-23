@@ -1,0 +1,957 @@
+{
+ "device": "mps",
+ "suite": "v3_boundary_free",
+ "steps_per_task": 300,
+ "seeds": [
+  0,
+  1,
+  2
+ ],
+ "benchmarks": {
+  "domain_cifar10_taskfree": {
+   "adamw": {
+    "lr": 0.001,
+    "parameters": 464362,
+    "valid_mean": 0.24793333333333334,
+    "test_mean": 0.25046666666666667,
+    "test_std": 0.013344745116420264,
+    "forgetting": 0.35566666666666663,
+    "runs": [
+     {
+      "parameters": 464362,
+      "valid_mean": 0.2596,
+      "test_mean": 0.25949999999999995,
+      "test_per_task": [
+       0.205,
+       0.1325,
+       0.245,
+       0.152,
+       0.563
+      ],
+      "forgetting": 0.356
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.22840000000000002,
+      "test_mean": 0.23159999999999997,
+      "test_per_task": [
+       0.182,
+       0.096,
+       0.225,
+       0.0985,
+       0.5565
+      ],
+      "forgetting": 0.359375
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.2558,
+      "test_mean": 0.26030000000000003,
+      "test_per_task": [
+       0.2385,
+       0.122,
+       0.241,
+       0.146,
+       0.554
+      ],
+      "forgetting": 0.35162499999999997
+     }
+    ]
+   },
+   "adamw_ewc": {
+    "lr": 0.003,
+    "parameters": 464362,
+    "valid_mean": 0.22240000000000001,
+    "test_mean": 0.22506666666666666,
+    "test_std": 0.00887593500552038,
+    "forgetting": 0.3600833333333333,
+    "runs": [
+     {
+      "parameters": 464362,
+      "valid_mean": 0.2306,
+      "test_mean": 0.23759999999999998,
+      "test_per_task": [
+       0.195,
+       0.1025,
+       0.219,
+       0.142,
+       0.5295
+      ],
+      "forgetting": 0.348875
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.2152,
+      "test_mean": 0.2182,
+      "test_per_task": [
+       0.159,
+       0.0935,
+       0.196,
+       0.1075,
+       0.535
+      ],
+      "forgetting": 0.363
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.22139999999999999,
+      "test_mean": 0.21939999999999998,
+      "test_per_task": [
+       0.1545,
+       0.0975,
+       0.215,
+       0.1245,
+       0.5055
+      ],
+      "forgetting": 0.368375
+     }
+    ]
+   },
+   "adamw_si": {
+    "lr": 0.001,
+    "parameters": 464362,
+    "valid_mean": 0.2426,
+    "test_mean": 0.2384666666666667,
+    "test_std": 0.0035966033358650496,
+    "forgetting": 0.3575,
+    "runs": [
+     {
+      "parameters": 464362,
+      "valid_mean": 0.24580000000000002,
+      "test_mean": 0.24,
+      "test_per_task": [
+       0.185,
+       0.132,
+       0.2175,
+       0.1505,
+       0.515
+      ],
+      "forgetting": 0.365
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.23679999999999998,
+      "test_mean": 0.23349999999999999,
+      "test_per_task": [
+       0.172,
+       0.0985,
+       0.234,
+       0.107,
+       0.556
+      ],
+      "forgetting": 0.356875
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.2452,
+      "test_mean": 0.2419,
+      "test_per_task": [
+       0.2185,
+       0.1135,
+       0.2265,
+       0.131,
+       0.52
+      ],
+      "forgetting": 0.35062499999999996
+     }
+    ]
+   },
+   "adamw_lwf": {
+    "lr": 0.001,
+    "parameters": 464362,
+    "valid_mean": 0.3608,
+    "test_mean": 0.3711333333333333,
+    "test_std": 0.012566976123510721,
+    "forgetting": 0.16,
+    "runs": [
+     {
+      "parameters": 464362,
+      "valid_mean": 0.36879999999999996,
+      "test_mean": 0.3832,
+      "test_per_task": [
+       0.3615,
+       0.2825,
+       0.3915,
+       0.3765,
+       0.504
+      ],
+      "forgetting": 0.147125
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.374,
+      "test_mean": 0.37639999999999996,
+      "test_per_task": [
+       0.3685,
+       0.291,
+       0.3985,
+       0.3105,
+       0.5135
+      ],
+      "forgetting": 0.14812499999999998
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.3396,
+      "test_mean": 0.3538,
+      "test_per_task": [
+       0.3615,
+       0.2475,
+       0.3805,
+       0.301,
+       0.4785
+      ],
+      "forgetting": 0.18475000000000003
+     }
+    ]
+   },
+   "proto_gated_evodevo": {
+    "lr": 0.003,
+    "parameters": 469522,
+    "valid_mean": 0.3063333333333333,
+    "test_mean": 0.31283333333333335,
+    "test_std": 0.015993609835042125,
+    "forgetting": 0.09520833333333334,
+    "runs": [
+     {
+      "parameters": 469522,
+      "valid_mean": 0.33399999999999996,
+      "test_mean": 0.33490000000000003,
+      "test_per_task": [
+       0.3555,
+       0.379,
+       0.374,
+       0.334,
+       0.232
+      ],
+      "forgetting": 0.08549999999999999
+     },
+     {
+      "parameters": 469522,
+      "valid_mean": 0.2852,
+      "test_mean": 0.2975,
+      "test_per_task": [
+       0.2995,
+       0.312,
+       0.3385,
+       0.3125,
+       0.225
+      ],
+      "forgetting": 0.112
+     },
+     {
+      "parameters": 469522,
+      "valid_mean": 0.29979999999999996,
+      "test_mean": 0.3061,
+      "test_per_task": [
+       0.3125,
+       0.339,
+       0.3605,
+       0.312,
+       0.2065
+      ],
+      "forgetting": 0.088125
+     }
+    ]
+   },
+   "surprise_proto_evodevo": {
+    "lr": 0.003,
+    "parameters": 394312,
+    "valid_mean": 0.3434,
+    "test_mean": 0.3397666666666667,
+    "test_std": 0.01108071397619405,
+    "forgetting": 0.10833333333333332,
+    "runs": [
+     {
+      "parameters": 394312,
+      "valid_mean": 0.36500000000000005,
+      "test_mean": 0.3551,
+      "test_per_task": [
+       0.3435,
+       0.38,
+       0.3875,
+       0.383,
+       0.2815
+      ],
+      "forgetting": 0.10649999999999997,
+      "growth_steps": [
+       603,
+       903,
+       1203
+      ],
+      "n_modules": 4
+     },
+     {
+      "parameters": 394312,
+      "valid_mean": 0.33940000000000003,
+      "test_mean": 0.33490000000000003,
+      "test_per_task": [
+       0.3045,
+       0.3675,
+       0.376,
+       0.359,
+       0.2675
+      ],
+      "forgetting": 0.122375,
+      "growth_steps": [
+       603,
+       903,
+       1203
+      ],
+      "n_modules": 4
+     },
+     {
+      "parameters": 469522,
+      "valid_mean": 0.3258,
+      "test_mean": 0.32930000000000004,
+      "test_per_task": [
+       0.3285,
+       0.3585,
+       0.3775,
+       0.321,
+       0.261
+      ],
+      "forgetting": 0.09612500000000002,
+      "growth_steps": [
+       303,
+       603,
+       903,
+       1203
+      ],
+      "n_modules": 5
+     }
+    ]
+   }
+  },
+  "split_cifar10_classil": {
+   "adamw": {
+    "lr": 0.001,
+    "parameters": 464362,
+    "valid_mean": 0.17355371900826447,
+    "test_mean": 0.17279999999999998,
+    "test_std": 0.010324081880083408,
+    "forgetting": 0.8682500000000001,
+    "runs": [
+     {
+      "parameters": 464362,
+      "valid_mean": 0.18078512396694216,
+      "test_mean": 0.18,
+      "test_per_task": [
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.9
+      ],
+      "forgetting": 0.87
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.18057851239669423,
+      "test_mean": 0.1802,
+      "test_per_task": [
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.901
+      ],
+      "forgetting": 0.858375
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.15929752066115704,
+      "test_mean": 0.1582,
+      "test_per_task": [
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.791
+      ],
+      "forgetting": 0.876375
+     }
+    ]
+   },
+   "adamw_ewc": {
+    "lr": 0.001,
+    "parameters": 464362,
+    "valid_mean": 0.17555096418732782,
+    "test_mean": 0.17666666666666667,
+    "test_std": 0.005369874817493946,
+    "forgetting": 0.8490416666666666,
+    "runs": [
+     {
+      "parameters": 464362,
+      "valid_mean": 0.181198347107438,
+      "test_mean": 0.1792,
+      "test_per_task": [
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.896
+      ],
+      "forgetting": 0.87225
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.17975206611570246,
+      "test_mean": 0.1816,
+      "test_per_task": [
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.908
+      ],
+      "forgetting": 0.827875
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.16570247933884297,
+      "test_mean": 0.1692,
+      "test_per_task": [
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.846
+      ],
+      "forgetting": 0.847
+     }
+    ]
+   },
+   "adamw_si": {
+    "lr": 0.001,
+    "parameters": 464362,
+    "valid_mean": 0.17837465564738295,
+    "test_mean": 0.17623333333333333,
+    "test_std": 0.0022983085567917574,
+    "forgetting": 0.8605,
+    "runs": [
+     {
+      "parameters": 464362,
+      "valid_mean": 0.18016528925619835,
+      "test_mean": 0.1792,
+      "test_per_task": [
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.896
+      ],
+      "forgetting": 0.8752500000000001
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.17830578512396694,
+      "test_mean": 0.1759,
+      "test_per_task": [
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.8795
+      ],
+      "forgetting": 0.838625
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.17665289256198347,
+      "test_mean": 0.1736,
+      "test_per_task": [
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.868
+      ],
+      "forgetting": 0.867625
+     }
+    ]
+   },
+   "adamw_lwf": {
+    "lr": 0.003,
+    "parameters": 464362,
+    "valid_mean": 0.17713498622589532,
+    "test_mean": 0.17836666666666667,
+    "test_std": 0.0022983085567917574,
+    "forgetting": 0.8464583333333332,
+    "runs": [
+     {
+      "parameters": 464362,
+      "valid_mean": 0.17995867768595042,
+      "test_mean": 0.181,
+      "test_per_task": [
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.905
+      ],
+      "forgetting": 0.8574999999999999
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.17417355371900828,
+      "test_mean": 0.1754,
+      "test_per_task": [
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.877
+      ],
+      "forgetting": 0.85225
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.17727272727272728,
+      "test_mean": 0.1787,
+      "test_per_task": [
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.8935
+      ],
+      "forgetting": 0.829625
+     }
+    ]
+   },
+   "proto_gated_evodevo": {
+    "lr": 0.003,
+    "parameters": 469522,
+    "valid_mean": 0.2826109850965581,
+    "test_mean": 0.2853,
+    "test_std": 0.022797514484405222,
+    "forgetting": 0.50625,
+    "runs": [
+     {
+      "parameters": 469522,
+      "valid_mean": 0.31114186837460617,
+      "test_mean": 0.3096,
+      "test_per_task": [
+       0.0055,
+       0.0885,
+       0.1445,
+       0.674,
+       0.6355
+      ],
+      "forgetting": 0.48625
+     },
+     {
+      "parameters": 469522,
+      "valid_mean": 0.2545169082346298,
+      "test_mean": 0.2548,
+      "test_per_task": [
+       0.0,
+       0.0015,
+       0.0335,
+       0.6915,
+       0.5475
+      ],
+      "forgetting": 0.5567500000000001
+     },
+     {
+      "parameters": 469522,
+      "valid_mean": 0.2821741786804382,
+      "test_mean": 0.2915,
+      "test_per_task": [
+       0.0195,
+       0.0235,
+       0.116,
+       0.739,
+       0.5595
+      ],
+      "forgetting": 0.47575
+     }
+    ]
+   },
+   "surprise_proto_evodevo": {
+    "lr": 0.003,
+    "parameters": 469522,
+    "valid_mean": 0.2814033272737957,
+    "test_mean": 0.28436666666666666,
+    "test_std": 0.00914670553927601,
+    "forgetting": 0.6515833333333333,
+    "runs": [
+     {
+      "parameters": 469522,
+      "valid_mean": 0.29100000845281826,
+      "test_mean": 0.2973,
+      "test_per_task": [
+       0.0,
+       0.0015,
+       0.0595,
+       0.6925,
+       0.733
+      ],
+      "forgetting": 0.63025,
+      "growth_steps": [
+       303,
+       603,
+       903,
+       1203
+      ],
+      "n_modules": 5
+     },
+     {
+      "parameters": 469522,
+      "valid_mean": 0.27411502352913636,
+      "test_mean": 0.27809999999999996,
+      "test_per_task": [
+       0.0,
+       0.0,
+       0.0,
+       0.747,
+       0.6435
+      ],
+      "forgetting": 0.652125,
+      "growth_steps": [
+       303,
+       603,
+       903,
+       1203
+      ],
+      "n_modules": 5
+     },
+     {
+      "parameters": 469522,
+      "valid_mean": 0.2790949498394324,
+      "test_mean": 0.2777,
+      "test_per_task": [
+       0.0,
+       0.0065,
+       0.0565,
+       0.587,
+       0.7385
+      ],
+      "forgetting": 0.672375,
+      "growth_steps": [
+       303,
+       603,
+       903,
+       1203
+      ],
+      "n_modules": 5
+     }
+    ]
+   }
+  },
+  "split_cifar10_taskil": {
+   "adamw": {
+    "lr": 0.001,
+    "parameters": 464362,
+    "valid_mean": 0.7187578443697781,
+    "test_mean": 0.7177666666666666,
+    "test_std": 0.01308748341822141,
+    "forgetting": 0.21658333333333335,
+    "runs": [
+     {
+      "parameters": 464362,
+      "valid_mean": 0.717568990855767,
+      "test_mean": 0.7196,
+      "test_per_task": [
+       0.752,
+       0.57,
+       0.581,
+       0.773,
+       0.922
+      ],
+      "forgetting": 0.217625
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.7081381165231059,
+      "test_mean": 0.7009000000000001,
+      "test_per_task": [
+       0.764,
+       0.6065,
+       0.6265,
+       0.583,
+       0.9245
+      ],
+      "forgetting": 0.23249999999999998
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.7305664257304613,
+      "test_mean": 0.7327999999999999,
+      "test_per_task": [
+       0.7765,
+       0.587,
+       0.59,
+       0.799,
+       0.9115
+      ],
+      "forgetting": 0.19962500000000002
+     }
+    ]
+   },
+   "adamw_ewc": {
+    "lr": 0.001,
+    "parameters": 464362,
+    "valid_mean": 0.7383492339219083,
+    "test_mean": 0.7341666666666667,
+    "test_std": 0.01961467704438582,
+    "forgetting": 0.20375,
+    "runs": [
+     {
+      "parameters": 464362,
+      "valid_mean": 0.771134098189896,
+      "test_mean": 0.7619,
+      "test_per_task": [
+       0.789,
+       0.652,
+       0.5935,
+       0.842,
+       0.933
+      ],
+      "forgetting": 0.175
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.7243639164378695,
+      "test_mean": 0.7198,
+      "test_per_task": [
+       0.819,
+       0.5925,
+       0.642,
+       0.6315,
+       0.914
+      ],
+      "forgetting": 0.207375
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.7195496871379594,
+      "test_mean": 0.7208,
+      "test_per_task": [
+       0.772,
+       0.607,
+       0.5315,
+       0.752,
+       0.9415
+      ],
+      "forgetting": 0.228875
+     }
+    ]
+   },
+   "adamw_si": {
+    "lr": 0.001,
+    "parameters": 464362,
+    "valid_mean": 0.7466603523819554,
+    "test_mean": 0.7487666666666667,
+    "test_std": 0.027431166378571792,
+    "forgetting": 0.17645833333333336,
+    "runs": [
+     {
+      "parameters": 464362,
+      "valid_mean": 0.7790793569849686,
+      "test_mean": 0.7853,
+      "test_per_task": [
+       0.792,
+       0.6425,
+       0.73,
+       0.8205,
+       0.9415
+      ],
+      "forgetting": 0.13875
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.7167047898621035,
+      "test_mean": 0.7192000000000001,
+      "test_per_task": [
+       0.803,
+       0.5765,
+       0.5085,
+       0.7875,
+       0.9205
+      ],
+      "forgetting": 0.18425
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.7441969102987942,
+      "test_mean": 0.7418,
+      "test_per_task": [
+       0.843,
+       0.6485,
+       0.6055,
+       0.681,
+       0.931
+      ],
+      "forgetting": 0.206375
+     }
+    ]
+   },
+   "adamw_lwf": {
+    "lr": 0.001,
+    "parameters": 464362,
+    "valid_mean": 0.8800616049539268,
+    "test_mean": 0.8810666666666666,
+    "test_std": 0.006418895716727396,
+    "forgetting": 0.014333333333333318,
+    "runs": [
+     {
+      "parameters": 464362,
+      "valid_mean": 0.8768961436282163,
+      "test_mean": 0.8727,
+      "test_per_task": [
+       0.8975,
+       0.753,
+       0.8255,
+       0.9515,
+       0.936
+      ],
+      "forgetting": 0.02974999999999997
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.8833680023254665,
+      "test_mean": 0.8821999999999999,
+      "test_per_task": [
+       0.905,
+       0.786,
+       0.852,
+       0.9425,
+       0.9255
+      ],
+      "forgetting": -0.0008750000000000147
+     },
+     {
+      "parameters": 464362,
+      "valid_mean": 0.8799206689080977,
+      "test_mean": 0.8882999999999999,
+      "test_per_task": [
+       0.9155,
+       0.8,
+       0.874,
+       0.9175,
+       0.9345
+      ],
+      "forgetting": 0.014124999999999999
+     }
+    ]
+   },
+   "proto_gated_evodevo": {
+    "lr": 0.001,
+    "parameters": 469522,
+    "valid_mean": 0.8148893797469828,
+    "test_mean": 0.8167,
+    "test_std": 0.01224772087641885,
+    "forgetting": 0.040125,
+    "runs": [
+     {
+      "parameters": 469522,
+      "valid_mean": 0.8302091913204279,
+      "test_mean": 0.8326,
+      "test_per_task": [
+       0.898,
+       0.7905,
+       0.7725,
+       0.8665,
+       0.8355
+      ],
+      "forgetting": 0.011124999999999996
+     },
+     {
+      "parameters": 469522,
+      "valid_mean": 0.8115392113336523,
+      "test_mean": 0.8028000000000001,
+      "test_per_task": [
+       0.883,
+       0.6725,
+       0.6835,
+       0.9035,
+       0.8715
+      ],
+      "forgetting": 0.06887500000000002
+     },
+     {
+      "parameters": 469522,
+      "valid_mean": 0.8029197365868683,
+      "test_mean": 0.8147,
+      "test_per_task": [
+       0.903,
+       0.6545,
+       0.841,
+       0.8715,
+       0.8035
+      ],
+      "forgetting": 0.040374999999999994
+     }
+    ]
+   },
+   "surprise_proto_evodevo": {
+    "lr": 0.003,
+    "parameters": 394312,
+    "valid_mean": 0.7949192754865123,
+    "test_mean": 0.7980666666666667,
+    "test_std": 0.030519975243910157,
+    "forgetting": 0.09370833333333335,
+    "runs": [
+     {
+      "parameters": 394312,
+      "valid_mean": 0.8126321116956128,
+      "test_mean": 0.8160000000000001,
+      "test_per_task": [
+       0.897,
+       0.564,
+       0.823,
+       0.913,
+       0.883
+      ],
+      "forgetting": 0.07287500000000002,
+      "growth_steps": [
+       303,
+       903,
+       1203
+      ],
+      "n_modules": 4
+     },
+     {
+      "parameters": 319102,
+      "valid_mean": 0.7526025441729627,
+      "test_mean": 0.7551,
+      "test_per_task": [
+       0.856,
+       0.5465,
+       0.5655,
+       0.9155,
+       0.892
+      ],
+      "forgetting": 0.14500000000000002,
+      "growth_steps": [
+       303,
+       1203
+      ],
+      "n_modules": 3
+     },
+     {
+      "parameters": 394312,
+      "valid_mean": 0.8195231705909614,
+      "test_mean": 0.8230999999999999,
+      "test_per_task": [
+       0.8555,
+       0.6175,
+       0.8625,
+       0.8805,
+       0.8995
+      ],
+      "forgetting": 0.06325,
+      "growth_steps": [
+       303,
+       903,
+       1203
+      ],
+      "n_modules": 4
+     }
+    ]
+   }
+  }
+ }
+}

@@ -17,6 +17,7 @@ including Online-EWC and AdamW-State-Reset baselines.
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import math
 from pathlib import Path
@@ -147,11 +148,11 @@ class ProtoGatedContinualResNet(nn.Module):
         self.protos: list[torch.Tensor] = [torch.zeros(self.proto_dim)]
         self.proto_ready: list[bool] = [False]
         self.active_module: int | None = 0  # during training only; ALWAYS None at eval (0 task IDs)!
+        self.freeze_proto_update: bool = False  # pauses EMA while surprise detector confirms a shift
 
     def grow_branch(self, device: torch.device) -> list[nn.Parameter]:
         br = ZeroInitResBranch(self.c_top, self.branch_mid).to(device)
         hd = nn.Linear(self.c_top, self.num_classes).to(device)
-        # Match existing active head initially for smooth transition, zero-init residual branch
         nn.init.zeros_(hd.weight)
         nn.init.zeros_(hd.bias)
         self.branches.append(br)
@@ -165,18 +166,29 @@ class ProtoGatedContinualResNet(nn.Module):
         z = self.proto_pool(h.detach()).flatten(1)
         return F.normalize(z, dim=-1, eps=1e-6)
 
+    @torch.no_grad()
+    def batch_proto_similarity(self, x: torch.Tensor) -> float:
+        """Unsupervised cosine affinity of current batch's stem features to active module centroid."""
+        k = self.active_module if self.active_module is not None else 0
+        if not self.proto_ready[k]:
+            return 1.0
+        h = self.stem(x)
+        mean_z = F.normalize(self._stem_desc(h).mean(dim=0), dim=-1, eps=1e-6)
+        return float((mean_z * self.protos[k].to(h.device)).sum().item())
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         h = self.stem(x)
         z = self._stem_desc(h)
         if self.training and self.active_module is not None:
             k = self.active_module
-            with torch.no_grad():
-                mean_z = F.normalize(z.mean(dim=0), dim=-1, eps=1e-6)
-                if not self.proto_ready[k]:
-                    self.protos[k] = mean_z.to(h.device)
-                    self.proto_ready[k] = True
-                else:
-                    self.protos[k] = F.normalize(0.98 * self.protos[k].to(h.device) + 0.02 * mean_z, dim=-1, eps=1e-6)
+            if not self.freeze_proto_update:
+                with torch.no_grad():
+                    mean_z = F.normalize(z.mean(dim=0), dim=-1, eps=1e-6)
+                    if not self.proto_ready[k]:
+                        self.protos[k] = mean_z.to(h.device)
+                        self.proto_ready[k] = True
+                    else:
+                        self.protos[k] = F.normalize(0.98 * self.protos[k].to(h.device) + 0.02 * mean_z, dim=-1, eps=1e-6)
             hk = F.relu(h + self.branches[k](h))
             return self.heads[k](self.pool(hk).flatten(1))
 
@@ -328,19 +340,20 @@ def run_continual_method(tasks: list[dict], method: str, *, lr: float, seed: int
     torch.manual_seed(seed)
     gen = torch.Generator().manual_seed(seed * 997 + 13)
 
-    is_proto = method in ("proto_gated_evodevo", "proto_zeromem_evodevo")
+    is_surprise_proto = (method == "surprise_proto_evodevo")
+    is_proto = is_surprise_proto or method in ("proto_gated_evodevo", "proto_zeromem_evodevo")
     is_gated = (method == "gated_evodevo")
     is_grow = is_proto or is_gated or method in ("adamw_evodevo", "zeromem_evodevo")
     use_keep = is_grow or method in ("static_adamw_keep", "static_zeromem_keep")
     use_ewc = (method == "adamw_ewc")
+    use_si = (method == "adamw_si")
+    use_lwf = (method == "adamw_lwf")
     opt_kind = ("zeromem_sign" if "zeromem" in method else ("sgd" if method == "sgd" else ("adamw_reset" if method == "adamw_reset" else "adamw")))
 
     if is_proto:
-        # Stem consolidates strongly (`keep_p = 0.15`) so earlier Hebbian centroids stay aligned!
         model = ProtoGatedContinualResNet(width=32, branch_mid=32, num_classes=10, proto_temp=15.0).to(device)
         eff_keep = 0.15
     else:
-        # Matched final parameter count: growing starts with 1 branch and adds 1 per subsequent task -> 5 total!
         model = ContinualResNet(width=32, n_branches_init=(1 if is_grow else 5),
                                 branch_mid=32, num_classes=10, gated=is_gated).to(device)
         eff_keep = keep_p
@@ -348,15 +361,29 @@ def run_continual_method(tasks: list[dict], method: str, *, lr: float, seed: int
     param_groups = [{"params": list(model.parameters()), "plasticity": 1.0}]
     opt = _make_opt(opt_kind, param_groups, lr)
 
-    # Online-EWC accumulators
+    # Online-EWC, SI, and LwF state
     ewc_fisher: dict[str, torch.Tensor] = {}
     ewc_anchor: dict[str, torch.Tensor] = {}
+    si_omega: dict[str, torch.Tensor] = {}
+    si_anchor: dict[str, torch.Tensor] = {n: p.detach().clone() for n, p in model.named_parameters()}
+    si_w: dict[str, torch.Tensor] = {n: torch.zeros_like(p) for n, p in model.named_parameters()}
+    si_c = 1.0
+    lwf_teacher: nn.Module | None = None
+    seen_classes: list[int] = []
+
+    # 100% task-boundary-free autonomous shift detector state (`surprise_proto_evodevo`)
+    loss_slow = math.nan
+    steps_since_grow = 0
+    surprise_streak = 0
+    global_step = 0
+    growth_steps: list[int] = []
+    max_modules = len(tasks)
 
     peak_valid = [0.0] * len(tasks)
     peak_test = [0.0] * len(tasks)
 
     for t_idx, task in enumerate(tasks):
-        if t_idx > 0:
+        if t_idx > 0 and not is_surprise_proto:
             if use_keep:
                 for g in param_groups:
                     g["plasticity"] = max(0.02 if is_proto else 0.05, g["plasticity"] * eff_keep)
@@ -384,9 +411,47 @@ def run_continual_method(tasks: list[dict], method: str, *, lr: float, seed: int
         n_tr = len(Y_tr)
         model.train()
         for _ in range(steps_per_task):
+            global_step += 1
             idx = torch.randint(n_tr, (batch,), generator=gen)
             xb = X_tr[idx].to(device)
             yb = Y_tr[idx].to(device)
+
+            # Autonomous boundary-free shift detection (ZERO access to `t_idx`!):
+            if is_surprise_proto:
+                steps_since_grow += 1
+                if steps_since_grow >= 60 and len(model.branches) < max_modules:
+                    sim = model.batch_proto_similarity(xb)
+                    with torch.no_grad():
+                        model.freeze_proto_update = True
+                        probe_logits = model(xb)
+                        if classes is not None:
+                            c0, c1 = classes
+                            probe_lv = float(F.cross_entropy(probe_logits[:, [c0, c1]], (yb == c1).long()).item())
+                        else:
+                            probe_lv = float(F.cross_entropy(probe_logits, yb).item())
+                        model.freeze_proto_update = False
+                    loss_spike = math.isfinite(loss_slow) and (probe_lv > 1.35 * loss_slow + 0.25)
+                    proto_novel = (sim < 0.85)
+                    if loss_spike or proto_novel:
+                        surprise_streak += 1
+                        model.freeze_proto_update = True
+                        if surprise_streak >= 3:
+                            new_ps = model.grow_branch(device)
+                            for g in opt.param_groups:
+                                g["plasticity"] = max(0.02, g.get("plasticity", 1.0) * eff_keep)
+                                g["lr"] = lr * g["plasticity"]
+                            opt.add_param_group({"params": new_ps, "plasticity": 1.0, "lr": lr})
+                            growth_steps.append(global_step)
+                            steps_since_grow = 0
+                            surprise_streak = 0
+                            loss_slow = math.nan
+                            model.freeze_proto_update = False
+                    else:
+                        surprise_streak = 0
+                        model.freeze_proto_update = False
+                else:
+                    model.freeze_proto_update = False
+
             logits = model(xb)
             if classes is not None:
                 c0, c1 = classes
@@ -395,18 +460,52 @@ def run_continual_method(tasks: list[dict], method: str, *, lr: float, seed: int
                 lv = F.cross_entropy(sub_logits, sub_y)
             else:
                 lv = F.cross_entropy(logits, yb)
+            lv_scalar = float(lv.detach().item())
+            if is_surprise_proto and not model.freeze_proto_update:
+                loss_slow = lv_scalar if not math.isfinite(loss_slow) else (0.97 * loss_slow + 0.03 * lv_scalar)
+
             if use_ewc and ewc_fisher:
                 pen = 0.0
                 for name, p in model.named_parameters():
                     if name in ewc_fisher:
                         pen = pen + (ewc_fisher[name] * (p - ewc_anchor[name]).pow(2)).sum()
                 lv = lv + 0.5 * ewc_lambda * pen
+            if use_si and si_omega:
+                pen = 0.0
+                for name, p in model.named_parameters():
+                    if name in si_omega:
+                        pen = pen + (si_omega[name] * (p - si_anchor[name]).pow(2)).sum()
+                lv = lv + 0.5 * si_c * pen
+            if use_lwf and lwf_teacher is not None:
+                with torch.no_grad():
+                    old_logits = lwf_teacher(xb)
+                T = 2.0
+                if seen_classes:
+                    kd = F.kl_div(F.log_softmax(logits[:, seen_classes] / T, dim=-1),
+                                  F.softmax(old_logits[:, seen_classes] / T, dim=-1),
+                                  reduction="batchmean") * (T * T)
+                else:
+                    kd = F.kl_div(F.log_softmax(logits / T, dim=-1),
+                                  F.softmax(old_logits / T, dim=-1),
+                                  reduction="batchmean") * (T * T)
+                lv = lv + kd
+
+            if use_si:
+                prev_p = {n: p.detach().clone() for n, p in model.named_parameters()}
             opt.zero_grad(set_to_none=True)
             lv.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            if use_si:
+                grads_snap = {n: (p.grad.detach().clone() if p.grad is not None else None)
+                              for n, p in model.named_parameters()}
             opt.step()
+            if use_si:
+                with torch.no_grad():
+                    for n, p in model.named_parameters():
+                        g_s = grads_snap[n]
+                        if g_s is not None:
+                            si_w[n] += -g_s * (p.detach() - prev_p[n])
 
-        # Estimate Online-EWC diagonal Fisher at task end
         if use_ewc:
             model.eval()
             cur_f = {n: torch.zeros_like(p) for n, p in model.named_parameters()}
@@ -431,28 +530,46 @@ def run_continual_method(tasks: list[dict], method: str, *, lr: float, seed: int
                 ewc_anchor[n] = p.detach().clone()
             model.train()
 
+        if use_si:
+            with torch.no_grad():
+                for n, p in model.named_parameters():
+                    delta = p.detach() - si_anchor[n]
+                    contrib = si_w[n].clamp(min=0.0) / (delta.pow(2) + 1e-2)
+                    si_omega[n] = contrib if n not in si_omega else (si_omega[n] + contrib)
+                    si_anchor[n] = p.detach().clone()
+                    si_w[n].zero_()
+
+        if use_lwf:
+            lwf_teacher = copy.deepcopy(model).eval()
+            if task["classes"] is not None:
+                seen_classes.extend(list(task["classes"]))
+
         peak_valid[t_idx] = _eval_task(model, *task["valid"], classes, device)
         peak_test[t_idx] = _eval_task(model, *task["test"], classes, device)
 
     final_valid = [_eval_task(model, *tk["valid"], None if eval_class_il else tk["classes"], device) for tk in tasks]
     final_test = [_eval_task(model, *tk["test"], None if eval_class_il else tk["classes"], device) for tk in tasks]
     forgetting_test = sum(peak_test[i] - final_test[i] for i in range(len(tasks) - 1)) / (len(tasks) - 1)
-    return {
+    out_d = {
         "parameters": sum(p.numel() for p in model.parameters()),
         "valid_mean": sum(final_valid) / len(tasks),
         "test_mean": sum(final_test) / len(tasks),
         "test_per_task": [round(v, 4) for v in final_test],
         "forgetting": forgetting_test,
     }
+    if is_surprise_proto:
+        out_d["growth_steps"] = growth_steps
+        out_d["n_modules"] = len(model.branches)
+    return out_d
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", default="auto")
-    parser.add_argument("--suite", choices=("v1", "v2_gated"), default="v2_gated")
+    parser.add_argument("--suite", choices=("v1", "v2_gated", "v3_boundary_free"), default="v3_boundary_free")
     parser.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2])
     parser.add_argument("--steps", type=int, default=300)
-    parser.add_argument("--output", type=Path, default=Path("runs/external-continual-v2.json"))
+    parser.add_argument("--output", type=Path, default=Path("runs/external-continual-v3.json"))
     args = parser.parse_args()
     device = _pick_device(args.device)
     print(f"=== Neutral External Continual-Learning Audit ({args.suite}, device={device}, 0% replay) ===", flush=True)
@@ -474,7 +591,7 @@ def main():
             ("adamw_evodevo", [1e-3, 3e-3]),
             ("zeromem_evodevo", [3e-4, 1e-3, 3e-3]),
         ]
-    else:
+    elif args.suite == "v2_gated":
         benchmarks = [
             ("domain_cifar10_taskfree", make_domain_cifar10(cif), False),
             ("split_cifar10_classil", make_split_cifar10(cif), True),
@@ -487,6 +604,20 @@ def main():
             ("gated_evodevo", [1e-3, 3e-3]),
             ("proto_gated_evodevo", [1e-3, 3e-3]),
             ("proto_zeromem_evodevo", [1e-3, 3e-3]),
+        ]
+    else:
+        benchmarks = [
+            ("domain_cifar10_taskfree", make_domain_cifar10(cif), False),
+            ("split_cifar10_classil", make_split_cifar10(cif), True),
+            ("split_cifar10_taskil", make_split_cifar10(cif), False),
+        ]
+        methods = [
+            ("adamw", [1e-3, 3e-3]),
+            ("adamw_ewc", [1e-3, 3e-3]),
+            ("adamw_si", [1e-3, 3e-3]),
+            ("adamw_lwf", [1e-3, 3e-3]),
+            ("proto_gated_evodevo", [1e-3, 3e-3]),
+            ("surprise_proto_evodevo", [1e-3, 3e-3]),
         ]
     report = {"device": str(device), "suite": args.suite, "steps_per_task": args.steps, "seeds": args.seeds, "benchmarks": {}}
     for bname, tasks, is_cil in benchmarks:

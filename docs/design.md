@@ -130,6 +130,23 @@ evolved and *why* it works is part of the research.
   with zero ontology decoders or forced tokenizers, ensuring the exact same
   genome interface scales seamlessly from Milestone 5a through Milestone 6.
 
+### Dimensions of architectural & biological freedom (living framework)
+
+To avoid conflating **morphology** (what units and bodies are made of, their
+geometry, and their dynamics) with **topology** (how units are wired and routed),
+we track freedom across six distinct, non-exhaustive dimensions — noting
+honestly what is currently flexible in **Evolution** vs. **Development** vs.
+**not yet modeled**:
+
+| Dimension | What it covers | Evolution today | Development today | Honest blind spots / not yet modeled |
+|---|---|---|---|---|
+| **1. Compute primitives** *(intra-cell morphology)* | Arithmetic, nonlinearities, stochasticity (`noise`), local projections | High (all 28 generic ops freely composable in `Graph`, `rule`, `dev_rule`) | Low (inserts residual `linear`, `tanh`/`relu`, `mul`, `add`) | Development does not yet compose arbitrary compute ops |
+| **2. State & temporal dynamics** *(event / neural dynamics)* | Recurrence (`scan`), persistent cross-turn state (`resize_state`), continuous vs. discrete/spiking dynamics | Moderate (synchronous discrete-time `scan` + evolvable state width `D`; spiking threshold/reset can be emulated via `where`, not native) | None yet (cannot grow `scan` loops or state width mid-lifetime) | True **spiking / event-driven** asynchronous neurons, membrane time constants, continuous-time ODEs, and neuromodulatory compartments |
+| **3. Spatial & physical morphology** *(geometric & embodied form)* | Tensor geometry (rank, widths, spatial shifts, pooling) **and** physical space (wiring length, sensory/motor body geometry) | High for tensor geometry; **0% for physical space** | Very low (`atomic_shift` + upcoming `atomic_widen`; no mid-lifetime rank/axis change) | Spatial embedding with distance-dependent wiring cost/delay; evolvable sensorimotor morphology (saccades, variable crops, embodied bodies) |
+| **4. Wiring & control flow** *(topology)* | Connectivity, branching/merging, weight sharing, modular reuse (`call`), dynamic routing (`matmul`, gating), cyclicity | High for DAGs + bounded `scan` (`≤ 32` steps) | Moderate (residual insertion, coupling, prototype gating, near-zero branch pruning) | **Acyclic DAG restriction** (no arbitrary cyclic graphs or adaptive-halting / variable-depth loops); no arbitrary mid-lifetime edge rewiring |
+| **5. Credit assignment & plasticity** *(learning dynamics)* | Weight-update rules (`Graph.rule`): backprop, hybrid surprise/Hebbian, pure zero-`backward()` rules | High (unified 10-base `Graph.rule` across all entry points, `K = 0..4` states) | Plasticity gating (`keep_p`) via `Graph.dev_rule` | Elementwise per-parameter updates only; no arbitrary multi-phase energy relaxation (Equilibrium Propagation / Predictive Coding) yet |
+| **6. Developmental morphogenesis** *(growth & consolidation rules)* | `Graph.dev_rule` transforming dimensions 1–5 *during* one lifetime from local telemetry | Free evolution of parameter-free `Graph.dev_rule` | Function-preserving growth, pruning, and critical-period consolidation | Fixed checkpoint cadence (`dev_interval`), uniform `keep_p` across prior weights, narrow reach into dimensions 1–3 |
+
 ### Open design questions
 
 - **Causal Evo-Devo (`M6-2`) — 3/3 causal pass on symbolic shift; natural-modality Evo-Devo next:**

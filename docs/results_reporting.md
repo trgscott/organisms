@@ -1003,6 +1003,31 @@ To solve the unconditional-sum interference diagnosed on task-free Domain-CIFAR-
 - **3-stage symbolic zero-replay confirmation (`m62d-3stage-shift.json`, seeds `1170..1172`, `1M`/arm):** Confirmed the exact same lesson inside pure-atomic evolution — without Hebbian prototype routing, `Evo-Devo = 25.1%` tied `Static = 25.1%` and `Control = 25.4%` (all above the 40k Continual Transformer's `22.9%`, with Seed 1171 reaching `34.5%` / `S3 = 99.5%` while overwriting `S1`/`S2`), pinpointing **evolvable local Hebbian prototype routing** as the next clean primitive to bring back into `evodevo.py`!
 - **Strict publication / IP watch update:** `proto_gated_evodevo` is now our **#3 high-potential paper & on-device continual-learning IP candidate** (alongside Flash-Tropical and `RMS-Modulated Adam`), pending making training-time module creation **100% task-boundary-free** (triggered automatically by surprise/`loss_delta` like Seed 1072!) and benchmarking against modern expandable baselines (`DER`, `LwF`, `SI`, `MoE-CL`) on Split-CIFAR-100.
 
+### 15.2 100% Task-Boundary-Free Surprise-Triggered Evo-Devo (`external-continual-v3.json`) & `atomic_widen` / `atomic_proto_branch` (`m62e-3stage-proto-widen.json`)
+
+To remove the last training-time task-boundary oracle (`t_idx > 0`) and compare
+against modern zero-replay baselines (**Synaptic Intelligence `SI`** and
+**Learning without Forgetting `LwF`**), we built **`surprise_proto_evodevo`**
+(monitoring fast/slow loss surprise + stem-centroid cosine novelty with **zero
+task-boundary oracle at train OR test, zero replay images, and zero teacher
+snapshot**):
+
+| Benchmark (`3` seeds, `0%` replay, ~465k cap) | `AdamW` *(464k)* | `Online-EWC` *(464k, bdry)* | `SI` *(464k, bdry)* | `LwF` *(464k + 464k teacher, bdry)* | `proto_gated_evodevo` *(469k, bdry)* | **`surprise_proto_evodevo` (100% boundary-free!)** |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Domain-CIFAR-10** *(Task-Free, 0 task IDs)* | `25.0% ± 1.3%` *(fg `+35.6%`)* | `22.5% ± 0.9%` *(fg `+36.0%`)* | `23.8% ± 0.4%` *(fg `+35.8%`)* | **`37.1% ± 1.3%`** *(fg `+16.0%`, `155s`)* | `31.3% ± 1.6%` *(fg **`+9.5%`**)* | **`34.0% ± 1.1%`** *(fg `+10.8%`, **`394k`**, `112s`!)* |
+| **Split-CIFAR-10 Class-IL** *(10-way, 0 task IDs)* | `17.3% ± 1.0%` *(fg `+86.8%`)* | `17.7% ± 0.5%` *(fg `+84.9%`)* | `17.6% ± 0.2%` *(fg `+86.1%`)* | `17.8% ± 0.2%` *(fg `+84.6%`, `120s`)* | **`28.5% ± 2.3%`** *(fg **`+50.6%`**, `65s`)* | **`28.4% ± 0.9%`** *(fg `+65.2%`, `469k`, `78s`!)* |
+| **Split-CIFAR-10 Task-IL** *(2-way masked)* | `71.8% ± 1.3%` *(fg `+21.7%`)* | `73.4% ± 2.0%` *(fg `+20.4%`)* | `74.9% ± 2.7%` *(fg `+17.6%`)* | **`88.1% ± 0.6%`** *(fg **`+1.4%`**, `123s`)* | `81.7% ± 1.2%` *(fg `+4.0%`, `68s`)* | **`79.8% ± 3.1%`** *(fg `+9.4%`, **`394k`**, `86s`)* |
+
+- **Key scientific takeaways from `external-continual-v3.json`:**
+  1. **Autonomous shift detection actually *beat* the task-boundary oracle on Domain-CIFAR-10 (`34.0%` vs `31.3%`, `+2.7 pp`, 15% fewer params `394k`)** by sharing Module 0 across 0° and 90° while splitting 180°, 270°, and RGB-inversion within **3 steps** of the hidden transitions (`[603, 903, 1203]`)!
+  2. **On the hardest setting — 10-way Split-CIFAR-10 Class-IL (0% replay, 0 task IDs) — `LwF` (`17.8%`), `SI` (`17.6%`), `Online-EWC` (`17.7%`), and `AdamW` (`17.3%`) ALL collapsed completely**, while 100% boundary-free **`surprise_proto_evodevo` reached `28.4% ± 0.9%`** (`+10.6 pp` over `LwF`, 35% faster, 2.5× lower variance than boundary-oracle `proto_gated_evodevo`!).
+  3. **Honest trade-off vs. `LwF`:** When task boundaries ARE known and an extra full-network teacher snapshot + 2× forward pass is permitted, functional distillation (`LwF`) still leads on Task-IL (`88.1%` vs `79.8–81.7%`) and Domain-IL (`37.1%` vs `34.0%`) — while collapsing completely on Class-IL (`17.8%` vs `28.4%`).
+- **Morphological substrate upgrade (`evodevo.py`, `m62e-3stage-proto-widen.json`):**
+  - Added two bit-exact (`0.00e+00`) developmental primitives to [evodevo.py](../substrate/evodevo.py) (bringing `ATOMIC_DEV_OPS` to 8): Layer-2 geometric **`atomic_widen`** (Net2WiderNet `D -> D + delta` with zero-padded outgoing weights) and pure-28-primitive Layer-3 **`atomic_proto_branch`** (cosine-gated residual branch anchored to a frozen local Hebbian centroid `dg_proto*`, zero custom ops!).
+  - On `continual_3stage_shift` (`m62e-3stage-proto-widen.json`, seeds `1180..1182`, `1M`/arm), `Evo-Devo = 22.8%` trailed `Static = 26.5%` (`0/3` active selection seeds) because partitioning `op_logit` into 8 narrow `0.35`-wide bins plus `atomic_proto_branch`'s 16-node cost inside a 64-node cap made discovering it alongside a 3-stage birth graph rare — cleanly motivating a dedicated **discrete/categorical developmental-op selector or compact `call`-encapsulated prototype primitive** in Milestone 7.
+- **Strict publication / IP watch verdict:** `surprise_proto_evodevo` beating `LwF` / `SI` / `EWC` / `AdamW` by **`+10.6 pp`** on zero-replay Class-IL with **zero task boundaries at train OR test** is a genuinely strong scientific signal. Because `LwF` still leads on Task-IL/Domain-IL and we have not yet scaled to 10-task Split-CIFAR-100 or combined `surprise_proto_evodevo + LwF` distillation, it is **still safe to keep public today**, while remaining our clearest candidate to spin off into a private paper staging repo if a combined `Surprise-Proto-EvoDevo` push sweeps Split-CIFAR-100.
+
+
 
 
 

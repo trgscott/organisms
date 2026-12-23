@@ -663,19 +663,25 @@ plasticity):
   and [rules.py](../substrate/rules.py) to match [evodevo.py](../substrate/evodevo.py)
   on the unified 10-base `Graph.rule` starter (`forbid_grad = False`), so every
   search entry point can freely evolve backprop, hybrid, or zero-backprop rules.
-- **Context-gated branching, pruning & Hebbian prototype-routed Evo-Devo (`external-continual-v2.json`, `m62d-3stage-shift.json`):**
-  Added bit-exact `0.00e+00` `atomic_gate_branch` and `prune_unused_branch` to
-  [evodevo.py](../substrate/evodevo.py) and tested `gated_evodevo` vs.
-  **`proto_gated_evodevo`** (unsupervised local Hebbian 2×2 stem centroids, 0%
-  replay, 0 task IDs at test time) on MPS CIFAR-10. While learned gating alone
-  still suffered interference on task-free Domain-IL (`22.6%`) and Class-IL
-  (`17.6%`) — matching the 3-stage symbolic result (`m62d-3stage-shift.json`,
-  `25.1%` vs `22.9%` 40k Transformer) — **`proto_gated_evodevo` swept all 3
-  zero-replay CIFAR-10 benchmarks** at matched ~465k params and **30–46% faster**
-  than `Online-EWC`: **Domain-CIFAR-10 `31.3%`** (`+6.3 pp > AdamW`, `+8.8 pp >
-  EWC`, 3.7× less forgetting), **Split-CIFAR-10 Class-IL `28.5%`** (`+11.2 pp >
-  AdamW`, `+10.8 pp > EWC`), and **Split-CIFAR-10 Task-IL `81.7%`** (`+9.9 pp >
-  AdamW`, `+8.3 pp > EWC`, `forget +4.0%`, 5.4× less forgetting).
+- **Context-gated branching, pruning & Hebbian prototype-routed Evo-Devo (`external-continual-v2/v3.json`, `m62d/e-3stage*.json`):**
+  Added bit-exact `0.00e+00` `atomic_gate_branch`, `prune_unused_branch`,
+  Layer-2 Net2WiderNet **`atomic_widen`**, and pure-28-primitive Hebbian
+  **`atomic_proto_branch`** (`8` total `ATOMIC_DEV_OPS`) to
+  [evodevo.py](../substrate/evodevo.py), plus the 6-dimension architectural &
+  biological freedom taxonomy in [design.md](design.md). On MPS CIFAR-10
+  (`0%` replay, ~465k cap), **100% task-boundary-free `surprise_proto_evodevo`**
+  (zero task boundaries at train *or* test, zero teacher copy) detected hidden
+  shifts within 3 steps, **outperforming even the boundary oracle on
+  Domain-CIFAR-10 (`34.0%` vs `31.3%`, `394k` params, `+9.0 pp > AdamW`,
+  `+10.2 pp > SI`, `+11.5 pp > EWC`)** and crushing **all four** baselines
+  including `LwF` (`17.8%`), `SI` (`17.6%`), `EWC` (`17.7%`), and `AdamW`
+  (`17.3%`) on 10-way **Split-CIFAR-10 Class-IL (`28.4% ± 0.9%`, `+10.6 pp >
+  LwF`, 35% faster)** — while `LwF` still led on boundary-informed Task-IL
+  (`88.1%` vs `79.8–81.7%`) and Domain-IL (`37.1%`). On symbolic
+  `continual_3stage_shift`, partitioning `op_logit` into 8 narrow bins +
+  16-node `atomic_proto_branch` cost left selection at `22.8%` vs `26.5%`
+  Static, flagging developmental-op selection & compact module growth as the
+  next Evo-Devo search refinement.
 
 
 

@@ -1193,26 +1193,32 @@ class SubstrateTests(unittest.TestCase):
             cur = r[0]
             self.assertTrue(dev_rule_check(cur))
 
-        # 2. Exact < 1e-6 function preservation across all 5 pure-atomic developmental operators.
+        # 2. Exact < 1e-6 function preservation across all 8 pure-atomic developmental operators
+        #    (including Layer-2 Net2WiderNet `atomic_widen` and Layer-3 Hebbian `atomic_proto_branch`).
         gen = torch.Generator().manual_seed(0)
-        p0 = init_params(g0, gen)
+        b_w = Builder((4, 12), (6, 10))
+        h_w = b_w.linear(b_w.input(0), "h", 12, 8)
+        o1_w = b_w.add("reduce", b_w.linear(h_w, "o1", 8, 6), kind="mean", axis=0)
+        o2_w = b_w.add("reshape", b_w.linear(b_w.input(1), "o2", 10, 1), shape=[6])
+        g_w = b_w.graph(b_w.add("add", o1_w, o2_w))
+        p0 = init_params(g_w, gen)
         xs = [torch.randn(4, 4, 12, generator=gen), torch.randn(4, 6, 10, generator=gen)]
         with torch.no_grad():
-            y0 = forward(g0, p0, xs, gen)[0]
-        edges = _candidate_growth_edges(g0, trace_shapes(g0))
+            y0 = forward(g_w, p0, xs, gen)[0]
+        edges = _candidate_growth_edges(g_w, trace_shapes(g_w))
         for op in ATOMIC_DEV_OPS:
             ok = False
             for edge in edges:
-                res = grow_at_edge(g0, p0, edge, op, torch.Generator().manual_seed(1))
+                res = grow_at_edge(g_w, p0, edge, op, torch.Generator().manual_seed(1), edge_act=xs[0])
                 if res is not None and res[2] == op:
                     g1, p1, _ = res
                     with torch.no_grad():
                         y1 = forward(g1, p1, xs, gen)[0]
                     torch.testing.assert_close(y1, y0, atol=1e-5, rtol=1e-5)
-                    if op == "atomic_gate_branch":
+                    if op in ("atomic_gate_branch", "atomic_proto_branch"):
                         pr = prune_unused_branch(g1, p1)
                         self.assertIsNotNone(pr)
-                        self.assertEqual(pr[0].complexity()["nodes"], g0.complexity()["nodes"])
+                        self.assertEqual(pr[0].complexity()["nodes"], g_w.complexity()["nodes"])
                     ok = True
                     break
             self.assertTrue(ok, f"growth op {op} did not apply")
@@ -1386,6 +1392,8 @@ class SubstrateTests(unittest.TestCase):
         pnet = ProtoGatedContinualResNet(width=8, branch_mid=8, num_classes=10)
         pnet.train()
         _ = pnet(xb)
+        sim0 = pnet.batch_proto_similarity(xb)
+        self.assertGreater(sim0, 0.9)
         pnet.grow_branch(torch.device("cpu"))
         _ = pnet(xb)
         pnet.eval()

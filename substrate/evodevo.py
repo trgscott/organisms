@@ -179,6 +179,8 @@ ATOMIC_DEV_OPS = (
     "atomic_shift",
     "atomic_call_reuse",
     "atomic_gate_branch",
+    "atomic_widen",
+    "atomic_proto_branch",
     "atomic_couple",
 )
 
@@ -190,28 +192,35 @@ _LEGACY_OP_ALIAS = {
 
 
 def _choose_op_kind(op_logit: float) -> str:
-    """Map scalar `op_logit` continuously onto 6 function-preserving atomic developmental edits."""
-    if op_logit < -0.9:
+    """Map scalar `op_logit` continuously onto 8 function-preserving atomic developmental edits."""
+    if op_logit < -1.05:
         return "atomic_linear"
-    if op_logit < -0.45:
+    if op_logit < -0.70:
         return "atomic_unary"
-    if op_logit < 0.0:
+    if op_logit < -0.35:
         return "atomic_shift"
-    if op_logit < 0.45:
+    if op_logit < 0.0:
         return "atomic_call_reuse"
-    if op_logit < 0.9:
+    if op_logit < 0.35:
         return "atomic_gate_branch"
+    if op_logit < 0.70:
+        return "atomic_widen"
+    if op_logit < 1.05:
+        return "atomic_proto_branch"
     return "atomic_couple"
 
 
 def _build_preserved_params(new_graph: Graph, old_params: dict[str, torch.Tensor],
-                            zero_init_names: set[str], generator: torch.Generator) -> dict[str, torch.Tensor]:
+                            zero_init_names: set[str], generator: torch.Generator, *,
+                            custom_inits: dict[str, torch.Tensor] | None = None) -> dict[str, torch.Tensor]:
     """Copy all surviving trained parameters verbatim; initialize newly grown params cleanly
     (forcing exact 0.0 on `zero_init_names` so `f_after(x) == f_before(x)` to < 1e-6!)."""
     fresh = init_params(new_graph, generator)
     out: dict[str, torch.Tensor] = {}
     for name, spec in new_graph.params.items():
-        if name in old_params and tuple(old_params[name].shape) == tuple(spec.shape):
+        if custom_inits and name in custom_inits and tuple(custom_inits[name].shape) == tuple(spec.shape):
+            out[name] = custom_inits[name].detach().to(dtype=fresh[name].dtype).clone().requires_grad_()
+        elif name in old_params and tuple(old_params[name].shape) == tuple(spec.shape):
             out[name] = old_params[name].detach().clone().requires_grad_()
         elif name in zero_init_names:
             out[name] = torch.zeros(spec.shape, dtype=fresh[name].dtype, requires_grad=True)
@@ -220,21 +229,102 @@ def _build_preserved_params(new_graph: Graph, old_params: dict[str, torch.Tensor
     return out
 
 
+def _try_atomic_widen(graph: Graph, params: dict[str, torch.Tensor],
+                      preferred_src: int, generator: torch.Generator, *,
+                      max_nodes: int, max_parameters: int, max_elements: int) -> tuple[Graph, dict[str, torch.Tensor]] | None:
+    """True Layer-2 geometric morphology (Net2WiderNet): widen an internal `linear` layer
+    `D -> D + delta` mid-lifetime while zero-padding outgoing consumer weights for bit-exact
+    `0.00e+00` forward identity and 100% preservation of surviving trained weights!"""
+    target_out = check(graph)
+    w_counts: Counter = Counter(n.attrs.get("weight") for n in graph.nodes if n.op == "linear")
+    for b in graph.bodies.values():
+        w_counts.update(bn.attrs.get("weight") for bn in b.nodes if bn.op == "linear")
+
+    # Candidate internal `linear` nodes (preferring `preferred_src` first, then other widenable layers).
+    lin_ids = [i for i, n in enumerate(graph.nodes) if n.op == "linear"]
+    if preferred_src in lin_ids:
+        lin_ids = [preferred_src] + [i for i in lin_ids if i != preferred_src]
+
+    for lid in lin_ids:
+        if lid in graph.outputs:
+            continue
+        lnode = graph.nodes[lid]
+        w_name = lnode.attrs["weight"]
+        b_name = lnode.attrs.get("bias")
+        if w_counts[w_name] != 1 or w_name not in params:
+            continue
+        consumers = [j for j, n in enumerate(graph.nodes) if lid in n.inputs]
+        if not consumers:
+            continue
+        # Every consumer must be a non-shared `linear` node so zero-padding outgoing rows is exact!
+        if any(graph.nodes[j].op != "linear" or w_counts[graph.nodes[j].attrs["weight"]] != 1
+               or graph.nodes[j].attrs["weight"] not in params for j in consumers):
+            continue
+        d_old = int(lnode.attrs["width"])
+        delta = max(2, min(8, d_old))
+        d_new = min(64, d_old + delta)
+        if d_new <= d_old:
+            continue
+
+        new_nodes = list(graph.nodes)
+        new_attrs = dict(lnode.attrs)
+        new_attrs["width"] = d_new
+        new_nodes[lid] = Node("linear", lnode.inputs, new_attrs)
+        try:
+            cand = resolve(Graph(list(graph.input_shapes), new_nodes, list(graph.outputs),
+                                 dict(graph.params), dict(graph.bodies),
+                                 inherit_scale=graph.inherit_scale, rule=graph.rule,
+                                 dev_rule=graph.dev_rule,
+                                 op_weights=dict(graph.op_weights) if graph.op_weights else None))
+            sz = cand.complexity()
+            if (check(cand) != target_out or sz["nodes"] > max_nodes
+                    or sz["parameters"] > max_parameters
+                    or any(math.prod(s) > max_elements for s in trace_shapes(cand))):
+                continue
+            fresh = init_params(cand, generator)
+            custom: dict[str, torch.Tensor] = {}
+            # Producer linear: preserve [:d_old], fresh-init [d_old:] so gradients flow immediately!
+            old_w = params[w_name].detach()
+            new_w = fresh[w_name].detach().clone()
+            new_w[:, :d_old] = old_w
+            custom[w_name] = new_w
+            if b_name and b_name in params and b_name in cand.params:
+                new_b = torch.zeros(cand.params[b_name].shape, dtype=old_w.dtype)
+                new_b[:d_old] = params[b_name].detach()
+                custom[b_name] = new_b
+            # Consumer linears: preserve [:d_old, :], EXACT 0.0 on [d_old:, :] -> 0.00e+00 identity!
+            for j in consumers:
+                cw = graph.nodes[j].attrs["weight"]
+                old_cw = params[cw].detach()
+                new_cw = torch.zeros(cand.params[cw].shape, dtype=old_cw.dtype)
+                new_cw[:d_old, :] = old_cw
+                custom[cw] = new_cw
+            new_p = _build_preserved_params(cand, params, set(), generator, custom_inits=custom)
+            return cand, new_p
+        except (ValueError, IndexError, RuntimeError, KeyError):
+            continue
+    return None
+
+
 def grow_at_edge(graph: Graph, params: dict[str, torch.Tensor],
                  edge: tuple[int | None, int], op_kind: str,
                  generator: torch.Generator, *,
                  max_nodes: int = 64, max_parameters: int = 20000,
-                 max_elements: int = 8192) -> tuple[Graph, dict[str, torch.Tensor], str] | None:
+                 max_elements: int = 8192,
+                 edge_act: torch.Tensor | None = None) -> tuple[Graph, dict[str, torch.Tensor], str] | None:
     """Apply one strictly function-preserving ATOMIC structural growth edit at `edge` mid-lifetime.
 
-    Five pure-atomic developmental primitives (zero hardcoded MLP/attention macros; all verified
+    Eight pure-atomic developmental primitives (zero hardcoded MLP/attention macros; all verified
     bit-exact `< 1e-6` forward identity while retaining 100% of surviving trained weights):
-      - `atomic_linear`    : `s + W s + b` (`W = 0, b = 0`)
-      - `atomic_unary`     : `s + a * phi(s)` (`a = 0`, `phi in {tanh, relu}`)
-      - `atomic_shift`     : `s + a * shift(s, axis=0, k=±1)` (`a = 0`)
-      - `atomic_call_reuse`: `s + a * call(body, s)` (duplicating an evolved `Body`, or `mean_keep(s)`, `a = 0`)
-      - `atomic_couple`    : pure-bilinear cross-stream residual (`s + W_out(s @ W_k(other)^T)` or
-                             `s + W_out(s * W_k(pool(other)))`, `W_out = 0`, zero `tanh`)
+      - `atomic_linear`      : `s + W s + b` (`W = 0, b = 0`)
+      - `atomic_unary`       : `s + a * phi(s)` (`a = 0`, `phi in {tanh, relu}`)
+      - `atomic_shift`       : `s + a * shift(s, axis=0, k=±1)` (`a = 0`)
+      - `atomic_call_reuse`  : `s + a * call(body, s)` (duplicating an evolved `Body`, or `mean_keep(s)`, `a = 0`)
+      - `atomic_gate_branch` : `s + tanh(W_g s + b_g) * (W_v s + b_v)` (`W_v = 0, b_v = 0`)
+      - `atomic_widen`       : Net2WiderNet `D -> D + delta` on internal `linear` layer (`0.00e+00` identity!)
+      - `atomic_proto_branch`: pure-28-primitive Hebbian prototype-gated residual branch (anchored to
+                               local birth centroid `dg_proto*` with `plasticity = 0.0`, `W_v = 0`)
+      - `atomic_couple`      : pure-bilinear cross-stream residual (`W_out = 0`, zero `tanh`)
     """
     shapes = trace_shapes(graph)
     target_out = check(graph)
@@ -247,12 +337,99 @@ def grow_at_edge(graph: Graph, params: dict[str, torch.Tensor],
     position = len(graph.nodes) if consumer is None else consumer
 
     canonical = _LEGACY_OP_ALIAS.get(op_kind, op_kind)
-    order = [canonical] + [k for k in ("atomic_couple", "atomic_gate_branch", "atomic_shift", "atomic_call_reuse", "atomic_unary", "atomic_linear") if k != canonical]
+    order = [canonical] + [k for k in ("atomic_proto_branch", "atomic_widen", "atomic_couple",
+                                       "atomic_gate_branch", "atomic_shift", "atomic_call_reuse",
+                                       "atomic_unary", "atomic_linear") if k != canonical]
     for kind in order:
         new_params_spec = dict(graph.params)
         zero_names: set[str] = set()
+        custom_inits: dict[str, torch.Tensor] = {}
         try:
-            if kind == "atomic_linear":
+            if kind == "atomic_widen":
+                widened = _try_atomic_widen(graph, params, src, generator,
+                                            max_nodes=max_nodes, max_parameters=max_parameters,
+                                            max_elements=max_elements)
+                if widened is not None:
+                    return widened[0], widened[1], "atomic_widen"
+                continue
+
+            if kind == "atomic_proto_branch":
+                # Pure 28-primitive Hebbian prototype-gated self-routing residual branch:
+                #   s + relu(cos_sim(s, c_proto) - b_thresh) * (W_v s + b_v)  with W_v = 0, b_v = 0!
+                # `dg_proto*` is frozen to backprop (`plasticity = 0.0`) so later stages cannot
+                # corrupt earlier regimes' unsupervised routing centroids!
+                flat_dim = math.prod(sh)
+                use_full = (len(sh) == 2 and flat_dim <= 256)
+                c_dim = flat_dim if use_full else D
+                p_name = _fresh(graph, "dg_proto")
+                b_name = _fresh(graph, "dg_pth", set(graph.params) | {p_name})
+                wv_name = _fresh(graph, "dg_v", set(graph.params) | {p_name, b_name})
+                new_params_spec[p_name] = Param((c_dim,), std=0.0, mean=0.0)
+                new_params_spec[b_name] = Param((1,), std=0.0, mean=0.5)
+                zero_names.update({wv_name + ".w", wv_name + ".b"})
+
+                # Initialize Hebbian centroid from actual current-stage activation if provided!
+                if edge_act is not None and edge_act.numel() > 0:
+                    ad = edge_act.detach()
+                    if use_full:
+                        mean_v = ad.reshape(ad.shape[0], -1).mean(dim=0)
+                    else:
+                        mean_v = ad.reshape(-1, D).mean(dim=0)
+                    if mean_v.numel() == c_dim:
+                        nrm = float(mean_v.norm().item())
+                        c_init = (mean_v / max(nrm, 1e-6)) if nrm > 1e-6 else F.normalize(
+                            torch.randn(c_dim, generator=generator), dim=0, eps=1e-6)
+                    else:
+                        c_init = F.normalize(torch.randn(c_dim, generator=generator), dim=0, eps=1e-6)
+                else:
+                    c_init = F.normalize(torch.randn(c_dim, generator=generator), dim=0, eps=1e-6)
+                custom_inits[p_name] = c_init
+                custom_inits[b_name] = torch.tensor([0.5], dtype=torch.float32)
+
+                if use_full:
+                    def build_proto_full(s, base, pn=p_name, bn=b_name, wv=wv_name, fd=c_dim, d=D):
+                        return [
+                            Node("reshape", (s,), {"shape": [fd]}),                      # base+0: (fd,)
+                            Node("mul", (base, base)),                                   # base+1: s^2
+                            Node("reduce", (base + 1,), {"kind": "sum", "axis": 0, "keep": True}),  # base+2
+                            Node("const", (), {"value": 1e-6}),                          # base+3
+                            Node("add", (base + 2, base + 3)),                           # base+4
+                            Node("sqrt", (base + 4,)),                                   # base+5: ||s||
+                            Node("div", (base, base + 5)),                               # base+6: s_hat
+                            Node("param", (), {"name": pn}),                             # base+7: c_proto
+                            Node("mul", (base + 6, base + 7)),                           # base+8
+                            Node("reduce", (base + 8,), {"kind": "sum", "axis": 0, "keep": True}),  # base+9: cos_sim (1,)
+                            Node("param", (), {"name": bn}),                             # base+10: b_thresh
+                            Node("sub", (base + 9, base + 10)),                          # base+11
+                            Node("relu", (base + 11,)),                                  # base+12: gate (1,)
+                            Node("linear", (s,), {"weight": wv + ".w", "bias": wv + ".b", "width": d}),  # base+13
+                            Node("mul", (base + 12, base + 13)),                         # base+14
+                            Node("add", (s, base + 14)),                                 # base+15
+                        ]
+                    nodes, outputs = _insert(graph.nodes, graph.outputs, edge, build_proto_full)
+                else:
+                    last_ax = len(sh) - 1
+                    def build_proto_ch(s, base, pn=p_name, bn=b_name, wv=wv_name, ax=last_ax, d=D):
+                        return [
+                            Node("mul", (s, s)),                                         # base+0
+                            Node("reduce", (base,), {"kind": "sum", "axis": ax, "keep": True}),  # base+1
+                            Node("const", (), {"value": 1e-6}),                          # base+2
+                            Node("add", (base + 1, base + 2)),                           # base+3
+                            Node("sqrt", (base + 3,)),                                   # base+4
+                            Node("div", (s, base + 4)),                                  # base+5: s_hat
+                            Node("param", (), {"name": pn}),                             # base+6: c_proto (D,)
+                            Node("mul", (base + 5, base + 6)),                           # base+7
+                            Node("reduce", (base + 7,), {"kind": "sum", "axis": ax, "keep": True}),  # base+8: cos_sim
+                            Node("param", (), {"name": bn}),                             # base+9: b_thresh
+                            Node("sub", (base + 8, base + 9)),                           # base+10
+                            Node("relu", (base + 10,)),                                  # base+11: gate
+                            Node("linear", (s,), {"weight": wv + ".w", "bias": wv + ".b", "width": d}),  # base+12
+                            Node("mul", (base + 11, base + 12)),                         # base+13
+                            Node("add", (s, base + 13)),                                 # base+14
+                        ]
+                    nodes, outputs = _insert(graph.nodes, graph.outputs, edge, build_proto_ch)
+
+            elif kind == "atomic_linear":
                 w_name = _fresh(graph, "dg_l")
                 zero_names.update({w_name + ".w", w_name + ".b"})
 
@@ -415,7 +592,7 @@ def grow_at_edge(graph: Graph, params: dict[str, torch.Tensor],
                     or sz["parameters"] > max_parameters
                     or any(math.prod(s) > max_elements for s in trace_shapes(cand))):
                 continue
-            new_p = _build_preserved_params(cand, params, zero_names, generator)
+            new_p = _build_preserved_params(cand, params, zero_names, generator, custom_inits=custom_inits)
             return cand, new_p, kind
         except (ValueError, IndexError, RuntimeError, KeyError):
             continue
@@ -640,17 +817,31 @@ def develop_and_train(genome: Graph, stages: list[tuple[list[torch.Tensor], torc
                                 cons_logit = float(c_logits[best_i].item())
                     if trigger and edge_pick is not None:
                         old_names = set(params.keys())
+                        edge_act = None
+                        if op_kind == "atomic_proto_branch":
+                            from substrate.graph import _Env, _apply
+                            src_id = _source(cur_graph.nodes, cur_graph.outputs, edge_pick)
+                            with torch.no_grad():
+                                _env = _Env(params, cur_graph.bodies, gen, b_xs[0].dtype)
+                                _vs = []
+                                for _n in cur_graph.nodes[:src_id + 1]:
+                                    _vs.append(_apply(_n, [_vs[j] for j in _n.inputs], b_xs, _env))
+                                edge_act = _vs[src_id].detach()
                         grown = grow_at_edge(cur_graph, params, edge_pick, op_kind, gen,
-                                             max_nodes=max_nodes, max_parameters=max_parameters)
+                                             max_nodes=max_nodes, max_parameters=max_parameters,
+                                             edge_act=edge_act)
                         if grown is not None:
                             new_g, new_p, used_kind = grown
                             keep_p = 1.0 / (1.0 + math.exp(max(-10.0, min(10.0, cons_logit))))
                             for k in old_names:
                                 if k in new_p:
-                                    plasticity[k] = max(0.01, plasticity.get(k, 1.0) * keep_p)
+                                    if k.startswith("dg_proto"):
+                                        plasticity[k] = 0.0
+                                    else:
+                                        plasticity[k] = max(0.01, plasticity.get(k, 1.0) * keep_p)
                             for k in new_p:
                                 if k not in old_names:
-                                    plasticity[k] = 1.0
+                                    plasticity[k] = 0.0 if k.startswith("dg_proto") else 1.0
                             growth_log.append({
                                 "step": global_step, "stage": stage_idx, "op": used_kind,
                                 "keep_plastic": round(keep_p, 4),
