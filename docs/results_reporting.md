@@ -1027,6 +1027,52 @@ snapshot**):
   - On `continual_3stage_shift` (`m62e-3stage-proto-widen.json`, seeds `1180..1182`, `1M`/arm), `Evo-Devo = 22.8%` trailed `Static = 26.5%` (`0/3` active selection seeds) because partitioning `op_logit` into 8 narrow `0.35`-wide bins plus `atomic_proto_branch`'s 16-node cost inside a 64-node cap made discovering it alongside a 3-stage birth graph rare — cleanly motivating a dedicated **discrete/categorical developmental-op selector or compact `call`-encapsulated prototype primitive** in Milestone 7.
 - **Strict publication / IP watch verdict:** `surprise_proto_evodevo` beating `LwF` / `SI` / `EWC` / `AdamW` by **`+10.6 pp`** on zero-replay Class-IL with **zero task boundaries at train OR test** is a genuinely strong scientific signal. Because `LwF` still leads on Task-IL/Domain-IL and we have not yet scaled to 10-task Split-CIFAR-100 or combined `surprise_proto_evodevo + LwF` distillation, it is **still safe to keep public today**, while remaining our clearest candidate to spin off into a private paper staging repo if a combined `Surprise-Proto-EvoDevo` push sweeps Split-CIFAR-100.
 
+---
+
+## 16. Milestone 7 Bridge: Multi-Turn Raw-RGB + Raw-Char Physical Repair (`m7-natural-dialogue.json`)
+
+**Pre-declared before running (code frozen, zero edits between arms):**
+- **Environment ([natural_world.py](../substrate/natural_world.py), `natural_dialogue`):**
+  Unifies Milestone 5b (`grounded_dialogue`: 2-turn physical state-changing
+  interactive repair with evolvable persistent memory `D = 2 -> [1, 32]` via
+  `resize_state`) with Milestone 6-1 (raw noisy `24×24×3` RGB visual patches
+  `[16, 108]` + raw variable-length 48-character English `[48, 28]`, zero
+  tokenizers, zero explicit `(x, y)` coordinates):
+  - Turn 1 names ONE attribute (`"pick the crimson one"` / `"grab a circle
+    object"`) on a symmetric 6-object scene (exact `50.0%` Turn-1 ceiling,
+    `16.7%` `world_only`). On `held_out`, ALL 6 scene objects come strictly from
+    unseen `(color, shape)` pairs (`HELD_OUT_COMBOS` + `VALID_COMBOS`, zero seen
+    RGB combos!) paired with unseen Turn-1 and Turn-2 English carrier phrasings.
+  - Turn 2 physically draws a bright 1-pixel RGB selection frame around the
+    agent's Turn-1 pick `a_1` and emits conditional raw-character directional
+    repair (`yes` / `left` / `right` / `above` / `below`, NEVER repeating the
+    Turn-1 attribute!).
+- **Baselines (`3` seeds, `1,000` steps, `2,048` train examples):**
+  - `linear_start (D=2, 903p)`: `valid = 19.4%`, `held_out = 19.1%`, `repair = 14.1%`, `world_only = 12.8%`
+  - `witness_nat_dlg (6,522p, 28-prim)`: `valid = 33.4%`, `held_out = 23.4%`, `world_only = 18.0%`
+  - `MultiTurnViTVLM (54,305p)`: `valid = 59.9%`, **`held_out = 33.5%`**, `repair = 6.8%`, `zero_state = 34.0%`, `no_feedback = 12.6%` (`-20.9 pp`), `shuf_chars = 20.4%` (`-13.1 pp`), `world_only = 18.0%`
+- **Search protocol (`runs/m7-natural-dialogue.json`):** 100% debt-free pure-atomic
+  Darwinian defaults, unified 10-base `Graph.rule`, `resize_state`,
+  `--ecological-fitness`, `1,000,000` gradient steps/arm across 3 fresh paired
+  seeds (`1200..1202`, `selection=True` vs `selection=False`).
+
+### 16.1 Results (`runs/m7-natural-dialogue.json`, `3` fresh paired seeds `1200..1202`, 100% unseen held-out RGB scenes)
+
+| Model / Arm (`1,000` steps, `2,048` train ex) | Params | `valid` | **`held_out`** *(per seed)* | **`repair`** | `0_state` | `no_fb` *(drop)* | `shuf_c` *(drop)* | `world` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `linear_start (D = 2)` | `903` | `19.4%` | `19.1%` | `14.1%` | `19.2%` | `14.3%` | `18.4%` | `12.8%` |
+| Hand-built `witness_nat_dlg` *(28-prim)* | `6,522` | `33.4%` | `23.4%` | `2.8%` | `20.9%` | `21.6%` | `27.7%` | `18.0%` |
+| Tuned `MultiTurnViTVLM` *(54k ViT)* | `54,305` | **`59.9%`** | `33.5%` | `6.8%` | `34.0%` | `12.6%` *(-20.9 pp)* | `20.4%` *(-13.1 pp)* | `18.0%` |
+| **Pure-Atomic Selection (`1200..1202`, 1M steps)** | `3.7k–10.5k` | `37.8%` | **`41.0%`** *(**33.9, 47.9, 41.3%**)* | **`35.7%`** *(peak **44.5%**)* | `41.1%` | **`18.3%`** *(**-22.7 pp**)* | **`23.4%`** *(**-17.6 pp**)* | **`17.3%`** |
+| Control (`selection=False`, `1200..1202`, 1M steps) | `987–1,100` | `34.4%` | `32.4%` *(36.8, 26.6, 34.0%)* | `28.7%` | `28.0%` | `14.9%` | `22.4%` | `12.6%` |
+
+- **Key takeaways:**
+  1. **3/3 selection seeds beat the 54,305-param `MultiTurnViTVLM` (`33.5%`) on 100% unseen held-out scenes (`+7.5 pp` mean, `5×–15×` fewer parameters!) and beat paired controls (`+8.6 pp`, `3/3` lower `valid_loss`: `0.6435` vs `0.7158`)** while achieving **5.3× higher interactive repair** (`35.7%` vs `6.8%`).
+  2. **Standout architecture — Seed 1201 (`47.9%` [`min 47.0%`], `repair = 44.5%`, `3,665` params — 14.8× smaller than `MultiTurnViTVLM`):** Spontaneously invented a **28×28 character co-occurrence Gram matrix** projected through an exact **rank-2 `(x, y)` coordinate bottleneck** (`linear(13 -> 2)` → `16`-cell 2D spatial direction map) summed with a `sin`-filtered raw-RGB occupancy & cursor-highlight detector (`no_feedback` drops `-24.3 pp`). Seed 1202 (`41.3%`, `min 40.2%`, `repair = 34.1%`) showed massive character-order dependence (**`shuf_c = 12.2%`, `-29.1 pp`!**) and `-24.7 pp` no-feedback drop.
+  3. **Honest Milestone 7 frontier (`zero_state = 41.1%` vs `41.0%`):** Both `MultiTurnViTVLM` (`0_st = 34.0%`) and all 3 selection winners solved 2D interactive repair **purely reactively** from Turn-2's physical cursor highlight + raw-char direction without yet fusing Turn-1's color/shape memory through `state_1` (`D = 1..2`), capping pure-reactive repair near ~48% and leaving persistent raw-RGB cross-turn belief memory (`50% → 85%+`) as the clear next Milestone 7 target.
+
+
+
 
 
 

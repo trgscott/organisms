@@ -683,6 +683,30 @@ plasticity):
   Static, flagging developmental-op selection & compact module growth as the
   next Evo-Devo search refinement.
 
+### Stage 26 — Milestone 7 Bridge: Multi-Turn Physical Raw-RGB + Raw-Char Interactive Repair (`m7-natural-dialogue.json`)
+
+Unified Milestone 5b (`grounded_dialogue`, 2-turn physical state-changing repair
++ evolvable persistent memory `resize_state`) with Milestone 6-1 (raw noisy
+`24×24×3` RGB patches `[16, 108]` + raw 48-char English `[48, 28]`, 100% unseen
+`(color, shape)` objects & unseen carrier phrasings on `held_out`):
+
+- **3/3 pure-atomic selection seeds beat the 54,305-param `MultiTurnViTVLM` (`33.5%`):**
+  Pure-atomic Darwinian search (`--ecological-fitness`, 10-base `Graph.rule`,
+  `1M` steps/arm) averaged **`41.0%`** (`33.9%, 47.9%, 41.3%`) vs **`32.4%`**
+  paired control (`+8.6 pp`, `3/3` lower `valid_loss`) with **`35.7%` interactive
+  repair** (**5.3×** `MultiTurnViTVLM`'s `6.8%`), `-22.7 pp` no-feedback drop,
+  `-17.6 pp` char-order drop, and `17.3%` `world_only`.
+- **Seed 1201 (`47.9%` / `min 47.0%`, `repair = 44.5%`, `3,665` params — 14.8×
+  smaller than `MultiTurnViTVLM`):** Spontaneously invented a **28×28 character
+  co-occurrence Gram matrix** projected through an exact **rank-2 `(x, y)`
+  coordinate bottleneck** summed with a `sin`-filtered raw-RGB occupancy &
+  cursor detector.
+- **Open Milestone 7 frontier:** Both `MultiTurnViTVLM` and all 3 evolved
+  winners repaired reactively from Turn 2's physical RGB cursor + raw-char
+  direction (`zero_state = 41.1%` vs `41.0%`), leaving persistent cross-turn
+  raw-RGB belief memory (`50% → 85%+`) as the next interactive-language frontier.
+
+
 
 
 

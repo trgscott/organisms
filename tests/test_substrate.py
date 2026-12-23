@@ -1167,6 +1167,23 @@ class SubstrateTests(unittest.TestCase):
         self.assertIn("control_shuffled_words_mean", conf["winner"])
         self.assertIn("control_shuffled_chars_mean", conf["winner"])
 
+        # Milestone 7 bridge: 2-turn physical state-changing raw-RGB + raw-char `natural_dialogue`.
+        from substrate.natural_world import (
+            eval_multiturn_vit_vlm, natural_dialogue_task, natural_dialogue_witness,
+        )
+        nd_data = natural_dialogue_task(0, train_examples=32, eval_examples=16)
+        nd_wit = natural_dialogue_witness(width=12, state_dim=16)
+        self.assertEqual(check(nd_wit), [(N_PATCHES,), (16,)])
+        mt_res = eval_multiturn_vit_vlm(nd_data, d_model=16, n_layers=1, steps=4, batch=16, seeds=1)
+        self.assertIn("held_out_repair_only", mt_res)
+        self.assertIn("control_zero_state", mt_res)
+        nd_run = search(0, candidates=12, workers=1, steps=6, examples=32, task="natural_dialogue",
+                        ecological_fitness=True, verify_trainings=1, finalists=2)
+        nd_conf = confirm(nd_run["winner_genome"], 0, steps=6, examples=32, trainings=2, task="natural_dialogue")
+        for k in ("held_out_repair_only_mean", "control_zero_state_mean",
+                  "control_no_feedback_mean", "control_shuffled_chars_mean", "control_world_only_mean"):
+            self.assertIn(k, nd_conf["winner"])
+
     def test_milestone62_evodevo_function_preservation_dev_rules_and_search(self):
         import math
         from substrate.evodevo import (

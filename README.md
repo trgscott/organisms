@@ -131,7 +131,12 @@ Active development lives in [substrate/](substrate/):
   > EWC`; boundary-oracle `LwF` `37.1%`), **`28.4% ± 0.9%`** on 10-way Split
   Class-IL (**`+10.6 pp`** over collapsed `LwF` `17.8%` / `EWC` `17.7%` / `SI`
   `17.6%`, 35% faster), and **`79.8%`** on Split Task-IL (`proto_gated_evodevo`
-  `81.7%`, `LwF` `88.1%`).
+  `81.7%`, `LwF` `88.1%`). On our **Milestone 7 bridge (`natural_dialogue`:
+  2-turn physical raw-RGB + raw-char repair)**, 3/3 pure-atomic selection seeds
+  beat the 54k `MultiTurnViTVLM` (`33.5%`, `6.8%` repair), averaging **`41.0%`**
+  vs `32.4%` control (`35.7%` repair, `-22.7 pp` no-feedback, `-17.6 pp`
+  char-order), led by a **3,665-param Char-Gram Rank-2 `(x, y)` Repair VLM**
+  (**`47.9%`**, `44.5%` repair — 14.8× smaller than the 54k ViT).
 
 Explore the full documentation:
 

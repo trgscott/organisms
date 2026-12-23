@@ -35,7 +35,9 @@ import torch.nn.functional as F
 
 from substrate.graph import Builder, Graph, check
 from substrate.training import accuracy, train
-from substrate.world import HELD_OUT_COMBOS, TRAIN_COMBOS_DISJOINT, VALID_COMBOS
+from substrate.world import (
+    HELD_OUT_COMBOS, INITIAL_STATE_DIM, TRAIN_COMBOS_DISJOINT, VALID_COMBOS,
+)
 
 
 IMG_SIZE = 24
@@ -533,6 +535,400 @@ def eval_vit_vlm(data: dict, *, mode: str = "grounded_only", d_model: int = 48, 
                 (tx_ev, im_ev), y_ev = data[sp]
                 pred = model(tx_ev, im_ev)[0].argmax(-1)
                 out[sp].append(float((pred == y_ev).float().mean()))
+    return {"parameters": n_params, **{k: sum(v) / len(v) for k, v in out.items()}}
+
+
+# =============================================================================
+# Milestone 7 Bridge: `natural_dialogue` (2-Turn Physical Raw-RGB + Raw-Char Repair)
+# =============================================================================
+
+
+def _make_patch_border_mask() -> torch.Tensor:
+    m = torch.zeros(PATCH_SIZE, PATCH_SIZE, 3, dtype=torch.float32)
+    m[0, :, :] = 1.0
+    m[-1, :, :] = 1.0
+    m[:, 0, :] = 1.0
+    m[:, -1, :] = 1.0
+    return m.reshape(PATCH_DIM)
+
+
+PATCH_BORDER_MASK = _make_patch_border_mask()
+
+# Disjoint raw-character English Turn-2 teacher repair phrasings (codes: 0=YES, 1=LEFT, 2=RIGHT, 3=ABOVE, 4=BELOW):
+# 4 diverse train carriers so the model learns the invariant words ("yes/left/right/above/below")
+# rather than memorizing 2 strings; `valid` and `held_out` remain strictly unseen carrier phrasings!
+_DIALOGUE_FB_STRINGS = (
+    # 0..3: 4 diverse train phrasings
+    ("yes keep that one", "no go left of it", "no go right of it", "no look above it", "no look below it"),
+    ("yes good choice", "not there try left", "not there try right", "not there try above", "not there try below"),
+    ("yes right spot", "wrong move left", "wrong move right", "wrong move above", "wrong move below"),
+    ("yes stay there", "nope shift left", "nope shift right", "nope shift above", "nope shift below"),
+    # 4: unseen valid phrasing
+    ("yes hold this item", "bad pick head left", "bad pick head right", "bad pick head above", "bad pick head below"),
+    # 5: unseen held-out phrasing
+    ("yes lock that cell", "missed aim go left", "missed aim go right", "missed aim go above", "missed aim go below"),
+)
+
+
+def _build_dialogue_fb_banks() -> torch.Tensor:
+    # Banks 0..3: train; Bank 4: valid; Bank 5: held_out; Bank 6: char-shuffled held_out; Bank 7: zero feedback.
+    banks = torch.zeros(8, 5, MAX_TEXT_LEN, CHAR_VOCAB_SIZE, dtype=torch.float32)
+    for b_i, strs in enumerate(_DIALOGUE_FB_STRINGS):
+        for c_i, s in enumerate(strs):
+            banks[b_i, c_i] = _encode_chars(s)
+    gen = torch.Generator().manual_seed(777)
+    for c_i, s in enumerate(_DIALOGUE_FB_STRINGS[5]):
+        cs = list(s)
+        cp = torch.randperm(len(cs), generator=gen).tolist()
+        banks[6, c_i] = _encode_chars("".join(cs[k] for k in cp))
+    return banks
+
+
+DIALOGUE_FB_BANKS = _build_dialogue_fb_banks()
+
+
+def _direction_code(cell_from: int, cell_to: int) -> int:
+    """Return exact 2D directional repair code from `cell_from` to `cell_to` (0=YES, 1=L, 2=R, 3=A, 4=B)."""
+    if cell_from == cell_to:
+        return 0
+    rf, cf = divmod(cell_from, GRID_SIDE)
+    rt, ct = divmod(cell_to, GRID_SIDE)
+    dr, dc = rt - rf, ct - cf
+    if abs(dc) >= abs(dr):
+        return 1 if dc < 0 else 2
+    return 3 if dr < 0 else 4
+
+
+_SINGLE_ATTR_TEMPLATES = {
+    "train": ("pick the {a} one", "grab a {a} object", "find the {a} shape"),
+    "valid": ("choose the {a} piece", "select a {a} item"),
+    "held_out": ("touch the {a} mark", "point to a {a} form"),
+}
+
+
+def _make_natural_dialogue_split(seed: int, n_examples: int, *, split: str,
+                                 allowed: set[tuple[int, int]] | None = None,
+                                 noise_std: float = 0.10,
+                                 zero_text: bool = False,
+                                 zero_feedback: bool = False,
+                                 shuffle_chars: bool = False) -> tuple[list[torch.Tensor], torch.Tensor]:
+    """Generate 2-turn raw-RGB (`[16, 108]`) + raw-char English (`[48, 28]`) interactive repair episodes.
+
+    Uses the exact symmetric 6-object sampling construction of `grounded_dialogue` (zero leakage):
+      - `train`: 3 queried-attribute values × both pairs in `TRAIN_COMBOS_DISJOINT` (exact 50% Turn-1 ceiling!).
+      - `valid`: 3 values × (1 `VALID_COMBOS` + 1 `TRAIN_COMBOS_DISJOINT`), fair 50/50 target flip.
+      - `held_out`: 3 values × (1 `HELD_OUT_COMBOS` + 1 `TRAIN_COMBOS_DISJOINT`), target = unseen diagonal combo.
+      - Turn 1 names ONE attribute (`"pick the crimson one"` or `"pick the circle one"`, matching
+        TWO distinct objects). Turn 2 draws a bright RGB cursor around `a_1` and emits raw-char
+        directional feedback (`yes/left/right/above/below`, NEVER repeating the Turn-1 attribute!).
+    """
+    gen = torch.Generator().manual_seed(seed)
+    text1 = torch.zeros(n_examples, MAX_TEXT_LEN, CHAR_VOCAB_SIZE)
+    patches1 = torch.zeros(n_examples, N_PATCHES, PATCH_DIM)
+    resp_code = torch.zeros(n_examples, N_PATCHES, dtype=torch.long)
+    bank_id = torch.zeros(n_examples, dtype=torch.long)
+    targets = torch.zeros(n_examples, dtype=torch.long)
+
+    for done in range(n_examples):
+        ask_color = bool(int(torch.randint(2, (1,), generator=gen).item()) == 0)
+        vals = torch.randperm(4, generator=gen)[:3].tolist()
+        pairs: list[tuple[int, int]] = []
+        if split == "train":
+            for v in vals:
+                matching = [p for p in sorted(TRAIN_COMBOS_DISJOINT) if p[0 if ask_color else 1] == v]
+                pairs.extend(matching)
+            chosen_val = vals[int(torch.randint(3, (1,), generator=gen).item())]
+            m_idx = [i for i, p in enumerate(pairs) if p[0 if ask_color else 1] == chosen_val]
+            target_raw = m_idx[int(torch.randint(2, (1,), generator=gen).item())]
+        elif split == "valid":
+            for v in vals:
+                sp = next(p for p in sorted(VALID_COMBOS) if p[0 if ask_color else 1] == v)
+                tr_cands = [p for p in sorted(TRAIN_COMBOS_DISJOINT) if p[0 if ask_color else 1] == v]
+                tr_p = tr_cands[int(torch.randint(len(tr_cands), (1,), generator=gen).item())]
+                pairs.extend([sp, tr_p])
+            chosen_val = vals[int(torch.randint(3, (1,), generator=gen).item())]
+            m_idx = [i for i, p in enumerate(pairs) if p[0 if ask_color else 1] == chosen_val]
+            target_raw = m_idx[int(torch.randint(2, (1,), generator=gen).item())]
+        else:
+            # Held-out: ALL 6 scene objects are 100% UNSEEN in training (3 HELD_OUT + 3 VALID),
+            # eliminating seen-vs-unseen RGB familiarity bias while keeping target strictly in HELD_OUT_COMBOS!
+            for v in vals:
+                ho_p = next(p for p in sorted(HELD_OUT_COMBOS) if p[0 if ask_color else 1] == v)
+                va_p = next(p for p in sorted(VALID_COMBOS) if p[0 if ask_color else 1] == v)
+                pairs.extend([ho_p, va_p])
+            chosen_val = vals[int(torch.randint(3, (1,), generator=gen).item())]
+            m_idx = [i for i, p in enumerate(pairs) if p[0 if ask_color else 1] == chosen_val]
+            target_raw = m_idx[0]
+
+        operm = torch.randperm(6, generator=gen).tolist()
+        pairs = [pairs[k] for k in operm]
+        t_slot = operm.index(target_raw)
+        cells = torch.randperm(N_PATCHES, generator=gen)[:6].tolist()
+        t_cell = cells[t_slot]
+        tc, ts = pairs[t_slot]
+
+        a_word = (_COLOR_WORDS[tc][int(torch.randint(2, (1,), generator=gen).item())]
+                  if ask_color else _SHAPE_WORDS[ts][int(torch.randint(2, (1,), generator=gen).item())])
+        tmpl = _SINGLE_ATTR_TEMPLATES[split][int(torch.randint(len(_SINGLE_ATTR_TEMPLATES[split]), (1,), generator=gen).item())]
+        sentence = tmpl.format(a=a_word)
+        if shuffle_chars:
+            cs = list(sentence)
+            cp = torch.randperm(len(cs), generator=gen).tolist()
+            sentence = "".join(cs[k] for k in cp)
+
+        if not zero_text:
+            text1[done] = _encode_chars(sentence)
+        patches1[done] = _render_scene_patches(cells, pairs, gen, noise_std=noise_std)
+        for j in range(N_PATCHES):
+            resp_code[done, j] = _direction_code(j, t_cell)
+
+        if zero_text or zero_feedback:
+            bank_id[done] = 7
+        elif shuffle_chars:
+            bank_id[done] = 6
+        elif split == "train":
+            bank_id[done] = int(torch.randint(4, (1,), generator=gen).item())
+        elif split == "valid":
+            bank_id[done] = 4
+        else:
+            bank_id[done] = 5
+        targets[done] = t_cell
+
+    return [text1, patches1, resp_code, bank_id], targets
+
+
+def natural_dialogue_rollout(run, params, xs: list[torch.Tensor], generator, *,
+                             hard_only: bool = False,
+                             zero_state: bool = False) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Unroll one shared cell `G(text_t [48,28], patches_t [16,108], state_{t-1} [D]) -> (logits_t [16], state_t [D])`
+    across 2 physical state-changing turns on noisy 24x24x3 RGB canvases + raw char English."""
+    text1, patches1, resp_code, bank_id = xs[0], xs[1], xs[2], xs[3]
+    bsz = len(text1)
+    in_shapes = getattr(run, "input_shapes", None)
+    state_dim = in_shapes[2][0] if in_shapes else INITIAL_STATE_DIM
+    h0 = torch.zeros(bsz, state_dim, dtype=text1.dtype)
+
+    out1 = run(params, [text1, patches1, h0], generator)
+    logits1 = out1[0].expand(bsz, N_PATCHES)
+    state1 = out1[1].expand(bsz, state_dim)
+    if zero_state:
+        state1 = torch.zeros_like(state1)
+
+    a1 = logits1.argmax(-1)
+    hard_a1 = F.one_hot(a1, num_classes=N_PATCHES).to(text1.dtype)
+    if hard_only:
+        a1_oh = hard_a1
+    else:
+        p1 = F.softmax(logits1, dim=-1)
+        a1_oh = hard_a1 + p1 - p1.detach()
+
+    # Physical world state change: bright 1-pixel selection frame drawn around picked cell `a1`!
+    cursor = 1.5 * a1_oh.unsqueeze(-1) * PATCH_BORDER_MASK.to(dtype=patches1.dtype)
+    patches2 = patches1 + cursor
+
+    # Conditional raw-char teacher repair feedback `text2` given the agent's Turn-1 action `a1`.
+    resp_oh = F.one_hot(resp_code, num_classes=5).to(text1.dtype)  # (B, 16, 5)
+    choice5 = torch.einsum("bi,bik->bk", a1_oh, resp_oh)           # (B, 5)
+    fb_per_ex = DIALOGUE_FB_BANKS[bank_id].to(dtype=text1.dtype)   # (B, 5, 48, 28)
+    text2 = torch.einsum("bk,bklv->blv", choice5, fb_per_ex)       # (B, 48, 28)
+
+    out2 = run(params, [text2, patches2, state1], generator)
+    logits2 = out2[0].expand(bsz, N_PATCHES)
+    return logits1, logits2, a1
+
+
+def _make_natural_dialogue_env() -> dict:
+    def train_loss(run, params, batch_xs, batch_y, generator) -> torch.Tensor:
+        logits1, logits2, _ = natural_dialogue_rollout(run, params, batch_xs, generator, hard_only=False)
+        return 0.5 * F.cross_entropy(logits1, batch_y) + F.cross_entropy(logits2, batch_y)
+
+    def valid_brier(run, params, xs, y, generator) -> float:
+        with torch.no_grad():
+            _, logits2, _ = natural_dialogue_rollout(run, params, xs, generator, hard_only=True)
+            if not torch.isfinite(logits2).all():
+                return 1e9
+            probs = F.softmax(logits2, dim=-1)
+            oh = F.one_hot(y, num_classes=N_PATCHES).float()
+            val = float(0.5 * ((probs - oh) ** 2).sum(-1).mean())
+        return val if math.isfinite(val) else 1e9
+
+    def eval_accuracy(run, params, xs, y, generator, *,
+                      zero_state: bool = False, repair_only: bool = False) -> float:
+        with torch.no_grad():
+            _, logits2, a1 = natural_dialogue_rollout(run, params, xs, generator,
+                                                      hard_only=True, zero_state=zero_state)
+            if not torch.isfinite(logits2).all():
+                return 0.0
+            correct = (logits2.argmax(-1) == y).float()
+            if repair_only:
+                mask = (a1 != y)
+                if not bool(mask.any()):
+                    return 0.0
+                return float(correct[mask].mean())
+            return float(correct.mean())
+
+    def eval_cases(run, params, xs, y, generator, *, limit: int = 64) -> list[float]:
+        n = min(len(y), limit)
+        sub_xs = [t[:n] for t in xs]
+        sub_y = y[:n]
+        with torch.no_grad():
+            _, logits2, _ = natural_dialogue_rollout(run, params, sub_xs, generator, hard_only=True)
+            if not torch.isfinite(logits2).all():
+                return [1e9] * n
+            per = F.cross_entropy(logits2, sub_y, reduction="none")
+            return [float(v) if math.isfinite(float(v)) else 1e9 for v in per.tolist()]
+
+    return {
+        "input_shapes": [(MAX_TEXT_LEN, CHAR_VOCAB_SIZE), (N_PATCHES, PATCH_DIM), (INITIAL_STATE_DIM,)],
+        "output_shapes": [(N_PATCHES,), (INITIAL_STATE_DIM,)],
+        "state_io": (2, 1),
+        "train_loss": train_loss,
+        "valid_brier": valid_brier,
+        "accuracy": eval_accuracy,
+        "example_losses": eval_cases,
+    }
+
+
+def natural_dialogue_task(seed: int, *, train_examples: int = 2048, eval_examples: int = 600,
+                          noise_std: float = 0.10) -> dict:
+    """Milestone 7 Bridge: 2-Turn Physical State-Changing Raw-RGB + Raw-Char Interactive Repair."""
+    return {
+        "train": _make_natural_dialogue_split(seed * 1000 + 1, train_examples, split="train",
+                                              allowed=TRAIN_COMBOS_DISJOINT, noise_std=noise_std),
+        "valid": _make_natural_dialogue_split(seed * 1000 + 2, eval_examples, split="valid",
+                                              allowed=VALID_COMBOS, noise_std=noise_std),
+        "held_out": _make_natural_dialogue_split(seed * 1000 + 3, eval_examples, split="held_out",
+                                                 allowed=HELD_OUT_COMBOS, noise_std=noise_std),
+        "control_no_feedback": _make_natural_dialogue_split(seed * 1000 + 4, eval_examples, split="held_out",
+                                                            allowed=HELD_OUT_COMBOS, noise_std=noise_std,
+                                                            zero_feedback=True),
+        "control_shuffled_chars": _make_natural_dialogue_split(seed * 1000 + 5, eval_examples, split="held_out",
+                                                               allowed=HELD_OUT_COMBOS, noise_std=noise_std,
+                                                               shuffle_chars=True),
+        "control_world_only": _make_natural_dialogue_split(seed * 1000 + 6, eval_examples, split="held_out",
+                                                           allowed=HELD_OUT_COMBOS, noise_std=noise_std,
+                                                           zero_text=True),
+        "env": _make_natural_dialogue_env(),
+    }
+
+
+def natural_dialogue_witness(width: int = 24, state_dim: int = 16) -> Graph:
+    """Hand-built 28-primitive expressiveness witness for `natural_dialogue` (NEVER given to search).
+
+    Uses a 3-gram raw-char encoder, raw-RGB visual encoder, cross-modal patch match, 2D spatial
+    cursor-propagation repair head, and persistent per-patch log-odds belief memory (`state_dim=16`).
+    """
+    b = Builder((MAX_TEXT_LEN, CHAR_VOCAB_SIZE), (N_PATCHES, PATCH_DIM), (state_dim,))
+    tx, im, st = b.input(0), b.input(1), b.input(2)
+
+    # 3-char local n-gram encoder -> pooled utterance query `q` (width,)
+    t_l = b.add("shift", tx, axis=0, k=-1)
+    t_r = b.add("shift", tx, axis=0, k=1)
+    t3 = b.add("concat", t_l, tx, t_r, axis=1)  # (48, 84)
+    th = b.add("relu", b.linear(t3, "c1", CHAR_VOCAB_SIZE * 3, width))  # (48, W)
+    q = b.add("reduce", th, kind="mean", axis=0)                        # (W,)
+
+    # Visual patch encoder + cross-modal match (16,)
+    vh = b.add("relu", b.linear(im, "v1", PATCH_DIM, width))            # (16, W)
+    match = b.add("reduce", b.add("mul", vh, q), kind="sum", axis=1)    # (16,)
+
+    # Physical RGB cursor highlight detector -> 5 INDEPENDENT 2D directional propagation maps across 16 cells!
+    cur_1 = b.add("relu", b.linear(im, "cur", PATCH_DIM, 1))              # (16, 1)
+    cur_flat = b.add("reshape", cur_1, shape=[N_PATCHES])                 # (16,)
+    prop_all = b.add("reshape", b.linear(cur_flat, "prop", N_PATCHES, N_PATCHES * 5),
+                     shape=[N_PATCHES, 5])                                # (16, 5)
+    dir_gate = b.linear(q, "dg", width, 5)                                # (5,)
+    dir_bias = b.add("reduce", b.add("mul", prop_all, dir_gate), kind="sum", axis=1)  # (16,)
+
+    # Additive Log-Odds Bayesian Belief Fusion with direct skip from persistent Turn-1 belief `state`!
+    mem_prior = b.add("add", st, b.linear(st, "mem", state_dim, N_PATCHES))  # (16,)
+    logits = b.add("add", b.add("add", match, dir_bias), mem_prior)
+    next_st = b.add("sub", logits, b.add("reduce", logits, kind="max", axis=0, keep=True))
+    return b.graph(logits, next_st)
+
+
+class MultiTurnViTVLM(nn.Module):
+    """Fair Multi-Turn Vision-Language Transformer baseline (~55k params) for `natural_dialogue`."""
+
+    def __init__(self, d_model: int = 48, n_layers: int = 2, n_heads: int = 4,
+                 state_dim: int = 16, dropout: float = 0.05):
+        super().__init__()
+        self.state_dim = state_dim
+        self.patch_proj = nn.Sequential(nn.Linear(PATCH_DIM, d_model), nn.GELU(), nn.Linear(d_model, d_model))
+        self.patch_pos = nn.Parameter(torch.randn(1, N_PATCHES, d_model) * 0.02)
+        self.char_conv = nn.Conv1d(CHAR_VOCAB_SIZE, d_model, kernel_size=3, padding=1)
+        self.char_pos = nn.Parameter(torch.randn(1, MAX_TEXT_LEN, d_model) * 0.02)
+        self.state_in = nn.Linear(state_dim, d_model)
+        layer = nn.TransformerEncoderLayer(
+            d_model=d_model, nhead=n_heads, dim_feedforward=d_model * 2,
+            dropout=dropout, activation="gelu", batch_first=True, norm_first=True,
+        )
+        self.core = nn.TransformerEncoder(layer, num_layers=n_layers, enable_nested_tensor=False)
+        self.point_head = nn.Linear(d_model, 1)
+        self.state_out = nn.Linear(d_model, state_dim)
+
+    def step(self, text: torch.Tensor, patches: torch.Tensor, state: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        v_tok = self.patch_proj(patches) + self.patch_pos
+        c_tok = F.gelu(self.char_conv(text.transpose(1, 2)).transpose(1, 2)) + self.char_pos
+        c_tok2 = 0.5 * (c_tok[:, 0::2] + c_tok[:, 1::2])
+        s_tok = self.state_in(state).unsqueeze(1)
+        h = self.core(torch.cat([v_tok, c_tok2, s_tok], dim=1))
+        logits = self.point_head(h[:, :N_PATCHES]).squeeze(-1)
+        next_st = self.state_out(h[:, -1])
+        return logits, next_st
+
+
+def eval_multiturn_vit_vlm(data: dict, *, d_model: int = 48, n_layers: int = 2,
+                           lr: float = 3e-3, weight_decay: float = 0.02, dropout: float = 0.05,
+                           steps: int = 1000, batch: int = 64, seeds: int = 3) -> dict:
+    xs_tr, y_tr = data["train"]
+    n_params = 0
+    keys = ("valid", "held_out", "held_out_repair_only", "control_zero_state",
+            "control_no_feedback", "control_shuffled_chars", "control_world_only")
+    out = {k: [] for k in keys}
+
+    def rollout_mt(model: MultiTurnViTVLM, xs: list[torch.Tensor], *, hard_only: bool, zero_state: bool = False):
+        text1, patches1, resp_code, bank_id = xs[0], xs[1], xs[2], xs[3]
+        bsz = len(text1)
+        h0 = torch.zeros(bsz, model.state_dim, dtype=text1.dtype)
+        l1, s1 = model.step(text1, patches1, h0)
+        if zero_state:
+            s1 = torch.zeros_like(s1)
+        a1 = l1.argmax(-1)
+        hard_a1 = F.one_hot(a1, num_classes=N_PATCHES).to(text1.dtype)
+        a1_oh = hard_a1 if hard_only else (hard_a1 + F.softmax(l1, dim=-1) - F.softmax(l1, dim=-1).detach())
+        patches2 = patches1 + 1.5 * a1_oh.unsqueeze(-1) * PATCH_BORDER_MASK.to(dtype=patches1.dtype)
+        resp_oh = F.one_hot(resp_code, num_classes=5).to(text1.dtype)
+        choice5 = torch.einsum("bi,bik->bk", a1_oh, resp_oh)
+        text2 = torch.einsum("bk,bklv->blv", choice5, DIALOGUE_FB_BANKS[bank_id].to(dtype=text1.dtype))
+        l2, _ = model.step(text2, patches2, s1)
+        return l1, l2, a1
+
+    for s in range(seeds):
+        torch.manual_seed(s)
+        gen = torch.Generator().manual_seed(s)
+        model = MultiTurnViTVLM(d_model=d_model, n_layers=n_layers, dropout=dropout)
+        n_params = sum(p.numel() for p in model.parameters())
+        opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
+        for _ in range(steps):
+            idx = torch.randint(len(y_tr), (batch,), generator=gen)
+            b_xs = [t[idx] for t in xs_tr]
+            l1, l2, _ = rollout_mt(model, b_xs, hard_only=False)
+            lv = 0.5 * F.cross_entropy(l1, y_tr[idx]) + F.cross_entropy(l2, y_tr[idx])
+            opt.zero_grad(set_to_none=True)
+            lv.backward()
+            opt.step()
+        model.eval()
+        with torch.no_grad():
+            for sp in ("valid", "held_out", "control_no_feedback", "control_shuffled_chars", "control_world_only"):
+                ex, ey = data[sp]
+                _, l2, a1 = rollout_mt(model, ex, hard_only=True)
+                out[sp].append(float((l2.argmax(-1) == ey).float().mean()))
+                if sp == "held_out":
+                    mask = (a1 != ey)
+                    out["held_out_repair_only"].append(float((l2.argmax(-1) == ey).float()[mask].mean()) if bool(mask.any()) else 0.0)
+                    _, l2z, _ = rollout_mt(model, ex, hard_only=True, zero_state=True)
+                    out["control_zero_state"].append(float((l2z.argmax(-1) == ey).float().mean()))
     return {"parameters": n_params, **{k: sum(v) / len(v) for k, v in out.items()}}
 
 
