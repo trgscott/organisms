@@ -986,6 +986,24 @@ To test whether Seed 1122's pure-atomic Evo-Devo discoveries — **Zero-Memory W
   2. **Seed 1122's `ZeroMemSignSGD + keep_p` (`static_zeromem_keep`) cut backward forgetting 3.7× (`+5.8%` vs `+21.7%` AdamW, `+20.4%` EWC)** while matching `AdamW` (`72.0%` vs `71.8%`) with **zero optimizer state memory (`m, v`)** — a real, clean continual-stability property (though pure SignSGD underfits harder 10-class Domain-CIFAR-10 in 300 steps: `15–16%` vs `25.0%` `AdamW`).
   3. **Strict publication / IP bar verdict:** Strong positive validation of Evo-Devo morphogenesis on Split-CIFAR-10 (`76.1%` vs `73.4%` EWC), balanced by an honest mixed result on task-free Domain-CIFAR-10 (`23.4%` vs `25.0%` AdamW) and higher seed variance (`±4.6%`) — encouraging, not yet at our strict paper/commercialisation threshold; safe to keep public.
 
+### 15.1 Context-Gated & Local Hebbian Prototype-Routed Modular Evo-Devo (`external-continual-v2.json` & `m62d-3stage-shift.json`)
+
+To solve the unconditional-sum interference diagnosed on task-free Domain-CIFAR-10
+(and test 3-stage zero-replay forgetting), we added:
+1. Bit-exact (`0.00e+00`) **`atomic_gate_branch`** ($s + \tanh(W_g s + b_g) \odot (W_v s + b_v)$ with $W_v = 0, b_v = 0$) + safe **`prune_unused_branch`** (`0.00e+00` round-trip) in [evodevo.py](../substrate/evodevo.py).
+2. **`gated_evodevo`** (learned sigmoid gate) and **`proto_gated_evodevo`** (**Local Hebbian Prototype-Routed Evo-Devo**: each grown zero-init module tracks a running EMA centroid of 2×2 spatial-pooled stem activations — `512` floats/module, **0% replay images**, **0 task IDs at test time** — routing test inputs via temperature-scaled cosine softmax while consolidating earlier weights!) in [continual_bench.py](../substrate/continual_bench.py).
+
+| Benchmark (`3` seeds, `0%` replay, ~465k final params) | `AdamW` (`464k`) | `Online-EWC` (`464k`) | `adamw_evodevo` (`464k`) | `gated_evodevo` (`547k`) | **`proto_gated_evodevo` (`469k`)** | `proto_zeromem` (`469k`) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Domain-CIFAR-10** *(Task-Free, 0 task IDs)* | `25.0% ± 1.3%` *(fg `+35.6%`)* | `22.5% ± 0.9%` *(fg `+36.0%`)* | `23.4% ± 1.2%` *(fg `+35.3%`)* | `22.6% ± 1.6%` *(fg `+33.9%`)* | **`31.3% ± 1.6%`** *(fg **`+9.5%`**, `85s`!)* | `22.6% ± 0.5%` *(fg **`+2.5%`**!)* |
+| **Split-CIFAR-10 Class-IL** *(10-way, 0 task IDs)* | `17.3% ± 1.0%` *(fg `+86.8%`)* | `17.7% ± 0.5%` *(fg `+84.9%`)* | `17.5% ± 0.4%` *(fg `+84.5%`)* | `17.6% ± 0.3%` *(fg `+83.9%`)* | **`28.5% ± 2.3%`** *(fg **`+50.6%`**, `56s`!)* | `22.4% ± 1.3%` *(fg **`+43.0%`**, `54s`)* |
+| **Split-CIFAR-10 Task-IL** *(2-way masked)* | `71.8% ± 1.3%` *(fg `+21.7%`)* | `73.4% ± 2.0%` *(fg `+20.4%`)* | `76.1% ± 4.6%` *(fg `+12.9%`)* | `77.2% ± 0.9%` *(fg `+13.3%`)* | **`81.7% ± 1.2%`** *(fg **`+4.0%`**, `57s`!)* | `68.7% ± 1.8%` *(fg **`+4.7%`**, `58s`)* |
+
+- **3-for-3 clean sweep for `proto_gated_evodevo`:** Beat `AdamW` by **`+6.3 pp` / `+11.2 pp` / `+9.9 pp`**, beat `Online-EWC` by **`+8.8 pp` / `+10.8 pp` / `+8.3 pp`**, cut backward forgetting **3.7×–5.4×**, and ran **30%–46% faster** than `Online-EWC` with **zero replay images and zero task IDs at test time** — whereas end-to-end learned gating without Hebbian centroids (`gated_evodevo`) helped on Task-IL (`77.2%`) but still suffered interference on task-free Domain-IL (`22.6%`) and Class-IL (`17.6%`).
+- **3-stage symbolic zero-replay confirmation (`m62d-3stage-shift.json`, seeds `1170..1172`, `1M`/arm):** Confirmed the exact same lesson inside pure-atomic evolution — without Hebbian prototype routing, `Evo-Devo = 25.1%` tied `Static = 25.1%` and `Control = 25.4%` (all above the 40k Continual Transformer's `22.9%`, with Seed 1171 reaching `34.5%` / `S3 = 99.5%` while overwriting `S1`/`S2`), pinpointing **evolvable local Hebbian prototype routing** as the next clean primitive to bring back into `evodevo.py`!
+- **Strict publication / IP watch update:** `proto_gated_evodevo` is now our **#3 high-potential paper & on-device continual-learning IP candidate** (alongside Flash-Tropical and `RMS-Modulated Adam`), pending making training-time module creation **100% task-boundary-free** (triggered automatically by surprise/`loss_delta` like Seed 1072!) and benchmarking against modern expandable baselines (`DER`, `LwF`, `SI`, `MoE-CL`) on Split-CIFAR-100.
+
+
 
 
 

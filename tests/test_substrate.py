@@ -1171,8 +1171,9 @@ class SubstrateTests(unittest.TestCase):
         import math
         from substrate.evodevo import (
             ATOMIC_DEV_OPS, _candidate_growth_edges, confirm_evodevo,
-            continual_grounded_rel_task, continual_natural_vlm_task, dev_rule_check,
-            develop_and_train, grow_at_edge, mutate_dev_rule, plateau_dev_rule,
+            continual_3stage_shift_task, continual_grounded_rel_task,
+            continual_natural_vlm_task, dev_rule_check, develop_and_train,
+            grow_at_edge, mutate_dev_rule, plateau_dev_rule, prune_unused_branch,
             search_evodevo, start_dev_rule,
         )
 
@@ -1208,9 +1209,16 @@ class SubstrateTests(unittest.TestCase):
                     with torch.no_grad():
                         y1 = forward(g1, p1, xs, gen)[0]
                     torch.testing.assert_close(y1, y0, atol=1e-5, rtol=1e-5)
+                    if op == "atomic_gate_branch":
+                        pr = prune_unused_branch(g1, p1)
+                        self.assertIsNotNone(pr)
+                        self.assertEqual(pr[0].complexity()["nodes"], g0.complexity()["nodes"])
                     ok = True
                     break
             self.assertTrue(ok, f"growth op {op} did not apply")
+
+        d3 = continual_3stage_shift_task(0, train_examples=32, eval_examples=16)
+        self.assertIn("train_s3", d3)
 
         # 3. Within-lifetime growth + critical-period consolidation executes cleanly across 2 continual stages
         #    (including zero-replay continual shift & ecological fitness search).
@@ -1344,7 +1352,9 @@ class SubstrateTests(unittest.TestCase):
         # 5. Unified zero-backprop Evo-Devo (0 backward() calls across growth + discrete 0/1 training)
         #    and ContinualResNet bit-exact zero-init branch growth + ZeroMemSignSGD smoke check.
         from substrate.evodevo import _get_data, _init_evodevo_rule, _make_stages, develop_and_train, plateau_dev_rule
-        from substrate.continual_bench import ContinualResNet, ZeroMemSignSGD
+        from substrate.continual_bench import (
+            ContinualResNet, ProtoGatedContinualResNet, ZeroMemSignSGD,
+        )
 
         orig_backward2 = torch.Tensor.backward
         bwd2 = [0]
@@ -1365,7 +1375,7 @@ class SubstrateTests(unittest.TestCase):
         finally:
             torch.Tensor.backward = orig_backward2
 
-        net = ContinualResNet(width=8, n_branches_init=1, branch_mid=8, num_classes=10)
+        net = ContinualResNet(width=8, n_branches_init=1, branch_mid=8, num_classes=10, gated=True)
         net.eval()
         xb = torch.randn(2, 3, 32, 32, generator=torch.Generator().manual_seed(0))
         with torch.no_grad():
@@ -1373,6 +1383,15 @@ class SubstrateTests(unittest.TestCase):
             net.grow_branch(torch.device("cpu"))
             y_after = net(xb)
         torch.testing.assert_close(y_after, y_before, atol=1e-6, rtol=1e-6)
+        pnet = ProtoGatedContinualResNet(width=8, branch_mid=8, num_classes=10)
+        pnet.train()
+        _ = pnet(xb)
+        pnet.grow_branch(torch.device("cpu"))
+        _ = pnet(xb)
+        pnet.eval()
+        with torch.no_grad():
+            yp = pnet(xb)
+        self.assertEqual(tuple(yp.shape), (2, 10))
         opt_zm = ZeroMemSignSGD(net.parameters(), lr=1e-3)
         net.train()
         net(xb).sum().backward()

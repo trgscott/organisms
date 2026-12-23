@@ -87,18 +87,45 @@ class ZeroInitResBranch(nn.Module):
         return self.conv2(F.relu(self.gn1(self.conv1(x))))
 
 
-class ContinualResNet(nn.Module):
-    """GroupNorm CIFAR-10 ResNet supporting bit-exact mid-lifetime residual branch growth.
+class GatedZeroInitResBranch(nn.Module):
+    """Context-gated, strictly function-preserving (0.00e+00 identity) residual conv branch.
 
-    Uses GroupNorm (zero running batch statistics to corrupt across continual shifts!)
-    so static and growing models are compared cleanly with matched final parameter counts.
+    Computes `sigmoid(W_g * pool(h) + b_g) * branch(h)` with exact zero-init on `conv2`
+    so each grown branch can self-route on input context without any task ID!
     """
 
-    def __init__(self, width: int = 32, n_branches_init: int = 5, branch_mid: int = 32,
-                 num_classes: int = 10):
+    def __init__(self, channels: int, mid: int):
+        super().__init__()
+        self.conv1 = nn.Conv2d(channels, mid, 3, padding=1, bias=False)
+        self.gn1 = nn.GroupNorm(8, mid)
+        self.conv2 = nn.Conv2d(mid, channels, 3, padding=1, bias=True)
+        self.gate = nn.Linear(channels, channels)
+        nn.init.zeros_(self.conv2.weight)
+        nn.init.zeros_(self.conv2.bias)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        g = torch.sigmoid(self.gate(x.mean(dim=(2, 3)))).unsqueeze(-1).unsqueeze(-1)
+        return g * self.conv2(F.relu(self.gn1(self.conv1(x))))
+
+
+class ProtoGatedContinualResNet(nn.Module):
+    """Local Hebbian Prototype-Routed Modular Evo-Devo ResNet (0% replay, 0 task IDs at test!).
+
+    Combines our three evolved mechanisms:
+      1. Bit-exact zero-init residual branch growth (`ZeroInitResBranch` + per-module head),
+      2. Critical-period plasticity consolidation (`keep_p` on earlier modules & shared stem),
+      3. Local Hebbian running EMA centroid of 2x2 spatial-pooled stem features (`4 * C` floats
+         per module — zero stored replay images, zero task IDs at test time!) routing inputs via
+         temperature-scaled cosine affinity across all grown modules!
+    """
+
+    def __init__(self, width: int = 32, branch_mid: int = 32, num_classes: int = 10,
+                 proto_temp: float = 12.0):
         super().__init__()
         self.width = width
         self.branch_mid = branch_mid
+        self.num_classes = num_classes
+        self.proto_temp = proto_temp
         self.stem = nn.Sequential(
             nn.Conv2d(3, width, 3, padding=1, bias=False),
             nn.GroupNorm(8, width),
@@ -111,14 +138,95 @@ class ContinualResNet(nn.Module):
             nn.ReLU(inplace=True),
         )
         self.c_top = width * 4
+        self.proto_dim = self.c_top * 4  # 2x2 spatial pooled stem descriptor (captures orientation + RGB!)
+        self.branches = nn.ModuleList([ZeroInitResBranch(self.c_top, branch_mid)])
+        self.heads = nn.ModuleList([nn.Linear(self.c_top, num_classes)])
+        self.pool = nn.AdaptiveAvgPool2d(1)
+        self.proto_pool = nn.AdaptiveAvgPool2d(2)
+        # Unsupervised local Hebbian centroids (buffers, zero replay images!)
+        self.protos: list[torch.Tensor] = [torch.zeros(self.proto_dim)]
+        self.proto_ready: list[bool] = [False]
+        self.active_module: int | None = 0  # during training only; ALWAYS None at eval (0 task IDs)!
+
+    def grow_branch(self, device: torch.device) -> list[nn.Parameter]:
+        br = ZeroInitResBranch(self.c_top, self.branch_mid).to(device)
+        hd = nn.Linear(self.c_top, self.num_classes).to(device)
+        # Match existing active head initially for smooth transition, zero-init residual branch
+        nn.init.zeros_(hd.weight)
+        nn.init.zeros_(hd.bias)
+        self.branches.append(br)
+        self.heads.append(hd)
+        self.protos.append(torch.zeros(self.proto_dim, device=device))
+        self.proto_ready.append(False)
+        self.active_module = len(self.branches) - 1
+        return list(br.parameters()) + list(hd.parameters())
+
+    def _stem_desc(self, h: torch.Tensor) -> torch.Tensor:
+        z = self.proto_pool(h.detach()).flatten(1)
+        return F.normalize(z, dim=-1, eps=1e-6)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        h = self.stem(x)
+        z = self._stem_desc(h)
+        if self.training and self.active_module is not None:
+            k = self.active_module
+            with torch.no_grad():
+                mean_z = F.normalize(z.mean(dim=0), dim=-1, eps=1e-6)
+                if not self.proto_ready[k]:
+                    self.protos[k] = mean_z.to(h.device)
+                    self.proto_ready[k] = True
+                else:
+                    self.protos[k] = F.normalize(0.98 * self.protos[k].to(h.device) + 0.02 * mean_z, dim=-1, eps=1e-6)
+            hk = F.relu(h + self.branches[k](h))
+            return self.heads[k](self.pool(hk).flatten(1))
+
+        # Task-ID-free test routing via unsupervised Hebbian stem centroids!
+        p_mat = torch.stack([p.to(h.device) for p in self.protos], dim=0)  # (K, Dp)
+        sims = z @ p_mat.T  # (B, K)
+        weights = F.softmax(self.proto_temp * sims, dim=-1)  # (B, K)
+        logits_all = []
+        for k in range(len(self.branches)):
+            hk = F.relu(h + self.branches[k](h))
+            logits_all.append(self.heads[k](self.pool(hk).flatten(1)))
+        stacked = torch.stack(logits_all, dim=1)  # (B, K, C)
+        return (weights.unsqueeze(-1) * stacked).sum(dim=1)
+
+
+class ContinualResNet(nn.Module):
+    """GroupNorm CIFAR-10 ResNet supporting bit-exact mid-lifetime residual branch growth.
+
+    Uses GroupNorm (zero running batch statistics to corrupt across continual shifts!)
+    so static and growing models are compared cleanly with matched final parameter counts.
+    """
+
+    def __init__(self, width: int = 32, n_branches_init: int = 5, branch_mid: int = 32,
+                 num_classes: int = 10, gated: bool = False):
+        super().__init__()
+        self.width = width
+        self.branch_mid = branch_mid
+        self.gated = gated
+        self.stem = nn.Sequential(
+            nn.Conv2d(3, width, 3, padding=1, bias=False),
+            nn.GroupNorm(8, width),
+            nn.ReLU(inplace=True),
+            nn.Conv2d(width, width * 2, 3, padding=1, stride=2, bias=False),
+            nn.GroupNorm(8, width * 2),
+            nn.ReLU(inplace=True),
+            nn.Conv2d(width * 2, width * 4, 3, padding=1, stride=2, bias=False),
+            nn.GroupNorm(8, width * 4),
+            nn.ReLU(inplace=True),
+        )
+        self.c_top = width * 4
+        br_cls = GatedZeroInitResBranch if gated else ZeroInitResBranch
         self.branches = nn.ModuleList(
-            [ZeroInitResBranch(self.c_top, branch_mid) for _ in range(n_branches_init)]
+            [br_cls(self.c_top, branch_mid) for _ in range(n_branches_init)]
         )
         self.pool = nn.AdaptiveAvgPool2d(1)
         self.head = nn.Linear(self.c_top, num_classes)
 
     def grow_branch(self, device: torch.device) -> nn.Module:
-        br = ZeroInitResBranch(self.c_top, self.branch_mid).to(device)
+        br_cls = GatedZeroInitResBranch if self.gated else ZeroInitResBranch
+        br = br_cls(self.c_top, self.branch_mid).to(device)
         self.branches.append(br)
         return br
 
@@ -214,19 +322,28 @@ def _make_opt(opt_name: str, param_groups: list[dict], lr: float):
 
 def run_continual_method(tasks: list[dict], method: str, *, lr: float, seed: int, device: torch.device,
                          steps_per_task: int = 350, batch: int = 128,
-                         keep_p: float = 0.5, ewc_lambda: float = 400.0) -> dict:
+                         keep_p: float = 0.5, ewc_lambda: float = 400.0,
+                         eval_class_il: bool = False) -> dict:
     """Run one continual-learning method across all 5 tasks (0% replay) and return valid/test acc + forgetting."""
     torch.manual_seed(seed)
     gen = torch.Generator().manual_seed(seed * 997 + 13)
 
-    is_grow = method in ("adamw_evodevo", "zeromem_evodevo")
-    use_keep = method in ("adamw_evodevo", "zeromem_evodevo", "static_adamw_keep", "static_zeromem_keep")
+    is_proto = method in ("proto_gated_evodevo", "proto_zeromem_evodevo")
+    is_gated = (method == "gated_evodevo")
+    is_grow = is_proto or is_gated or method in ("adamw_evodevo", "zeromem_evodevo")
+    use_keep = is_grow or method in ("static_adamw_keep", "static_zeromem_keep")
     use_ewc = (method == "adamw_ewc")
     opt_kind = ("zeromem_sign" if "zeromem" in method else ("sgd" if method == "sgd" else ("adamw_reset" if method == "adamw_reset" else "adamw")))
 
-    # Matched final parameter count: growing starts with 1 branch and adds 1 per subsequent task -> 5 total!
-    # Static starts with all 5 branches at t=0 -> EXACT SAME final parameter count!
-    model = ContinualResNet(width=32, n_branches_init=(1 if is_grow else 5), branch_mid=32, num_classes=10).to(device)
+    if is_proto:
+        # Stem consolidates strongly (`keep_p = 0.15`) so earlier Hebbian centroids stay aligned!
+        model = ProtoGatedContinualResNet(width=32, branch_mid=32, num_classes=10, proto_temp=15.0).to(device)
+        eff_keep = 0.15
+    else:
+        # Matched final parameter count: growing starts with 1 branch and adds 1 per subsequent task -> 5 total!
+        model = ContinualResNet(width=32, n_branches_init=(1 if is_grow else 5),
+                                branch_mid=32, num_classes=10, gated=is_gated).to(device)
+        eff_keep = keep_p
 
     param_groups = [{"params": list(model.parameters()), "plasticity": 1.0}]
     opt = _make_opt(opt_kind, param_groups, lr)
@@ -242,28 +359,28 @@ def run_continual_method(tasks: list[dict], method: str, *, lr: float, seed: int
         if t_idx > 0:
             if use_keep:
                 for g in param_groups:
-                    g["plasticity"] = max(0.05, g["plasticity"] * keep_p)
+                    g["plasticity"] = max(0.02 if is_proto else 0.05, g["plasticity"] * eff_keep)
             if is_grow:
-                br = model.grow_branch(device)
-                param_groups.append({"params": list(br.parameters()), "plasticity": 1.0})
+                grown = model.grow_branch(device)
+                new_ps = grown if isinstance(grown, list) else list(grown.parameters())
+                param_groups.append({"params": new_ps, "plasticity": 1.0})
                 if opt_kind == "adamw":
-                    # Preserve surviving AdamW states while scaling old-group LR by keep_p!
                     for g in opt.param_groups:
-                        g["plasticity"] = max(0.05, g.get("plasticity", 1.0) * keep_p)
+                        g["plasticity"] = max(0.02 if is_proto else 0.05, g.get("plasticity", 1.0) * eff_keep)
                         g["lr"] = lr * g["plasticity"]
-                    opt.add_param_group({"params": list(br.parameters()), "plasticity": 1.0, "lr": lr})
+                    opt.add_param_group({"params": new_ps, "plasticity": 1.0, "lr": lr})
                 else:
                     opt = _make_opt(opt_kind, param_groups, lr)
             elif opt_kind == "adamw_reset":
                 opt = _make_opt("adamw", param_groups, lr)
             elif use_keep:
                 for g in opt.param_groups:
-                    g["plasticity"] = max(0.05, g.get("plasticity", 1.0) * keep_p)
+                    g["plasticity"] = max(0.05, g.get("plasticity", 1.0) * eff_keep)
                     if opt_kind != "zeromem_sign":
                         g["lr"] = lr * g["plasticity"]
 
         X_tr, Y_tr = task["train"]
-        classes = task["classes"]
+        classes = None if eval_class_il else task["classes"]
         n_tr = len(Y_tr)
         model.train()
         for _ in range(steps_per_task):
@@ -317,8 +434,8 @@ def run_continual_method(tasks: list[dict], method: str, *, lr: float, seed: int
         peak_valid[t_idx] = _eval_task(model, *task["valid"], classes, device)
         peak_test[t_idx] = _eval_task(model, *task["test"], classes, device)
 
-    final_valid = [_eval_task(model, *tk["valid"], tk["classes"], device) for tk in tasks]
-    final_test = [_eval_task(model, *tk["test"], tk["classes"], device) for tk in tasks]
+    final_valid = [_eval_task(model, *tk["valid"], None if eval_class_il else tk["classes"], device) for tk in tasks]
+    final_test = [_eval_task(model, *tk["test"], None if eval_class_il else tk["classes"], device) for tk in tasks]
     forgetting_test = sum(peak_test[i] - final_test[i] for i in range(len(tasks) - 1)) / (len(tasks) - 1)
     return {
         "parameters": sum(p.numel() for p in model.parameters()),
@@ -332,43 +449,59 @@ def run_continual_method(tasks: list[dict], method: str, *, lr: float, seed: int
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", default="auto")
+    parser.add_argument("--suite", choices=("v1", "v2_gated"), default="v2_gated")
     parser.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2])
     parser.add_argument("--steps", type=int, default=300)
-    parser.add_argument("--output", type=Path, default=Path("runs/external-continual.json"))
+    parser.add_argument("--output", type=Path, default=Path("runs/external-continual-v2.json"))
     args = parser.parse_args()
     device = _pick_device(args.device)
-    print(f"=== Neutral External Continual-Learning Audit (device={device}, 0% replay) ===", flush=True)
+    print(f"=== Neutral External Continual-Learning Audit ({args.suite}, device={device}, 0% replay) ===", flush=True)
     cif = load_cifar10()
 
-    benchmarks = [
-        ("split_cifar10", make_split_cifar10(cif)),
-        ("domain_cifar10", make_domain_cifar10(cif)),
-    ]
-    methods = [
-        ("adamw", [1e-3, 3e-3]),
-        ("adamw_reset", [1e-3, 3e-3]),
-        ("sgd", [3e-2, 1e-1]),
-        ("zeromem_sign", [3e-4, 1e-3, 3e-3]),
-        ("adamw_ewc", [1e-3, 3e-3]),
-        ("static_adamw_keep", [1e-3, 3e-3]),
-        ("static_zeromem_keep", [3e-4, 1e-3, 3e-3]),
-        ("adamw_evodevo", [1e-3, 3e-3]),
-        ("zeromem_evodevo", [3e-4, 1e-3, 3e-3]),
-    ]
-    report = {"device": str(device), "steps_per_task": args.steps, "seeds": args.seeds, "benchmarks": {}}
-    for bname, tasks in benchmarks:
-        print(f"\n--- Benchmark: {bname} (5 tasks, 0% replay) ---", flush=True)
+    if args.suite == "v1":
+        benchmarks = [
+            ("split_cifar10", make_split_cifar10(cif), False),
+            ("domain_cifar10", make_domain_cifar10(cif), False),
+        ]
+        methods = [
+            ("adamw", [1e-3, 3e-3]),
+            ("adamw_reset", [1e-3, 3e-3]),
+            ("sgd", [3e-2, 1e-1]),
+            ("zeromem_sign", [3e-4, 1e-3, 3e-3]),
+            ("adamw_ewc", [1e-3, 3e-3]),
+            ("static_adamw_keep", [1e-3, 3e-3]),
+            ("static_zeromem_keep", [3e-4, 1e-3, 3e-3]),
+            ("adamw_evodevo", [1e-3, 3e-3]),
+            ("zeromem_evodevo", [3e-4, 1e-3, 3e-3]),
+        ]
+    else:
+        benchmarks = [
+            ("domain_cifar10_taskfree", make_domain_cifar10(cif), False),
+            ("split_cifar10_classil", make_split_cifar10(cif), True),
+            ("split_cifar10_taskil", make_split_cifar10(cif), False),
+        ]
+        methods = [
+            ("adamw", [1e-3, 3e-3]),
+            ("adamw_ewc", [1e-3, 3e-3]),
+            ("adamw_evodevo", [1e-3, 3e-3]),
+            ("gated_evodevo", [1e-3, 3e-3]),
+            ("proto_gated_evodevo", [1e-3, 3e-3]),
+            ("proto_zeromem_evodevo", [1e-3, 3e-3]),
+        ]
+    report = {"device": str(device), "suite": args.suite, "steps_per_task": args.steps, "seeds": args.seeds, "benchmarks": {}}
+    for bname, tasks, is_cil in benchmarks:
+        print(f"\n--- Benchmark: {bname} (5 tasks, 0% replay, class_il={is_cil}) ---", flush=True)
         b_res = {}
         for mname, lr_grid in methods:
             t0 = time.perf_counter()
             best_lr, best_v = lr_grid[0], -1.0
             for lr in lr_grid:
                 r0 = run_continual_method(tasks, mname, lr=lr, seed=args.seeds[0],
-                                          device=device, steps_per_task=args.steps)
+                                          device=device, steps_per_task=args.steps, eval_class_il=is_cil)
                 if r0["valid_mean"] > best_v:
                     best_v, best_lr = r0["valid_mean"], lr
             runs = [run_continual_method(tasks, mname, lr=best_lr, seed=s, device=device,
-                                         steps_per_task=args.steps) for s in args.seeds]
+                                         steps_per_task=args.steps, eval_class_il=is_cil) for s in args.seeds]
             va = sum(r["valid_mean"] for r in runs) / len(runs)
             te = sum(r["test_mean"] for r in runs) / len(runs)
             fg = sum(r["forgetting"] for r in runs) / len(runs)

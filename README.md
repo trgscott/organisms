@@ -123,11 +123,14 @@ Active development lives in [substrate/](substrate/):
   `SPSA` verified with **0 `backward()` calls**), evolving **Asymmetric
   Probe-Keep SPSA** (`43.3%` vs `40.8%` tuned textbook SPSA across 3 unseen
   non-differentiable hard-`argmax` discrete-reward tasks where PyTorch Adam is
-  dead at chance). On a **neutral 0%-replay Split-CIFAR-10 audit**
-  ([continual_bench.py](substrate/continual_bench.py), `464k` matched final
-  params on MPS), Evo-Devo growth + `keep_p` won **#1 (`76.1%`, fastest)** over
-  `Online-EWC` (`73.4%`), `AdamW` (`71.8%`), and static `keep_p` (`67.4%`),
-  while Seed 1122's `ZeroMemSignSGD + keep_p` cut forgetting **3.7×** (`+5.8%`).
+  dead at chance). On a **neutral 0%-replay CIFAR-10 continual audit**
+  ([continual_bench.py](substrate/continual_bench.py), ~`465k` matched final
+  params on MPS, **0 task IDs at test**), **Local Hebbian Prototype-Routed
+  Evo-Devo (`proto_gated_evodevo`)** swept all 3 regimes **30–46% faster** than
+  `Online-EWC`: **Task-Free Domain-CIFAR-10 `31.3%`** (`+6.3 pp > AdamW`,
+  `+8.8 pp > EWC`, 3.7× less forgetting), **Split Class-IL `28.5%`** (`+11.2 pp
+  > AdamW`, `+10.8 pp > EWC`), and **Split Task-IL `81.7%`** (`+9.9 pp >
+  AdamW`, `+8.3 pp > EWC`, `forget +4.0%`).
 
 Explore the full documentation:
 

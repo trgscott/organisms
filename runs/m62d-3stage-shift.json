@@ -1,0 +1,7041 @@
+[
+ {
+  "seed": 1170,
+  "task": "continual_3stage_shift",
+  "evolve_dev": true,
+  "selection": true,
+  "candidates": 2170,
+  "steps_used": 986000,
+  "step_budget": 1000000,
+  "screen_steps": 400,
+  "steps": 1000,
+  "examples": 1024,
+  "winner": {
+   "id": 1103,
+   "parent": 478,
+   "operator": "map_split",
+   "evals": 3,
+   "full_evals": 3,
+   "screen_loss": 0.7689740124675962,
+   "max_valid_loss": 0.788712203502655,
+   "origin_gen": 1,
+   "valid_loss": 0.7689740124675962,
+   "raw_valid_loss": 0.39794378479321796,
+   "valid_s1": 0.24444444477558136,
+   "valid_s2": 0.2677777757247289,
+   "valid_accuracy": 0.271111109190517,
+   "held_out_s1": 0.372777779897054,
+   "held_out_s2": 0.20999999841054282,
+   "held_out_accuracy": 0.2718518525362015,
+   "growths": 0,
+   "growth_ops": [],
+   "adult_nodes": 13,
+   "adult_params": 96,
+   "nodes": 13,
+   "parameters": 96,
+   "rule_nodes": 35,
+   "rule_states": 2,
+   "dev_rule_nodes": 7,
+   "struct": 3,
+   "max_rank": 3,
+   "join_bin": 2,
+   "behavior": 15,
+   "selection_score": 0.7788431079851257
+  },
+  "winner_genome": {
+   "schema_version": 1,
+   "kind": "tensor-graph",
+   "input_shapes": [
+    [
+     4,
+     12
+    ],
+    [
+     6,
+     10
+    ]
+   ],
+   "nodes": [
+    [
+     "input",
+     [],
+     {
+      "index": 0
+     }
+    ],
+    [
+     "reshape",
+     [
+      0
+     ],
+     {
+      "shape": [
+       4,
+       1,
+       12
+      ]
+     }
+    ],
+    [
+     "linear",
+     [
+      1
+     ],
+     {
+      "weight": "p0.w",
+      "bias": "p0.b",
+      "width": 6
+     }
+    ],
+    [
+     "reduce",
+     [
+      2
+     ],
+     {
+      "kind": "max",
+      "axis": 0
+     }
+    ],
+    [
+     "reduce",
+     [
+      3
+     ],
+     {
+      "kind": "mean",
+      "axis": 0
+     }
+    ],
+    [
+     "input",
+     [],
+     {
+      "index": 1
+     }
+    ],
+    [
+     "linear",
+     [
+      5
+     ],
+     {
+      "weight": "x0_p1.w",
+      "bias": "x0_p1.b",
+      "width": 1
+     }
+    ],
+    [
+     "matmul",
+     [
+      6,
+      3
+     ],
+     {}
+    ],
+    [
+     "linear",
+     [
+      7
+     ],
+     {
+      "weight": "p1.w",
+      "bias": "p1.b",
+      "width": 1
+     }
+    ],
+    [
+     "reshape",
+     [
+      8
+     ],
+     {
+      "shape": [
+       6
+      ]
+     }
+    ],
+    [
+     "reshape",
+     [
+      4
+     ],
+     {
+      "shape": [
+       6,
+       1
+      ]
+     }
+    ],
+    [
+     "reshape",
+     [
+      10
+     ],
+     {
+      "shape": [
+       6
+      ]
+     }
+    ],
+    [
+     "add",
+     [
+      11,
+      9
+     ],
+     {}
+    ]
+   ],
+   "outputs": [
+    12
+   ],
+   "params": {
+    "p0.w": [
+     [
+      12,
+      6
+     ],
+     0.28867513459481287,
+     0.0
+    ],
+    "p0.b": [
+     [
+      6
+     ],
+     0.0,
+     0.0
+    ],
+    "x0_p1.w": [
+     [
+      10,
+      1
+     ],
+     0.31622776601683794,
+     0.0
+    ],
+    "x0_p1.b": [
+     [
+      1
+     ],
+     0.0,
+     0.0
+    ],
+    "p1.w": [
+     [
+      6,
+      1
+     ],
+     0.408248290463863,
+     0.0
+    ],
+    "p1.b": [
+     [
+      1
+     ],
+     0.0,
+     0.0
+    ]
+   },
+   "bodies": {},
+   "rule": {
+    "schema_version": 1,
+    "kind": "tensor-graph",
+    "input_shapes": [
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ]
+    ],
+    "nodes": [
+     [
+      "input",
+      [],
+      {
+       "index": 1
+      }
+     ],
+     [
+      "input",
+      [],
+      {
+       "index": 2
+      }
+     ],
+     [
+      "input",
+      [],
+      {
+       "index": 10
+      }
+     ],
+     [
+      "input",
+      [],
+      {
+       "index": 11
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.9
+      }
+     ],
+     [
+      "mul",
+      [
+       4,
+       2
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.09999999999999998
+      }
+     ],
+     [
+      "mul",
+      [
+       6,
+       0
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -0.00190563892847704
+      }
+     ],
+     [
+      "mul",
+      [
+       5,
+       8
+      ],
+      {}
+     ],
+     [
+      "add",
+      [
+       9,
+       7
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.999
+      }
+     ],
+     [
+      "mul",
+      [
+       11,
+       3
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.0010000000000000009
+      }
+     ],
+     [
+      "mul",
+      [
+       0,
+       0
+      ],
+      {}
+     ],
+     [
+      "mul",
+      [
+       13,
+       14
+      ],
+      {}
+     ],
+     [
+      "add",
+      [
+       12,
+       15
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 1.0
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -0.10536051565782628
+      }
+     ],
+     [
+      "mul",
+      [
+       1,
+       18
+      ],
+      {}
+     ],
+     [
+      "exp",
+      [
+       19
+      ],
+      {}
+     ],
+     [
+      "sub",
+      [
+       17,
+       20
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 1.0
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -0.0010005003335835344
+      }
+     ],
+     [
+      "mul",
+      [
+       1,
+       23
+      ],
+      {}
+     ],
+     [
+      "exp",
+      [
+       24
+      ],
+      {}
+     ],
+     [
+      "sub",
+      [
+       22,
+       25
+      ],
+      {}
+     ],
+     [
+      "div",
+      [
+       10,
+       21
+      ],
+      {}
+     ],
+     [
+      "div",
+      [
+       16,
+       26
+      ],
+      {}
+     ],
+     [
+      "sqrt",
+      [
+       28
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 1e-08
+      }
+     ],
+     [
+      "add",
+      [
+       29,
+       30
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -0.01
+      }
+     ],
+     [
+      "div",
+      [
+       27,
+       31
+      ],
+      {}
+     ],
+     [
+      "mul",
+      [
+       32,
+       33
+      ],
+      {}
+     ]
+    ],
+    "outputs": [
+     34,
+     10,
+     16
+    ],
+    "params": {},
+    "bodies": {}
+   },
+   "dev_rule": {
+    "schema_version": 1,
+    "kind": "tensor-graph",
+    "input_shapes": [
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ]
+    ],
+    "nodes": [
+     [
+      "const",
+      [],
+      {
+       "value": -0.1
+      }
+     ],
+     [
+      "reshape",
+      [
+       0
+      ],
+      {
+       "shape": [
+        1
+       ]
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -2.0
+      }
+     ],
+     [
+      "reshape",
+      [
+       2
+      ],
+      {
+       "shape": [
+        1
+       ]
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.0
+      }
+     ],
+     [
+      "reshape",
+      [
+       4
+      ],
+      {
+       "shape": [
+        1
+       ]
+      }
+     ],
+     [
+      "tanh",
+      [
+       5
+      ],
+      {}
+     ]
+    ],
+    "outputs": [
+     1,
+     6,
+     3
+    ],
+    "params": {},
+    "bodies": {}
+   },
+   "op_weights": {
+    "_meta_const_sigma": 0.45,
+    "_meta_p_residual": 0.5,
+    "_meta_p_splice": 0.75,
+    "_meta_sigma": 0.3,
+    "_sub_arch": 0.865716,
+    "_sub_dev": 0.903305,
+    "_sub_rule": 1.0,
+    "change": 1.007571,
+    "combine": 1.0152,
+    "crossover": 1.0044,
+    "delete": 1.007571,
+    "edit_body": 1.0,
+    "encapsulate": 1.007571,
+    "insert_call": 1.0,
+    "insert_linear": 1.0152,
+    "insert_matmul": 1.007571,
+    "insert_shift": 1.007571,
+    "insert_source": 1.0152,
+    "insert_unary": 1.0152,
+    "map_split": 1.0152,
+    "permute": 0.858604,
+    "scan_wrap": 1.0152,
+    "self_reduce": 1.0,
+    "share": 1.0,
+    "slice_gather": 1.007571,
+    "swap_merge": 1.0
+   }
+  },
+  "winner_lineage": [
+   "mutate_rule",
+   "map_split",
+   "crossover_splice",
+   "insert_matmul",
+   "mutate_dev_rule",
+   "map_split"
+  ],
+  "operators": {
+   "start": 1,
+   "mutate_dev_rule": 599,
+   "insert_unary": 51,
+   "mutate_rule": 627,
+   "insert_linear": 47,
+   "insert_shift": 54,
+   "scan_wrap": 38,
+   "swap_merge": 37,
+   "change": 53,
+   "self_reduce": 43,
+   "crossover_splice": 297,
+   "combine": 23,
+   "map_split": 47,
+   "insert_source": 38,
+   "slice_gather": 43,
+   "encapsulate": 39,
+   "insert_matmul": 25,
+   "delete": 36,
+   "permute": 42,
+   "insert_call": 18,
+   "crossover_merge": 2,
+   "share": 7,
+   "edit_body": 3
+  },
+  "max_birth_nodes": 16,
+  "start_rule": "adam",
+  "forbid_grad": false,
+  "discrete_reward": false,
+  "confirmation": {
+   "winner": {
+    "valid_s1_mean": 0.11900000125169755,
+    "valid_s2_mean": 0.16199999898672104,
+    "held_out_s1_mean": 0.2570000022649765,
+    "held_out_s2_mean": 0.1300000011920929,
+    "held_out_mean": 0.19066666662693024,
+    "held_out_min": 0.13944444557030997,
+    "mean_growths": 0.0,
+    "growth_ops": {},
+    "adult_nodes_mean": 13.0,
+    "adult_params_mean": 96.0,
+    "control_shuffled_utt_mean": 0.11633333414793015,
+    "control_world_only_mean": 0.1290000006556511,
+    "held_out_s3_mean": 0.1849999964237213
+   },
+   "no_dev": {
+    "valid_s1_mean": 0.11900000125169755,
+    "valid_s2_mean": 0.16199999898672104,
+    "held_out_s1_mean": 0.2570000022649765,
+    "held_out_s2_mean": 0.1300000011920929,
+    "held_out_mean": 0.19066666662693024,
+    "held_out_min": 0.13944444557030997,
+    "mean_growths": 0.0,
+    "growth_ops": {},
+    "adult_nodes_mean": 13.0,
+    "adult_params_mean": 96.0,
+    "control_shuffled_utt_mean": 0.11633333414793015,
+    "control_world_only_mean": 0.1290000006556511,
+    "held_out_s3_mean": 0.1849999964237213
+   },
+   "random_growth": {
+    "valid_s1_mean": 0.18666666746139526,
+    "valid_s2_mean": 0.14799999818205833,
+    "held_out_s1_mean": 0.2500000037252903,
+    "held_out_s2_mean": 0.1250000014901161,
+    "held_out_mean": 0.18933333431681,
+    "held_out_min": 0.0794444444278876,
+    "mean_growths": 4.6,
+    "growth_ops": {
+     "atomic_couple": 7,
+     "atomic_call_reuse": 3,
+     "atomic_gate_branch": 3,
+     "atomic_unary": 4,
+     "atomic_linear": 6
+    },
+    "adult_nodes_mean": 31.6,
+    "adult_params_mean": 338.6,
+    "control_shuffled_utt_mean": 0.12699999958276748,
+    "control_world_only_mean": 0.13933333605527878,
+    "held_out_s3_mean": 0.1929999977350235
+   },
+   "with_default_adam": {
+    "valid_s1_mean": 0.2256666675209999,
+    "valid_s2_mean": 0.09066666662693024,
+    "held_out_s1_mean": 0.2859999969601631,
+    "held_out_s2_mean": 0.09066666793078185,
+    "held_out_mean": 0.1762222214912375,
+    "held_out_min": 0.0722222225740552,
+    "mean_growths": 0.0,
+    "growth_ops": {},
+    "adult_nodes_mean": 13.0,
+    "adult_params_mean": 96.0,
+    "control_shuffled_utt_mean": 0.11566666811704636,
+    "control_world_only_mean": 0.11833333522081375,
+    "held_out_s3_mean": 0.1519999995827675
+   }
+  }
+ },
+ {
+  "seed": 1170,
+  "task": "continual_3stage_shift",
+  "evolve_dev": false,
+  "selection": true,
+  "candidates": 2180,
+  "steps_used": 984000,
+  "step_budget": 1000000,
+  "screen_steps": 400,
+  "steps": 1000,
+  "examples": 1024,
+  "winner": {
+   "id": 2064,
+   "parent": 1445,
+   "operator": "slice_gather",
+   "evals": 3,
+   "full_evals": 3,
+   "screen_loss": 0.7623906791210175,
+   "max_valid_loss": 0.7675136417150499,
+   "origin_gen": 1,
+   "valid_loss": 0.7623906791210175,
+   "raw_valid_loss": 0.46159884830315906,
+   "valid_s1": 0.6311111052831014,
+   "valid_s2": 0.11888888974984486,
+   "valid_accuracy": 0.2844444430536694,
+   "held_out_s1": 0.377222220102946,
+   "held_out_s2": 0.015555555621782938,
+   "held_out_accuracy": 0.22611110905806223,
+   "growths": 0,
+   "growth_ops": [],
+   "adult_nodes": 16,
+   "adult_params": 96,
+   "nodes": 16,
+   "parameters": 96,
+   "rule_nodes": 32,
+   "rule_states": 2,
+   "struct": 1,
+   "max_rank": 3,
+   "join_bin": 1,
+   "behavior": 15,
+   "selection_score": 0.7649521604180337
+  },
+  "winner_genome": {
+   "schema_version": 1,
+   "kind": "tensor-graph",
+   "input_shapes": [
+    [
+     4,
+     12
+    ],
+    [
+     6,
+     10
+    ]
+   ],
+   "nodes": [
+    [
+     "input",
+     [],
+     {
+      "index": 0
+     }
+    ],
+    [
+     "linear",
+     [
+      0
+     ],
+     {
+      "weight": "x0_p0.w",
+      "bias": "x0_p0.b",
+      "width": 6
+     }
+    ],
+    [
+     "permute",
+     [
+      1
+     ],
+     {
+      "perm": [
+       1,
+       0
+      ]
+     }
+    ],
+    [
+     "shift",
+     [
+      2
+     ],
+     {
+      "axis": 0,
+      "k": 0
+     }
+    ],
+    [
+     "gather",
+     [
+      3
+     ],
+     {
+      "axis": 1,
+      "indices": [
+       0,
+       1,
+       2
+      ]
+     }
+    ],
+    [
+     "gather",
+     [
+      4
+     ],
+     {
+      "axis": 1,
+      "indices": [
+       2
+      ]
+     }
+    ],
+    [
+     "linear",
+     [
+      5
+     ],
+     {
+      "weight": "p0.w",
+      "bias": "p0.b",
+      "width": 6
+     }
+    ],
+    [
+     "reshape",
+     [
+      6
+     ],
+     {
+      "shape": [
+       3,
+       2,
+       6
+      ]
+     }
+    ],
+    [
+     "reduce",
+     [
+      7
+     ],
+     {
+      "kind": "mean",
+      "axis": 0
+     }
+    ],
+    [
+     "input",
+     [],
+     {
+      "index": 1
+     }
+    ],
+    [
+     "reshape",
+     [
+      9
+     ],
+     {
+      "shape": [
+       6,
+       2,
+       5
+      ]
+     }
+    ],
+    [
+     "linear",
+     [
+      10
+     ],
+     {
+      "weight": "p1.w",
+      "bias": "p1.b",
+      "width": 1
+     }
+    ],
+    [
+     "reduce",
+     [
+      11
+     ],
+     {
+      "kind": "sum",
+      "axis": 1
+     }
+    ],
+    [
+     "reshape",
+     [
+      12
+     ],
+     {
+      "shape": [
+       6
+      ]
+     }
+    ],
+    [
+     "mul",
+     [
+      8,
+      13
+     ],
+     {}
+    ],
+    [
+     "reduce",
+     [
+      14
+     ],
+     {
+      "kind": "mean",
+      "axis": 0
+     }
+    ]
+   ],
+   "outputs": [
+    15
+   ],
+   "params": {
+    "x0_p0.w": [
+     [
+      12,
+      6
+     ],
+     0.28867513459481287,
+     0.0
+    ],
+    "x0_p0.b": [
+     [
+      6
+     ],
+     0.0,
+     0.0
+    ],
+    "p0.w": [
+     [
+      1,
+      6
+     ],
+     1.0,
+     0.0
+    ],
+    "p0.b": [
+     [
+      6
+     ],
+     0.0,
+     0.0
+    ],
+    "p1.w": [
+     [
+      5,
+      1
+     ],
+     0.4472135954999579,
+     0.0
+    ],
+    "p1.b": [
+     [
+      1
+     ],
+     0.0,
+     0.0
+    ]
+   },
+   "bodies": {},
+   "rule": {
+    "schema_version": 1,
+    "kind": "tensor-graph",
+    "input_shapes": [
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ]
+    ],
+    "nodes": [
+     [
+      "input",
+      [],
+      {
+       "index": 1
+      }
+     ],
+     [
+      "input",
+      [],
+      {
+       "index": 2
+      }
+     ],
+     [
+      "input",
+      [],
+      {
+       "index": 10
+      }
+     ],
+     [
+      "input",
+      [],
+      {
+       "index": 11
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.9
+      }
+     ],
+     [
+      "mul",
+      [
+       4,
+       2
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.09999999999999998
+      }
+     ],
+     [
+      "mul",
+      [
+       6,
+       0
+      ],
+      {}
+     ],
+     [
+      "add",
+      [
+       5,
+       7
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.999
+      }
+     ],
+     [
+      "mul",
+      [
+       9,
+       3
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.0010000000000000009
+      }
+     ],
+     [
+      "mul",
+      [
+       0,
+       0
+      ],
+      {}
+     ],
+     [
+      "mul",
+      [
+       11,
+       12
+      ],
+      {}
+     ],
+     [
+      "add",
+      [
+       10,
+       13
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 1.0
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -0.10536051565782628
+      }
+     ],
+     [
+      "mul",
+      [
+       1,
+       16
+      ],
+      {}
+     ],
+     [
+      "exp",
+      [
+       17
+      ],
+      {}
+     ],
+     [
+      "sub",
+      [
+       15,
+       18
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 1.0
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -0.0010005003335835344
+      }
+     ],
+     [
+      "mul",
+      [
+       1,
+       21
+      ],
+      {}
+     ],
+     [
+      "sub",
+      [
+       20,
+       22
+      ],
+      {}
+     ],
+     [
+      "div",
+      [
+       8,
+       19
+      ],
+      {}
+     ],
+     [
+      "div",
+      [
+       14,
+       23
+      ],
+      {}
+     ],
+     [
+      "sqrt",
+      [
+       25
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 1e-08
+      }
+     ],
+     [
+      "add",
+      [
+       26,
+       27
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -0.01
+      }
+     ],
+     [
+      "div",
+      [
+       24,
+       28
+      ],
+      {}
+     ],
+     [
+      "mul",
+      [
+       29,
+       30
+      ],
+      {}
+     ]
+    ],
+    "outputs": [
+     31,
+     8,
+     14
+    ],
+    "params": {},
+    "bodies": {}
+   },
+   "op_weights": {
+    "_meta_const_sigma": 0.4056,
+    "_meta_p_residual": 0.4067,
+    "_meta_p_splice": 0.5555,
+    "_meta_sigma": 0.319656,
+    "change": 0.9765,
+    "combine": 1.0053,
+    "crossover": 1.0013,
+    "delete": 1.0053,
+    "edit_body": 1.0053,
+    "encapsulate": 1.0013,
+    "insert_call": 1.0013,
+    "insert_linear": 1.0053,
+    "insert_matmul": 1.0013,
+    "insert_shift": 1.0092,
+    "insert_source": 1.1072,
+    "insert_unary": 1.0013,
+    "map_split": 1.0013,
+    "mutate_rule": 1.0053,
+    "permute": 1.13,
+    "scan_wrap": 0.7471,
+    "self_reduce": 1.0013,
+    "share": 0.9874,
+    "slice_gather": 1.0013,
+    "swap_merge": 1.0053
+   }
+  },
+  "winner_lineage": [
+   "change",
+   "crossover_splice",
+   "insert_linear",
+   "insert_matmul",
+   "map_split",
+   "insert_shift",
+   "change",
+   "delete",
+   "map_split",
+   "slice_gather",
+   "slice_gather"
+  ],
+  "operators": {
+   "start": 1,
+   "insert_unary": 108,
+   "insert_shift": 126,
+   "permute": 87,
+   "slice_gather": 81,
+   "change": 188,
+   "scan_wrap": 73,
+   "map_split": 80,
+   "encapsulate": 57,
+   "insert_linear": 88,
+   "insert_source": 81,
+   "self_reduce": 83,
+   "swap_merge": 146,
+   "crossover_splice": 307,
+   "insert_call": 48,
+   "delete": 199,
+   "mutate_rule": 217,
+   "edit_body": 46,
+   "insert_matmul": 50,
+   "combine": 65,
+   "crossover_merge": 1,
+   "share": 48
+  },
+  "max_birth_nodes": 16,
+  "start_rule": "adam",
+  "forbid_grad": false,
+  "discrete_reward": false,
+  "confirmation": {
+   "winner": {
+    "valid_s1_mean": 0.6140000104904175,
+    "valid_s2_mean": 0.10500000119209289,
+    "held_out_s1_mean": 0.37633333206176756,
+    "held_out_s2_mean": 0.017666666768491268,
+    "held_out_mean": 0.22455555566896995,
+    "held_out_min": 0.2194444468865792,
+    "mean_growths": 0.0,
+    "growth_ops": {},
+    "adult_nodes_mean": 16.0,
+    "adult_params_mean": 96.0,
+    "control_shuffled_utt_mean": 0.1476666659116745,
+    "control_world_only_mean": 0.159333336353302,
+    "held_out_s3_mean": 0.279666668176651
+   },
+   "no_dev": {
+    "valid_s1_mean": 0.6140000104904175,
+    "valid_s2_mean": 0.10500000119209289,
+    "held_out_s1_mean": 0.37633333206176756,
+    "held_out_s2_mean": 0.017666666768491268,
+    "held_out_mean": 0.22455555566896995,
+    "held_out_min": 0.2194444468865792,
+    "mean_growths": 0.0,
+    "growth_ops": {},
+    "adult_nodes_mean": 16.0,
+    "adult_params_mean": 96.0,
+    "control_shuffled_utt_mean": 0.1476666659116745,
+    "control_world_only_mean": 0.159333336353302,
+    "held_out_s3_mean": 0.279666668176651
+   },
+   "random_growth": {
+    "valid_s1_mean": 0.45166667103767394,
+    "valid_s2_mean": 0.1286666676402092,
+    "held_out_s1_mean": 0.2623333387076855,
+    "held_out_s2_mean": 0.052666667476296426,
+    "held_out_mean": 0.19633333769937358,
+    "held_out_min": 0.10833333681027095,
+    "mean_growths": 4.4,
+    "growth_ops": {
+     "atomic_shift": 1,
+     "atomic_call_reuse": 1,
+     "atomic_gate_branch": 2,
+     "atomic_unary": 4,
+     "atomic_linear": 7,
+     "atomic_couple": 7
+    },
+    "adult_nodes_mean": 32.4,
+    "adult_params_mean": 262.8,
+    "control_shuffled_utt_mean": 0.14066666811704637,
+    "control_world_only_mean": 0.14466666877269746,
+    "held_out_s3_mean": 0.2740000069141388
+   },
+   "with_default_adam": {
+    "valid_s1_mean": 0.5546666502952575,
+    "valid_s2_mean": 0.08300000056624413,
+    "held_out_s1_mean": 0.47299999594688413,
+    "held_out_s2_mean": 0.1300000000745058,
+    "held_out_mean": 0.287222221121192,
+    "held_out_min": 0.24111110779146352,
+    "mean_growths": 0.0,
+    "growth_ops": {},
+    "adult_nodes_mean": 16.0,
+    "adult_params_mean": 96.0,
+    "control_shuffled_utt_mean": 0.18399999737739564,
+    "control_world_only_mean": 0.13166666477918626,
+    "held_out_s3_mean": 0.25866666734218596
+   }
+  }
+ },
+ {
+  "seed": 1170,
+  "task": "continual_3stage_shift",
+  "evolve_dev": true,
+  "selection": false,
+  "candidates": 2440,
+  "steps_used": 1000000,
+  "step_budget": 1000000,
+  "screen_steps": 400,
+  "steps": 1000,
+  "examples": 1024,
+  "winner": {
+   "id": 2012,
+   "parent": 1680,
+   "operator": "insert_matmul",
+   "evals": 3,
+   "full_evals": 3,
+   "screen_loss": 0.8373629715707568,
+   "max_valid_loss": 0.8429030239582062,
+   "origin_gen": 9,
+   "valid_loss": 0.8373629715707568,
+   "raw_valid_loss": 0.42018089691797894,
+   "valid_s1": 0.24944444497426352,
+   "valid_s2": 0.23277777433395386,
+   "valid_accuracy": 0.20499999986754525,
+   "held_out_s1": 0.2505555599927902,
+   "held_out_s2": 0.2405555546283722,
+   "held_out_accuracy": 0.21277778016196358,
+   "growths": 0,
+   "growth_ops": [],
+   "adult_nodes": 10,
+   "adult_params": 77,
+   "nodes": 10,
+   "parameters": 77,
+   "rule_nodes": 33,
+   "rule_states": 2,
+   "dev_rule_nodes": 6,
+   "struct": 3,
+   "max_rank": 2,
+   "join_bin": 2,
+   "behavior": 11,
+   "selection_score": 0.8401329977644815
+  },
+  "winner_genome": {
+   "schema_version": 1,
+   "kind": "tensor-graph",
+   "input_shapes": [
+    [
+     4,
+     12
+    ],
+    [
+     6,
+     10
+    ]
+   ],
+   "nodes": [
+    [
+     "input",
+     [],
+     {
+      "index": 0
+     }
+    ],
+    [
+     "gather",
+     [
+      0
+     ],
+     {
+      "axis": 1,
+      "indices": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5
+      ]
+     }
+    ],
+    [
+     "input",
+     [],
+     {
+      "index": 1
+     }
+    ],
+    [
+     "matmul",
+     [
+      1,
+      2
+     ],
+     {}
+    ],
+    [
+     "linear",
+     [
+      3
+     ],
+     {
+      "weight": "p0.w",
+      "bias": "p0.b",
+      "width": 6
+     }
+    ],
+    [
+     "reduce",
+     [
+      4
+     ],
+     {
+      "kind": "mean",
+      "axis": 0
+     }
+    ],
+    [
+     "input",
+     [],
+     {
+      "index": 1
+     }
+    ],
+    [
+     "linear",
+     [
+      6
+     ],
+     {
+      "weight": "p1.w",
+      "bias": "p1.b",
+      "width": 1
+     }
+    ],
+    [
+     "reshape",
+     [
+      7
+     ],
+     {
+      "shape": [
+       6
+      ]
+     }
+    ],
+    [
+     "add",
+     [
+      5,
+      8
+     ],
+     {}
+    ]
+   ],
+   "outputs": [
+    9
+   ],
+   "params": {
+    "p0.w": [
+     [
+      10,
+      6
+     ],
+     0.31622776601683794,
+     0.0
+    ],
+    "p0.b": [
+     [
+      6
+     ],
+     0.0,
+     0.0
+    ],
+    "p1.w": [
+     [
+      10,
+      1
+     ],
+     0.31622776601683794,
+     0.0
+    ],
+    "p1.b": [
+     [
+      1
+     ],
+     0.0,
+     0.0
+    ]
+   },
+   "bodies": {},
+   "rule": {
+    "schema_version": 1,
+    "kind": "tensor-graph",
+    "input_shapes": [
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ]
+    ],
+    "nodes": [
+     [
+      "input",
+      [],
+      {
+       "index": 1
+      }
+     ],
+     [
+      "input",
+      [],
+      {
+       "index": 2
+      }
+     ],
+     [
+      "input",
+      [],
+      {
+       "index": 10
+      }
+     ],
+     [
+      "input",
+      [],
+      {
+       "index": 11
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.9
+      }
+     ],
+     [
+      "mul",
+      [
+       4,
+       2
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.09999999999999998
+      }
+     ],
+     [
+      "mul",
+      [
+       6,
+       0
+      ],
+      {}
+     ],
+     [
+      "add",
+      [
+       5,
+       7
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.999
+      }
+     ],
+     [
+      "mul",
+      [
+       9,
+       3
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.0010000000000000009
+      }
+     ],
+     [
+      "mul",
+      [
+       0,
+       0
+      ],
+      {}
+     ],
+     [
+      "mul",
+      [
+       11,
+       12
+      ],
+      {}
+     ],
+     [
+      "add",
+      [
+       10,
+       13
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 1.0
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -0.10536051565782628
+      }
+     ],
+     [
+      "mul",
+      [
+       1,
+       16
+      ],
+      {}
+     ],
+     [
+      "sub",
+      [
+       15,
+       17
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 1.0
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -0.0010005003335835344
+      }
+     ],
+     [
+      "mul",
+      [
+       1,
+       20
+      ],
+      {}
+     ],
+     [
+      "exp",
+      [
+       21
+      ],
+      {}
+     ],
+     [
+      "sub",
+      [
+       19,
+       22
+      ],
+      {}
+     ],
+     [
+      "div",
+      [
+       8,
+       18
+      ],
+      {}
+     ],
+     [
+      "exp",
+      [
+       23
+      ],
+      {}
+     ],
+     [
+      "div",
+      [
+       14,
+       25
+      ],
+      {}
+     ],
+     [
+      "sqrt",
+      [
+       26
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 1e-08
+      }
+     ],
+     [
+      "add",
+      [
+       27,
+       28
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -0.01
+      }
+     ],
+     [
+      "div",
+      [
+       24,
+       29
+      ],
+      {}
+     ],
+     [
+      "mul",
+      [
+       30,
+       31
+      ],
+      {}
+     ]
+    ],
+    "outputs": [
+     32,
+     8,
+     14
+    ],
+    "params": {},
+    "bodies": {}
+   },
+   "dev_rule": {
+    "schema_version": 1,
+    "kind": "tensor-graph",
+    "input_shapes": [
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ]
+    ],
+    "nodes": [
+     [
+      "const",
+      [],
+      {
+       "value": -0.045857247388590074
+      }
+     ],
+     [
+      "reshape",
+      [
+       0
+      ],
+      {
+       "shape": [
+        1
+       ]
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.0
+      }
+     ],
+     [
+      "reshape",
+      [
+       2
+      ],
+      {
+       "shape": [
+        1
+       ]
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -2.0
+      }
+     ],
+     [
+      "reshape",
+      [
+       4
+      ],
+      {
+       "shape": [
+        1
+       ]
+      }
+     ]
+    ],
+    "outputs": [
+     1,
+     3,
+     5
+    ],
+    "params": {},
+    "bodies": {}
+   },
+   "op_weights": {
+    "_meta_const_sigma": 0.2716,
+    "_meta_p_residual": 0.5,
+    "_meta_p_splice": 0.75,
+    "_meta_sigma": 0.3,
+    "_sub_arch": 1.539932,
+    "_sub_dev": 1.242391,
+    "_sub_rule": 1.026131,
+    "change": 1.0,
+    "combine": 1.0,
+    "crossover": 1.0,
+    "delete": 1.0,
+    "edit_body": 1.0,
+    "encapsulate": 1.0,
+    "insert_call": 1.0,
+    "insert_linear": 1.0,
+    "insert_matmul": 1.0,
+    "insert_shift": 1.0,
+    "insert_source": 1.0,
+    "insert_unary": 1.0,
+    "map_split": 1.0,
+    "permute": 1.0,
+    "scan_wrap": 1.0,
+    "self_reduce": 1.0,
+    "share": 1.0,
+    "slice_gather": 1.0,
+    "swap_merge": 1.0
+   }
+  },
+  "winner_lineage": [
+   "slice_gather",
+   "mutate_dev_rule",
+   "mutate_rule",
+   "mutate_rule",
+   "insert_matmul"
+  ],
+  "operators": {
+   "start": 1,
+   "mutate_dev_rule": 831,
+   "mutate_rule": 791,
+   "permute": 62,
+   "self_reduce": 65,
+   "insert_linear": 58,
+   "insert_source": 53,
+   "insert_shift": 69,
+   "map_split": 59,
+   "swap_merge": 51,
+   "scan_wrap": 49,
+   "insert_unary": 79,
+   "delete": 59,
+   "change": 57,
+   "slice_gather": 46,
+   "insert_matmul": 17,
+   "share": 1,
+   "encapsulate": 51,
+   "combine": 33,
+   "edit_body": 5,
+   "insert_call": 3
+  },
+  "max_birth_nodes": 16,
+  "start_rule": "adam",
+  "forbid_grad": false,
+  "discrete_reward": false,
+  "confirmation": {
+   "winner": {
+    "valid_s1_mean": 0.2330000013113022,
+    "valid_s2_mean": 0.23666666448116302,
+    "held_out_s1_mean": 0.26266666650772097,
+    "held_out_s2_mean": 0.2416666716337204,
+    "held_out_mean": 0.21566666861375175,
+    "held_out_min": 0.20777777830759683,
+    "mean_growths": 0.0,
+    "growth_ops": {},
+    "adult_nodes_mean": 10.0,
+    "adult_params_mean": 77.0,
+    "control_shuffled_utt_mean": 0.20266667008399963,
+    "control_world_only_mean": 0.15333333015441894,
+    "held_out_s3_mean": 0.14266666769981384
+   },
+   "no_dev": {
+    "valid_s1_mean": 0.2330000013113022,
+    "valid_s2_mean": 0.23666666448116302,
+    "held_out_s1_mean": 0.26266666650772097,
+    "held_out_s2_mean": 0.2416666716337204,
+    "held_out_mean": 0.21566666861375175,
+    "held_out_min": 0.20777777830759683,
+    "mean_growths": 0.0,
+    "growth_ops": {},
+    "adult_nodes_mean": 10.0,
+    "adult_params_mean": 77.0,
+    "control_shuffled_utt_mean": 0.20266667008399963,
+    "control_world_only_mean": 0.15333333015441894,
+    "held_out_s3_mean": 0.14266666769981384
+   },
+   "random_growth": {
+    "valid_s1_mean": 0.2470000058412552,
+    "valid_s2_mean": 0.21466666758060454,
+    "held_out_s1_mean": 0.2796666622161865,
+    "held_out_s2_mean": 0.21933332979679107,
+    "held_out_mean": 0.21144444098075232,
+    "held_out_min": 0.19722222040096918,
+    "mean_growths": 4.2,
+    "growth_ops": {
+     "atomic_shift": 2,
+     "atomic_call_reuse": 1,
+     "atomic_gate_branch": 2,
+     "atomic_unary": 3,
+     "atomic_couple": 5,
+     "atomic_linear": 8
+    },
+    "adult_nodes_mean": 24.8,
+    "adult_params_mean": 422.2,
+    "control_shuffled_utt_mean": 0.1846666678786278,
+    "control_world_only_mean": 0.1449999988079071,
+    "held_out_s3_mean": 0.13533333092927932
+   },
+   "with_default_adam": {
+    "valid_s1_mean": 0.19933333098888398,
+    "valid_s2_mean": 0.13066666573286057,
+    "held_out_s1_mean": 0.16233333051204682,
+    "held_out_s2_mean": 0.15033333301544188,
+    "held_out_mean": 0.17455555498600006,
+    "held_out_min": 0.16888888676961264,
+    "mean_growths": 0.0,
+    "growth_ops": {},
+    "adult_nodes_mean": 10.0,
+    "adult_params_mean": 77.0,
+    "control_shuffled_utt_mean": 0.14966666400432588,
+    "control_world_only_mean": 0.1596666693687439,
+    "held_out_s3_mean": 0.21100000143051148
+   }
+  }
+ },
+ {
+  "seed": 1171,
+  "task": "continual_3stage_shift",
+  "evolve_dev": true,
+  "selection": true,
+  "candidates": 2177,
+  "steps_used": 988800,
+  "step_budget": 1000000,
+  "screen_steps": 400,
+  "steps": 1000,
+  "examples": 1024,
+  "winner": {
+   "id": 2015,
+   "parent": 1864,
+   "operator": "mutate_dev_rule",
+   "evals": 3,
+   "full_evals": 3,
+   "screen_loss": 0.6919294504707473,
+   "max_valid_loss": 0.6995913603032629,
+   "origin_gen": 1,
+   "valid_loss": 0.6919294504707473,
+   "raw_valid_loss": 0.4277126068870227,
+   "valid_s1": 0.013333333268140754,
+   "valid_s2": 0.03722222273548444,
+   "valid_accuracy": 0.3500000003259629,
+   "held_out_s1": 0.006666666595265269,
+   "held_out_s2": 0.026111111355324585,
+   "held_out_accuracy": 0.34370370429112684,
+   "growths": 2,
+   "growth_ops": [
+    "atomic_couple",
+    "atomic_couple"
+   ],
+   "adult_nodes": 20,
+   "adult_params": 407,
+   "nodes": 9,
+   "parameters": 11,
+   "rule_nodes": 35,
+   "rule_states": 2,
+   "dev_rule_nodes": 26,
+   "struct": 3,
+   "max_rank": 3,
+   "join_bin": 3,
+   "behavior": 12,
+   "selection_score": 0.695760405387005
+  },
+  "winner_genome": {
+   "schema_version": 1,
+   "kind": "tensor-graph",
+   "input_shapes": [
+    [
+     4,
+     12
+    ],
+    [
+     6,
+     10
+    ]
+   ],
+   "nodes": [
+    [
+     "input",
+     [],
+     {
+      "index": 1
+     }
+    ],
+    [
+     "linear",
+     [
+      0
+     ],
+     {
+      "weight": "x0_x0_x0_p1.w",
+      "bias": "x0_x0_x0_p1.b",
+      "width": 1
+     }
+    ],
+    [
+     "gather",
+     [
+      1
+     ],
+     {
+      "axis": 0,
+      "indices": [
+       0,
+       1
+      ]
+     }
+    ],
+    [
+     "gather",
+     [
+      1
+     ],
+     {
+      "axis": 0,
+      "indices": [
+       2,
+       3,
+       4,
+       5
+      ]
+     }
+    ],
+    [
+     "sin",
+     [
+      3
+     ],
+     {}
+    ],
+    [
+     "concat",
+     [
+      2,
+      4
+     ],
+     {
+      "axis": 0
+     }
+    ],
+    [
+     "reshape",
+     [
+      5
+     ],
+     {
+      "shape": [
+       3,
+       2,
+       1
+      ]
+     }
+    ],
+    [
+     "reshape",
+     [
+      6
+     ],
+     {
+      "shape": [
+       6,
+       1
+      ]
+     }
+    ],
+    [
+     "reshape",
+     [
+      7
+     ],
+     {
+      "shape": [
+       6
+      ]
+     }
+    ]
+   ],
+   "outputs": [
+    8
+   ],
+   "params": {
+    "x0_x0_x0_p1.w": [
+     [
+      10,
+      1
+     ],
+     0.31622776601683794,
+     0.0
+    ],
+    "x0_x0_x0_p1.b": [
+     [
+      1
+     ],
+     0.0,
+     0.0
+    ]
+   },
+   "bodies": {},
+   "rule": {
+    "schema_version": 1,
+    "kind": "tensor-graph",
+    "input_shapes": [
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ]
+    ],
+    "nodes": [
+     [
+      "input",
+      [],
+      {
+       "index": 1
+      }
+     ],
+     [
+      "input",
+      [],
+      {
+       "index": 2
+      }
+     ],
+     [
+      "input",
+      [],
+      {
+       "index": 10
+      }
+     ],
+     [
+      "input",
+      [],
+      {
+       "index": 11
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.9
+      }
+     ],
+     [
+      "mul",
+      [
+       4,
+       2
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.09999999999999998
+      }
+     ],
+     [
+      "mul",
+      [
+       6,
+       0
+      ],
+      {}
+     ],
+     [
+      "add",
+      [
+       5,
+       7
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.999
+      }
+     ],
+     [
+      "mul",
+      [
+       9,
+       3
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.0010000000000000009
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.09999999999999998
+      }
+     ],
+     [
+      "mul",
+      [
+       12,
+       0
+      ],
+      {}
+     ],
+     [
+      "mul",
+      [
+       0,
+       13
+      ],
+      {}
+     ],
+     [
+      "mul",
+      [
+       11,
+       14
+      ],
+      {}
+     ],
+     [
+      "add",
+      [
+       10,
+       15
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 1.0
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -0.10536051565782628
+      }
+     ],
+     [
+      "mul",
+      [
+       1,
+       18
+      ],
+      {}
+     ],
+     [
+      "exp",
+      [
+       19
+      ],
+      {}
+     ],
+     [
+      "sub",
+      [
+       17,
+       20
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 1.0
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -0.0010005003335835344
+      }
+     ],
+     [
+      "mul",
+      [
+       1,
+       23
+      ],
+      {}
+     ],
+     [
+      "exp",
+      [
+       24
+      ],
+      {}
+     ],
+     [
+      "sub",
+      [
+       22,
+       25
+      ],
+      {}
+     ],
+     [
+      "div",
+      [
+       8,
+       21
+      ],
+      {}
+     ],
+     [
+      "div",
+      [
+       16,
+       26
+      ],
+      {}
+     ],
+     [
+      "sqrt",
+      [
+       28
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 1e-08
+      }
+     ],
+     [
+      "add",
+      [
+       29,
+       30
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -0.01
+      }
+     ],
+     [
+      "div",
+      [
+       27,
+       31
+      ],
+      {}
+     ],
+     [
+      "mul",
+      [
+       32,
+       33
+      ],
+      {}
+     ]
+    ],
+    "outputs": [
+     34,
+     8,
+     16
+    ],
+    "params": {},
+    "bodies": {}
+   },
+   "dev_rule": {
+    "schema_version": 1,
+    "kind": "tensor-graph",
+    "input_shapes": [
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ]
+    ],
+    "nodes": [
+     [
+      "const",
+      [],
+      {
+       "value": 0.0829091904333239
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -2.0
+      }
+     ],
+     [
+      "reshape",
+      [
+       1
+      ],
+      {
+       "shape": [
+        1
+       ]
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -0.020141605800766862
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -2.0
+      }
+     ],
+     [
+      "sqrt",
+      [
+       4
+      ],
+      {}
+     ],
+     [
+      "reshape",
+      [
+       5
+      ],
+      {
+       "shape": [
+        1
+       ]
+      }
+     ],
+     [
+      "noise",
+      [
+       6
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -0.17306231420350238
+      }
+     ],
+     [
+      "mul",
+      [
+       7,
+       8
+      ],
+      {}
+     ],
+     [
+      "abs",
+      [
+       3
+      ],
+      {}
+     ],
+     [
+      "exp",
+      [
+       10
+      ],
+      {}
+     ],
+     [
+      "call",
+      [
+       8,
+       11
+      ],
+      {
+       "body": "m1"
+      }
+     ],
+     [
+      "call",
+      [
+       10,
+       12
+      ],
+      {
+       "body": "m1"
+      }
+     ],
+     [
+      "call",
+      [
+       13,
+       9
+      ],
+      {
+       "body": "m0"
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.0013944131714665735
+      }
+     ],
+     [
+      "call",
+      [
+       0,
+       15
+      ],
+      {
+       "body": "m1"
+      }
+     ],
+     [
+      "log",
+      [
+       16
+      ],
+      {}
+     ]
+    ],
+    "outputs": [
+     14,
+     17,
+     2
+    ],
+    "params": {},
+    "bodies": {
+     "m0": [
+      [
+       [
+        "input",
+        [],
+        {
+         "index": 0
+        }
+       ],
+       [
+        "input",
+        [],
+        {
+         "index": 1
+        }
+       ],
+       [
+        "reshape",
+        [
+         0
+        ],
+        {
+         "shape": [
+          1
+         ]
+        }
+       ],
+       [
+        "mul",
+        [
+         1,
+         2
+        ],
+        {}
+       ]
+      ],
+      3
+     ],
+     "m1": [
+      [
+       [
+        "input",
+        [],
+        {
+         "index": 0
+        }
+       ],
+       [
+        "input",
+        [],
+        {
+         "index": 1
+        }
+       ],
+       [
+        "reshape",
+        [
+         0
+        ],
+        {
+         "shape": [
+          1
+         ]
+        }
+       ],
+       [
+        "div",
+        [
+         2,
+         1
+        ],
+        {}
+       ]
+      ],
+      3
+     ]
+    }
+   },
+   "op_weights": {
+    "_meta_const_sigma": 0.3359,
+    "_meta_p_residual": 0.5,
+    "_meta_p_splice": 0.95,
+    "_meta_sigma": 0.292798,
+    "_sub_arch": 0.774027,
+    "_sub_dev": 1.474081,
+    "_sub_rule": 1.0,
+    "change": 0.9938,
+    "combine": 0.9938,
+    "crossover": 0.9938,
+    "delete": 0.9938,
+    "edit_body": 0.9938,
+    "encapsulate": 0.9938,
+    "insert_call": 0.9938,
+    "insert_linear": 0.9938,
+    "insert_matmul": 0.9938,
+    "insert_shift": 0.9938,
+    "insert_source": 0.9938,
+    "insert_unary": 0.9938,
+    "map_split": 0.9938,
+    "permute": 0.9938,
+    "scan_wrap": 0.9938,
+    "self_reduce": 0.9938,
+    "share": 0.9938,
+    "slice_gather": 1.1107,
+    "swap_merge": 0.9938
+   }
+  },
+  "winner_lineage": [
+   "delete",
+   "mutate_dev_rule",
+   "crossover_splice",
+   "mutate_dev_rule",
+   "mutate_dev_rule",
+   "scan_wrap",
+   "self_reduce",
+   "mutate_dev_rule",
+   "change",
+   "mutate_dev_rule",
+   "encapsulate",
+   "insert_linear",
+   "mutate_dev_rule",
+   "mutate_dev_rule",
+   "mutate_dev_rule",
+   "mutate_dev_rule",
+   "crossover_splice",
+   "mutate_dev_rule",
+   "slice_gather",
+   "mutate_dev_rule",
+   "mutate_dev_rule",
+   "mutate_dev_rule",
+   "mutate_dev_rule"
+  ],
+  "operators": {
+   "start": 1,
+   "delete": 40,
+   "mutate_rule": 663,
+   "slice_gather": 54,
+   "encapsulate": 40,
+   "insert_source": 49,
+   "mutate_dev_rule": 625,
+   "self_reduce": 47,
+   "insert_shift": 40,
+   "crossover_splice": 289,
+   "insert_unary": 49,
+   "insert_linear": 42,
+   "change": 38,
+   "swap_merge": 30,
+   "crossover_merge": 10,
+   "scan_wrap": 39,
+   "map_split": 34,
+   "permute": 30,
+   "combine": 17,
+   "insert_matmul": 6,
+   "insert_call": 16,
+   "edit_body": 16,
+   "share": 2
+  },
+  "max_birth_nodes": 16,
+  "start_rule": "adam",
+  "forbid_grad": false,
+  "discrete_reward": false,
+  "confirmation": {
+   "winner": {
+    "valid_s1_mean": 0.027666667103767396,
+    "valid_s2_mean": 0.026000000024214386,
+    "held_out_s1_mean": 0.013666666205972433,
+    "held_out_s2_mean": 0.025333333015441894,
+    "held_out_mean": 0.34466666799659534,
+    "held_out_min": 0.3333333333333333,
+    "mean_growths": 4.2,
+    "growth_ops": {
+     "atomic_couple": 21
+    },
+    "adult_nodes_mean": 31.0,
+    "adult_params_mean": 831.8,
+    "control_shuffled_utt_mean": 0.4806666672229767,
+    "control_world_only_mean": 0.14300000071525573,
+    "held_out_s3_mean": 0.9950000047683716
+   },
+   "no_dev": {
+    "valid_s1_mean": 0.21100000143051148,
+    "valid_s2_mean": 0.1513333350419998,
+    "held_out_s1_mean": 0.19166666716337205,
+    "held_out_s2_mean": 0.16033333241939546,
+    "held_out_mean": 0.16722222218910854,
+    "held_out_min": 0.16055555641651154,
+    "mean_growths": 0.0,
+    "growth_ops": {},
+    "adult_nodes_mean": 9.0,
+    "adult_params_mean": 11.0,
+    "control_shuffled_utt_mean": 0.14700000137090682,
+    "control_world_only_mean": 0.14366666674613954,
+    "held_out_s3_mean": 0.1496666669845581
+   },
+   "random_growth": {
+    "valid_s1_mean": 0.15933333337306976,
+    "valid_s2_mean": 0.11366666555404663,
+    "held_out_s1_mean": 0.16699999570846558,
+    "held_out_s2_mean": 0.11700000017881393,
+    "held_out_mean": 0.1932222212354342,
+    "held_out_min": 0.14611111084620157,
+    "mean_growths": 4.4,
+    "growth_ops": {
+     "atomic_shift": 2,
+     "atomic_call_reuse": 2,
+     "atomic_gate_branch": 3,
+     "atomic_unary": 4,
+     "atomic_linear": 6,
+     "atomic_couple": 5
+    },
+    "adult_nodes_mean": 25.8,
+    "adult_params_mean": 390.6,
+    "control_shuffled_utt_mean": 0.21866666972637178,
+    "control_world_only_mean": 0.1476666659116745,
+    "held_out_s3_mean": 0.2956666678190231
+   },
+   "with_default_adam": {
+    "valid_s1_mean": 0.22300000470131637,
+    "valid_s2_mean": 0.08566666580736637,
+    "held_out_s1_mean": 0.1763333309441805,
+    "held_out_s2_mean": 0.07533333408646285,
+    "held_out_mean": 0.2441111107512067,
+    "held_out_min": 0.19611110910773277,
+    "mean_growths": 4.2,
+    "growth_ops": {
+     "atomic_couple": 21
+    },
+    "adult_nodes_mean": 31.0,
+    "adult_params_mean": 831.8,
+    "control_shuffled_utt_mean": 0.26833333671092985,
+    "control_world_only_mean": 0.17233333140611648,
+    "held_out_s3_mean": 0.4806666672229767
+   }
+  }
+ },
+ {
+  "seed": 1171,
+  "task": "continual_3stage_shift",
+  "evolve_dev": false,
+  "selection": true,
+  "candidates": 2170,
+  "steps_used": 984000,
+  "step_budget": 1000000,
+  "screen_steps": 400,
+  "steps": 1000,
+  "examples": 1024,
+  "winner": {
+   "id": 1972,
+   "parent": 1478,
+   "operator": "encapsulate",
+   "evals": 3,
+   "full_evals": 3,
+   "screen_loss": 0.748228524459733,
+   "max_valid_loss": 0.7529660324255626,
+   "origin_gen": 1,
+   "valid_loss": 0.748228524459733,
+   "raw_valid_loss": 0.39755377173423767,
+   "valid_s1": 0.5755555629730225,
+   "valid_s2": 0.1355555554231008,
+   "valid_accuracy": 0.29296296503808766,
+   "held_out_s1": 0.4861111144224803,
+   "held_out_s2": 0.036666667088866234,
+   "held_out_accuracy": 0.21611111300686994,
+   "growths": 0,
+   "growth_ops": [],
+   "adult_nodes": 16,
+   "adult_params": 95,
+   "nodes": 16,
+   "parameters": 95,
+   "rule_nodes": 33,
+   "rule_states": 2,
+   "struct": 2,
+   "max_rank": 3,
+   "join_bin": 3,
+   "behavior": 13,
+   "selection_score": 0.7505972784426478
+  },
+  "winner_genome": {
+   "schema_version": 1,
+   "kind": "tensor-graph",
+   "input_shapes": [
+    [
+     4,
+     12
+    ],
+    [
+     6,
+     10
+    ]
+   ],
+   "nodes": [
+    [
+     "input",
+     [],
+     {
+      "index": 0
+     }
+    ],
+    [
+     "param",
+     [],
+     {
+      "name": "h0"
+     }
+    ],
+    [
+     "call",
+     [
+      0
+     ],
+     {
+      "body": "m0"
+     }
+    ],
+    [
+     "scan",
+     [
+      2,
+      1
+     ],
+     {
+      "body": "b0",
+      "axis": 0
+     }
+    ],
+    [
+     "reshape",
+     [
+      3
+     ],
+     {
+      "shape": [
+       4,
+       6
+      ]
+     }
+    ],
+    [
+     "reduce",
+     [
+      4
+     ],
+     {
+      "kind": "mean",
+      "axis": 0
+     }
+    ],
+    [
+     "input",
+     [],
+     {
+      "index": 1
+     }
+    ],
+    [
+     "linear",
+     [
+      6
+     ],
+     {
+      "weight": "x0_p1.w",
+      "bias": "x0_p1.b",
+      "width": 1
+     }
+    ],
+    [
+     "reshape",
+     [
+      7
+     ],
+     {
+      "shape": [
+       6
+      ]
+     }
+    ],
+    [
+     "mul",
+     [
+      5,
+      8
+     ],
+     {}
+    ]
+   ],
+   "outputs": [
+    9
+   ],
+   "params": {
+    "h0": [
+     [
+      6
+     ],
+     0.0,
+     0.0
+    ],
+    "p0.w": [
+     [
+      12,
+      6
+     ],
+     0.28867513459481287,
+     0.0
+    ],
+    "p0.b": [
+     [
+      6
+     ],
+     0.0,
+     0.0
+    ],
+    "x0_p1.w": [
+     [
+      10,
+      1
+     ],
+     0.31622776601683794,
+     0.0
+    ],
+    "x0_p1.b": [
+     [
+      1
+     ],
+     0.0,
+     0.0
+    ]
+   },
+   "bodies": {
+    "b0": [
+     [
+      [
+       "input",
+       [],
+       {
+        "index": 0
+       }
+      ],
+      [
+       "input",
+       [],
+       {
+        "index": 1
+       }
+      ],
+      [
+       "sub",
+       [
+        0,
+        1
+       ],
+       {}
+      ]
+     ],
+     2
+    ],
+    "m0": [
+     [
+      [
+       "input",
+       [],
+       {
+        "index": 0
+       }
+      ],
+      [
+       "linear",
+       [
+        0
+       ],
+       {
+        "weight": "p0.w",
+        "bias": "p0.b",
+        "width": 6
+       }
+      ],
+      [
+       "reshape",
+       [
+        1
+       ],
+       {
+        "shape": [
+         2,
+         2,
+         6
+        ]
+       }
+      ]
+     ],
+     2
+    ]
+   },
+   "rule": {
+    "schema_version": 1,
+    "kind": "tensor-graph",
+    "input_shapes": [
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ]
+    ],
+    "nodes": [
+     [
+      "input",
+      [],
+      {
+       "index": 1
+      }
+     ],
+     [
+      "input",
+      [],
+      {
+       "index": 2
+      }
+     ],
+     [
+      "input",
+      [],
+      {
+       "index": 10
+      }
+     ],
+     [
+      "input",
+      [],
+      {
+       "index": 11
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.9
+      }
+     ],
+     [
+      "mul",
+      [
+       4,
+       2
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.09999999999999998
+      }
+     ],
+     [
+      "mul",
+      [
+       6,
+       0
+      ],
+      {}
+     ],
+     [
+      "add",
+      [
+       5,
+       7
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.999
+      }
+     ],
+     [
+      "mul",
+      [
+       9,
+       3
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.0010000000000000009
+      }
+     ],
+     [
+      "mul",
+      [
+       0,
+       0
+      ],
+      {}
+     ],
+     [
+      "mul",
+      [
+       11,
+       12
+      ],
+      {}
+     ],
+     [
+      "add",
+      [
+       10,
+       13
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 1.0
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -0.10536051565782628
+      }
+     ],
+     [
+      "mul",
+      [
+       1,
+       16
+      ],
+      {}
+     ],
+     [
+      "exp",
+      [
+       17
+      ],
+      {}
+     ],
+     [
+      "sub",
+      [
+       15,
+       18
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 1.0
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -0.0010005003335835344
+      }
+     ],
+     [
+      "mul",
+      [
+       1,
+       21
+      ],
+      {}
+     ],
+     [
+      "exp",
+      [
+       22
+      ],
+      {}
+     ],
+     [
+      "sub",
+      [
+       20,
+       23
+      ],
+      {}
+     ],
+     [
+      "div",
+      [
+       8,
+       19
+      ],
+      {}
+     ],
+     [
+      "div",
+      [
+       14,
+       24
+      ],
+      {}
+     ],
+     [
+      "sqrt",
+      [
+       26
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 1e-08
+      }
+     ],
+     [
+      "add",
+      [
+       27,
+       28
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -0.01
+      }
+     ],
+     [
+      "div",
+      [
+       25,
+       29
+      ],
+      {}
+     ],
+     [
+      "mul",
+      [
+       30,
+       31
+      ],
+      {}
+     ]
+    ],
+    "outputs": [
+     32,
+     8,
+     14
+    ],
+    "params": {},
+    "bodies": {}
+   },
+   "op_weights": {
+    "_meta_const_sigma": 0.3318,
+    "_meta_p_residual": 0.5,
+    "_meta_p_splice": 0.95,
+    "_meta_sigma": 0.3,
+    "change": 0.884,
+    "combine": 0.629,
+    "crossover": 0.6862,
+    "delete": 1.0144,
+    "edit_body": 1.0268,
+    "encapsulate": 1.0059,
+    "insert_call": 1.0018,
+    "insert_linear": 1.1531,
+    "insert_matmul": 1.0039,
+    "insert_shift": 0.7379,
+    "insert_source": 1.0039,
+    "insert_unary": 1.0059,
+    "map_split": 1.0018,
+    "mutate_rule": 1.0337,
+    "permute": 1.0018,
+    "scan_wrap": 1.0095,
+    "self_reduce": 1.0059,
+    "share": 1.695,
+    "slice_gather": 1.0654,
+    "swap_merge": 1.0337
+   }
+  },
+  "winner_lineage": [
+   "scan_wrap",
+   "insert_shift",
+   "crossover_splice",
+   "change",
+   "change",
+   "map_split",
+   "edit_body",
+   "edit_body",
+   "delete",
+   "delete",
+   "encapsulate"
+  ],
+  "operators": {
+   "start": 1,
+   "scan_wrap": 45,
+   "permute": 115,
+   "self_reduce": 107,
+   "insert_shift": 95,
+   "map_split": 100,
+   "mutate_rule": 205,
+   "insert_source": 87,
+   "encapsulate": 83,
+   "combine": 46,
+   "swap_merge": 155,
+   "insert_unary": 119,
+   "slice_gather": 87,
+   "insert_linear": 102,
+   "crossover_splice": 275,
+   "insert_matmul": 42,
+   "delete": 192,
+   "insert_call": 46,
+   "edit_body": 68,
+   "change": 164,
+   "share": 34,
+   "crossover_merge": 2
+  },
+  "max_birth_nodes": 16,
+  "start_rule": "adam",
+  "forbid_grad": false,
+  "discrete_reward": false,
+  "confirmation": {
+   "winner": {
+    "valid_s1_mean": 0.5569999933242797,
+    "valid_s2_mean": 0.08766666725277901,
+    "held_out_s1_mean": 0.5323333323001862,
+    "held_out_s2_mean": 0.08233333304524422,
+    "held_out_mean": 0.26155555372436845,
+    "held_out_min": 0.23222222924232483,
+    "mean_growths": 0.0,
+    "growth_ops": {},
+    "adult_nodes_mean": 16.0,
+    "adult_params_mean": 95.0,
+    "control_shuffled_utt_mean": 0.13666666597127913,
+    "control_world_only_mean": 0.1226666659116745,
+    "held_out_s3_mean": 0.16999999582767486
+   },
+   "no_dev": {
+    "valid_s1_mean": 0.5569999933242797,
+    "valid_s2_mean": 0.08766666725277901,
+    "held_out_s1_mean": 0.5323333323001862,
+    "held_out_s2_mean": 0.08233333304524422,
+    "held_out_mean": 0.26155555372436845,
+    "held_out_min": 0.23222222924232483,
+    "mean_growths": 0.0,
+    "growth_ops": {},
+    "adult_nodes_mean": 16.0,
+    "adult_params_mean": 95.0,
+    "control_shuffled_utt_mean": 0.13666666597127913,
+    "control_world_only_mean": 0.1226666659116745,
+    "held_out_s3_mean": 0.16999999582767486
+   },
+   "random_growth": {
+    "valid_s1_mean": 0.49100000262260435,
+    "valid_s2_mean": 0.07566666528582573,
+    "held_out_s1_mean": 0.5369999945163727,
+    "held_out_s2_mean": 0.08500000089406967,
+    "held_out_mean": 0.25611111025015515,
+    "held_out_min": 0.23888888085881868,
+    "mean_growths": 4.2,
+    "growth_ops": {
+     "atomic_shift": 1,
+     "atomic_call_reuse": 1,
+     "atomic_gate_branch": 2,
+     "atomic_unary": 3,
+     "atomic_couple": 7,
+     "atomic_linear": 7
+    },
+    "adult_nodes_mean": 31.8,
+    "adult_params_mean": 369.2,
+    "control_shuffled_utt_mean": 0.1066666677594185,
+    "control_world_only_mean": 0.1250000014901161,
+    "held_out_s3_mean": 0.14633333534002305
+   },
+   "with_default_adam": {
+    "valid_s1_mean": 0.5569999933242797,
+    "valid_s2_mean": 0.08766666725277901,
+    "held_out_s1_mean": 0.5323333323001862,
+    "held_out_s2_mean": 0.08233333304524422,
+    "held_out_mean": 0.26155555372436845,
+    "held_out_min": 0.23222222924232483,
+    "mean_growths": 0.0,
+    "growth_ops": {},
+    "adult_nodes_mean": 16.0,
+    "adult_params_mean": 95.0,
+    "control_shuffled_utt_mean": 0.13666666597127913,
+    "control_world_only_mean": 0.1226666659116745,
+    "held_out_s3_mean": 0.16999999582767486
+   }
+  }
+ },
+ {
+  "seed": 1171,
+  "task": "continual_3stage_shift",
+  "evolve_dev": true,
+  "selection": false,
+  "candidates": 2440,
+  "steps_used": 1000000,
+  "step_budget": 1000000,
+  "screen_steps": 400,
+  "steps": 1000,
+  "examples": 1024,
+  "winner": {
+   "id": 2169,
+   "parent": 773,
+   "operator": "mutate_dev_rule",
+   "evals": 3,
+   "full_evals": 3,
+   "screen_loss": 0.6212408322427008,
+   "max_valid_loss": 0.7397107064723968,
+   "origin_gen": 1,
+   "valid_loss": 0.6212408322427008,
+   "raw_valid_loss": 0.4301076928774516,
+   "valid_s1": 0.6427777906258901,
+   "valid_s2": 0.21444445351759592,
+   "valid_accuracy": 0.42000000841087765,
+   "held_out_s1": 0.6005555391311646,
+   "held_out_s2": 0.19944444050391516,
+   "held_out_accuracy": 0.3716666607393159,
+   "growths": 3,
+   "growth_ops": [
+    "atomic_couple",
+    "atomic_couple",
+    "atomic_couple"
+   ],
+   "adult_nodes": 32,
+   "adult_params": 707,
+   "nodes": 16,
+   "parameters": 95,
+   "rule_nodes": 35,
+   "rule_states": 1,
+   "dev_rule_nodes": 15,
+   "struct": 3,
+   "max_rank": 2,
+   "join_bin": 3,
+   "behavior": 15,
+   "selection_score": 0.6804757693575487
+  },
+  "winner_genome": {
+   "schema_version": 1,
+   "kind": "tensor-graph",
+   "input_shapes": [
+    [
+     4,
+     12
+    ],
+    [
+     6,
+     10
+    ]
+   ],
+   "nodes": [
+    [
+     "input",
+     [],
+     {
+      "index": 0
+     }
+    ],
+    [
+     "linear",
+     [
+      0
+     ],
+     {
+      "weight": "p0.w",
+      "bias": "p0.b",
+      "width": 6
+     }
+    ],
+    [
+     "param",
+     [],
+     {
+      "name": "h0"
+     }
+    ],
+    [
+     "scan",
+     [
+      1,
+      2
+     ],
+     {
+      "body": "b0",
+      "axis": 0
+     }
+    ],
+    [
+     "reduce",
+     [
+      3
+     ],
+     {
+      "kind": "mean",
+      "axis": 0
+     }
+    ],
+    [
+     "input",
+     [],
+     {
+      "index": 1
+     }
+    ],
+    [
+     "linear",
+     [
+      5
+     ],
+     {
+      "weight": "p1.w",
+      "bias": "p1.b",
+      "width": 1
+     }
+    ],
+    [
+     "reshape",
+     [
+      6
+     ],
+     {
+      "shape": [
+       6
+      ]
+     }
+    ],
+    [
+     "gather",
+     [
+      4
+     ],
+     {
+      "axis": 0,
+      "indices": [
+       0,
+       1,
+       2,
+       3,
+       4
+      ]
+     }
+    ],
+    [
+     "gather",
+     [
+      4
+     ],
+     {
+      "axis": 0,
+      "indices": [
+       5
+      ]
+     }
+    ],
+    [
+     "sin",
+     [
+      9
+     ],
+     {}
+    ],
+    [
+     "concat",
+     [
+      8,
+      10
+     ],
+     {
+      "axis": 0
+     }
+    ],
+    [
+     "add",
+     [
+      11,
+      7
+     ],
+     {}
+    ]
+   ],
+   "outputs": [
+    12
+   ],
+   "params": {
+    "h0": [
+     [
+      6
+     ],
+     0.0,
+     0.0
+    ],
+    "p0.w": [
+     [
+      12,
+      6
+     ],
+     0.28867513459481287,
+     0.0
+    ],
+    "p0.b": [
+     [
+      6
+     ],
+     0.0,
+     0.0
+    ],
+    "p1.w": [
+     [
+      10,
+      1
+     ],
+     0.31622776601683794,
+     0.0
+    ],
+    "p1.b": [
+     [
+      1
+     ],
+     0.0,
+     0.0
+    ]
+   },
+   "bodies": {
+    "b0": [
+     [
+      [
+       "input",
+       [],
+       {
+        "index": 0
+       }
+      ],
+      [
+       "input",
+       [],
+       {
+        "index": 1
+       }
+      ],
+      [
+       "add",
+       [
+        0,
+        1
+       ],
+       {}
+      ]
+     ],
+     2
+    ]
+   },
+   "rule": {
+    "schema_version": 1,
+    "kind": "tensor-graph",
+    "input_shapes": [
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ]
+    ],
+    "nodes": [
+     [
+      "input",
+      [],
+      {
+       "index": 1
+      }
+     ],
+     [
+      "input",
+      [],
+      {
+       "index": 2
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.0
+      }
+     ],
+     [
+      "input",
+      [],
+      {
+       "index": 10
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.9
+      }
+     ],
+     [
+      "mul",
+      [
+       4,
+       2
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.09999999999999998
+      }
+     ],
+     [
+      "mul",
+      [
+       6,
+       0
+      ],
+      {}
+     ],
+     [
+      "add",
+      [
+       5,
+       7
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.999
+      }
+     ],
+     [
+      "mul",
+      [
+       9,
+       3
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.0010000000000000009
+      }
+     ],
+     [
+      "mul",
+      [
+       0,
+       0
+      ],
+      {}
+     ],
+     [
+      "mul",
+      [
+       11,
+       12
+      ],
+      {}
+     ],
+     [
+      "add",
+      [
+       10,
+       13
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -0.10536051565782628
+      }
+     ],
+     [
+      "mul",
+      [
+       1,
+       15
+      ],
+      {}
+     ],
+     [
+      "call",
+      [
+       16
+      ],
+      {
+       "body": "m0"
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 1.0
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -0.0010005003335835344
+      }
+     ],
+     [
+      "mul",
+      [
+       1,
+       19
+      ],
+      {}
+     ],
+     [
+      "exp",
+      [
+       20
+      ],
+      {}
+     ],
+     [
+      "sub",
+      [
+       18,
+       21
+      ],
+      {}
+     ],
+     [
+      "div",
+      [
+       8,
+       17
+      ],
+      {}
+     ],
+     [
+      "div",
+      [
+       14,
+       22
+      ],
+      {}
+     ],
+     [
+      "sqrt",
+      [
+       24
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 1e-08
+      }
+     ],
+     [
+      "add",
+      [
+       25,
+       26
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -0.01
+      }
+     ],
+     [
+      "div",
+      [
+       23,
+       27
+      ],
+      {}
+     ],
+     [
+      "mul",
+      [
+       28,
+       29
+      ],
+      {}
+     ]
+    ],
+    "outputs": [
+     30,
+     14
+    ],
+    "params": {},
+    "bodies": {
+     "m0": [
+      [
+       [
+        "input",
+        [],
+        {
+         "index": 0
+        }
+       ],
+       [
+        "const",
+        [],
+        {
+         "value": 1.0
+        }
+       ],
+       [
+        "exp",
+        [
+         0
+        ],
+        {}
+       ],
+       [
+        "sub",
+        [
+         1,
+         2
+        ],
+        {}
+       ]
+      ],
+      3
+     ]
+    }
+   },
+   "dev_rule": {
+    "schema_version": 1,
+    "kind": "tensor-graph",
+    "input_shapes": [
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ]
+    ],
+    "nodes": [
+     [
+      "const",
+      [],
+      {
+       "value": -0.1
+      }
+     ],
+     [
+      "reshape",
+      [
+       0
+      ],
+      {
+       "shape": [
+        1
+       ]
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.0
+      }
+     ],
+     [
+      "sub",
+      [
+       2,
+       0
+      ],
+      {}
+     ],
+     [
+      "reshape",
+      [
+       3
+      ],
+      {
+       "shape": [
+        1
+       ]
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -2.0
+      }
+     ],
+     [
+      "reshape",
+      [
+       5
+      ],
+      {
+       "shape": [
+        1
+       ]
+      }
+     ],
+     [
+      "noise",
+      [
+       1
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.1
+      }
+     ],
+     [
+      "mul",
+      [
+       7,
+       8
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.0
+      }
+     ],
+     [
+      "where",
+      [
+       4,
+       9,
+       10
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.0
+      }
+     ],
+     [
+      "where",
+      [
+       9,
+       4,
+       12
+      ],
+      {}
+     ],
+     [
+      "exp",
+      [
+       13
+      ],
+      {}
+     ]
+    ],
+    "outputs": [
+     11,
+     14,
+     6
+    ],
+    "params": {},
+    "bodies": {}
+   },
+   "op_weights": {
+    "_meta_const_sigma": 0.5348,
+    "_meta_p_residual": 0.5,
+    "_meta_p_splice": 0.75,
+    "_meta_sigma": 0.3,
+    "_sub_arch": 0.849173,
+    "_sub_dev": 1.726263,
+    "_sub_rule": 0.687886,
+    "change": 1.0,
+    "combine": 1.0,
+    "crossover": 1.0,
+    "delete": 1.0,
+    "edit_body": 1.0,
+    "encapsulate": 1.0,
+    "insert_call": 1.0,
+    "insert_linear": 1.0,
+    "insert_matmul": 1.0,
+    "insert_shift": 1.0,
+    "insert_source": 1.0,
+    "insert_unary": 1.0,
+    "map_split": 1.0,
+    "permute": 1.0,
+    "scan_wrap": 1.0,
+    "self_reduce": 1.0,
+    "share": 1.0,
+    "slice_gather": 1.0,
+    "swap_merge": 1.0
+   }
+  },
+  "winner_lineage": [
+   "mutate_dev_rule",
+   "mutate_dev_rule",
+   "mutate_dev_rule",
+   "mutate_rule",
+   "slice_gather",
+   "mutate_dev_rule",
+   "mutate_rule",
+   "scan_wrap",
+   "mutate_dev_rule",
+   "mutate_dev_rule"
+  ],
+  "operators": {
+   "start": 1,
+   "mutate_rule": 809,
+   "mutate_dev_rule": 815,
+   "permute": 51,
+   "slice_gather": 67,
+   "insert_source": 55,
+   "insert_unary": 64,
+   "delete": 56,
+   "insert_shift": 64,
+   "map_split": 61,
+   "insert_linear": 48,
+   "self_reduce": 64,
+   "encapsulate": 53,
+   "swap_merge": 58,
+   "change": 55,
+   "combine": 30,
+   "scan_wrap": 49,
+   "insert_matmul": 18,
+   "edit_body": 13,
+   "share": 6,
+   "insert_call": 3
+  },
+  "max_birth_nodes": 16,
+  "start_rule": "adam",
+  "forbid_grad": false,
+  "discrete_reward": false,
+  "confirmation": {
+   "winner": {
+    "valid_s1_mean": 0.2446666605770588,
+    "valid_s2_mean": 0.1409999966621399,
+    "held_out_s1_mean": 0.29066666290163995,
+    "held_out_s2_mean": 0.18966666478663682,
+    "held_out_mean": 0.24888888678203025,
+    "held_out_min": 0.19888888547817865,
+    "mean_growths": 4.0,
+    "growth_ops": {
+     "atomic_couple": 20
+    },
+    "adult_nodes_mean": 37.0,
+    "adult_params_mean": 894.2,
+    "control_shuffled_utt_mean": 0.0656666673719883,
+    "control_world_only_mean": 0.14800000190734863,
+    "held_out_s3_mean": 0.266333332657814
+   },
+   "no_dev": {
+    "valid_s1_mean": 0.15866666734218599,
+    "valid_s2_mean": 0.1783333331346512,
+    "held_out_s1_mean": 0.15899999886751176,
+    "held_out_s2_mean": 0.16133333146572112,
+    "held_out_mean": 0.15711110979318618,
+    "held_out_min": 0.1316666677594185,
+    "mean_growths": 0.0,
+    "growth_ops": {},
+    "adult_nodes_mean": 16.0,
+    "adult_params_mean": 95.0,
+    "control_shuffled_utt_mean": 0.17100000083446504,
+    "control_world_only_mean": 0.16033333539962769,
+    "held_out_s3_mean": 0.1509999990463257
+   },
+   "random_growth": {
+    "valid_s1_mean": 0.14433333426713943,
+    "valid_s2_mean": 0.1349999986588955,
+    "held_out_s1_mean": 0.13133333176374434,
+    "held_out_s2_mean": 0.155000002682209,
+    "held_out_mean": 0.14633333285649616,
+    "held_out_min": 0.11166666448116302,
+    "mean_growths": 4.6,
+    "growth_ops": {
+     "atomic_shift": 1,
+     "atomic_call_reuse": 2,
+     "atomic_gate_branch": 2,
+     "atomic_unary": 5,
+     "atomic_couple": 7,
+     "atomic_linear": 6
+    },
+    "adult_nodes_mean": 33.6,
+    "adult_params_mean": 309.8,
+    "control_shuffled_utt_mean": 0.1506666660308838,
+    "control_world_only_mean": 0.16700000166893006,
+    "held_out_s3_mean": 0.15266666412353516
+   },
+   "with_default_adam": {
+    "valid_s1_mean": 0.23033333234488965,
+    "valid_s2_mean": 0.04866666756570339,
+    "held_out_s1_mean": 0.170333331823349,
+    "held_out_s2_mean": 0.09233333468437195,
+    "held_out_mean": 0.21399999856948854,
+    "held_out_min": 0.0833333320915699,
+    "mean_growths": 4.0,
+    "growth_ops": {
+     "atomic_couple": 20
+    },
+    "adult_nodes_mean": 37.0,
+    "adult_params_mean": 894.2,
+    "control_shuffled_utt_mean": 0.12633333168923855,
+    "control_world_only_mean": 0.15533333420753478,
+    "held_out_s3_mean": 0.37933332920074464
+   }
+  }
+ },
+ {
+  "seed": 1172,
+  "task": "continual_3stage_shift",
+  "evolve_dev": true,
+  "selection": true,
+  "candidates": 2167,
+  "steps_used": 992800,
+  "step_budget": 1000000,
+  "screen_steps": 400,
+  "steps": 1000,
+  "examples": 1024,
+  "winner": {
+   "id": 1248,
+   "parent": 1221,
+   "operator": "mutate_dev_rule",
+   "evals": 3,
+   "full_evals": 3,
+   "screen_loss": 0.7594452515244484,
+   "max_valid_loss": 0.7655832583705584,
+   "origin_gen": 1,
+   "valid_loss": 0.7594452515244484,
+   "raw_valid_loss": 0.43541263540585834,
+   "valid_s1": 0.5355555613835653,
+   "valid_s2": 0.12555555750926337,
+   "valid_accuracy": 0.28407407717572314,
+   "held_out_s1": 0.47388888398806256,
+   "held_out_s2": 0.052777777115503945,
+   "held_out_accuracy": 0.23555555442969003,
+   "growths": 0,
+   "growth_ops": [],
+   "adult_nodes": 13,
+   "adult_params": 109,
+   "nodes": 13,
+   "parameters": 109,
+   "rule_nodes": 34,
+   "rule_states": 2,
+   "dev_rule_nodes": 13,
+   "struct": 1,
+   "max_rank": 2,
+   "join_bin": 2,
+   "behavior": 11,
+   "selection_score": 0.7625142549475035
+  },
+  "winner_genome": {
+   "schema_version": 1,
+   "kind": "tensor-graph",
+   "input_shapes": [
+    [
+     4,
+     12
+    ],
+    [
+     6,
+     10
+    ]
+   ],
+   "nodes": [
+    [
+     "input",
+     [],
+     {
+      "index": 0
+     }
+    ],
+    [
+     "linear",
+     [
+      0
+     ],
+     {
+      "weight": "p0.w",
+      "bias": "p0.b",
+      "width": 6
+     }
+    ],
+    [
+     "permute",
+     [
+      1
+     ],
+     {
+      "perm": [
+       1,
+       0
+      ]
+     }
+    ],
+    [
+     "linear",
+     [
+      2
+     ],
+     {
+      "weight": "p2.w",
+      "bias": "p2.b",
+      "width": 4
+     }
+    ],
+    [
+     "permute",
+     [
+      3
+     ],
+     {
+      "perm": [
+       1,
+       0
+      ]
+     }
+    ],
+    [
+     "reduce",
+     [
+      4
+     ],
+     {
+      "kind": "mean",
+      "axis": 0
+     }
+    ],
+    [
+     "input",
+     [],
+     {
+      "index": 1
+     }
+    ],
+    [
+     "linear",
+     [
+      6
+     ],
+     {
+      "weight": "p1.w",
+      "bias": "p1.b",
+      "width": 1
+     }
+    ],
+    [
+     "reshape",
+     [
+      7
+     ],
+     {
+      "shape": [
+       6
+      ]
+     }
+    ],
+    [
+     "add",
+     [
+      5,
+      8
+     ],
+     {}
+    ],
+    [
+     "tanh",
+     [
+      8
+     ],
+     {}
+    ],
+    [
+     "add",
+     [
+      8,
+      10
+     ],
+     {}
+    ],
+    [
+     "mul",
+     [
+      9,
+      11
+     ],
+     {}
+    ]
+   ],
+   "outputs": [
+    12
+   ],
+   "params": {
+    "p0.w": [
+     [
+      12,
+      6
+     ],
+     0.28867513459481287,
+     0.0
+    ],
+    "p0.b": [
+     [
+      6
+     ],
+     0.0,
+     0.0
+    ],
+    "p2.w": [
+     [
+      4,
+      4
+     ],
+     0.5,
+     0.0
+    ],
+    "p2.b": [
+     [
+      4
+     ],
+     0.0,
+     0.0
+    ],
+    "p1.w": [
+     [
+      10,
+      1
+     ],
+     0.31622776601683794,
+     0.0
+    ],
+    "p1.b": [
+     [
+      1
+     ],
+     0.0,
+     0.0
+    ]
+   },
+   "bodies": {},
+   "rule": {
+    "schema_version": 1,
+    "kind": "tensor-graph",
+    "input_shapes": [
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ]
+    ],
+    "nodes": [
+     [
+      "input",
+      [],
+      {
+       "index": 1
+      }
+     ],
+     [
+      "input",
+      [],
+      {
+       "index": 2
+      }
+     ],
+     [
+      "input",
+      [],
+      {
+       "index": 10
+      }
+     ],
+     [
+      "input",
+      [],
+      {
+       "index": 11
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.9
+      }
+     ],
+     [
+      "mul",
+      [
+       4,
+       2
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.09999999999999998
+      }
+     ],
+     [
+      "mul",
+      [
+       6,
+       0
+      ],
+      {}
+     ],
+     [
+      "add",
+      [
+       5,
+       7
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.999
+      }
+     ],
+     [
+      "mul",
+      [
+       9,
+       3
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.0010000000000000009
+      }
+     ],
+     [
+      "mul",
+      [
+       0,
+       0
+      ],
+      {}
+     ],
+     [
+      "stopgrad",
+      [
+       11
+      ],
+      {}
+     ],
+     [
+      "mul",
+      [
+       13,
+       12
+      ],
+      {}
+     ],
+     [
+      "add",
+      [
+       10,
+       14
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 1.0
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -0.10536051565782628
+      }
+     ],
+     [
+      "mul",
+      [
+       1,
+       17
+      ],
+      {}
+     ],
+     [
+      "exp",
+      [
+       18
+      ],
+      {}
+     ],
+     [
+      "sub",
+      [
+       16,
+       19
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 1.0
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -0.0010005003335835344
+      }
+     ],
+     [
+      "mul",
+      [
+       1,
+       22
+      ],
+      {}
+     ],
+     [
+      "exp",
+      [
+       23
+      ],
+      {}
+     ],
+     [
+      "sub",
+      [
+       21,
+       24
+      ],
+      {}
+     ],
+     [
+      "div",
+      [
+       8,
+       20
+      ],
+      {}
+     ],
+     [
+      "div",
+      [
+       15,
+       25
+      ],
+      {}
+     ],
+     [
+      "sqrt",
+      [
+       27
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 1e-08
+      }
+     ],
+     [
+      "add",
+      [
+       28,
+       29
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -0.01
+      }
+     ],
+     [
+      "div",
+      [
+       26,
+       30
+      ],
+      {}
+     ],
+     [
+      "mul",
+      [
+       31,
+       32
+      ],
+      {}
+     ]
+    ],
+    "outputs": [
+     33,
+     8,
+     15
+    ],
+    "params": {},
+    "bodies": {}
+   },
+   "dev_rule": {
+    "schema_version": 1,
+    "kind": "tensor-graph",
+    "input_shapes": [
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ]
+    ],
+    "nodes": [
+     [
+      "const",
+      [],
+      {
+       "value": -0.1
+      }
+     ],
+     [
+      "reshape",
+      [
+       0
+      ],
+      {
+       "shape": [
+        1
+       ]
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.0
+      }
+     ],
+     [
+      "reshape",
+      [
+       2
+      ],
+      {
+       "shape": [
+        1
+       ]
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -2.0
+      }
+     ],
+     [
+      "reshape",
+      [
+       4
+      ],
+      {
+       "shape": [
+        1
+       ]
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.17557547782022534
+      }
+     ],
+     [
+      "add",
+      [
+       5,
+       6
+      ],
+      {}
+     ],
+     [
+      "noise",
+      [
+       1
+      ],
+      {}
+     ],
+     [
+      "noise",
+      [
+       8
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.1
+      }
+     ],
+     [
+      "mul",
+      [
+       9,
+       10
+      ],
+      {}
+     ],
+     [
+      "add",
+      [
+       1,
+       11
+      ],
+      {}
+     ]
+    ],
+    "outputs": [
+     12,
+     3,
+     7
+    ],
+    "params": {},
+    "bodies": {}
+   },
+   "op_weights": {
+    "_meta_const_sigma": 0.7799,
+    "_meta_p_residual": 0.5,
+    "_meta_p_splice": 0.75,
+    "_meta_sigma": 0.3,
+    "_sub_arch": 0.819974,
+    "_sub_dev": 2.062126,
+    "_sub_rule": 1.33201,
+    "change": 0.9951,
+    "combine": 0.9951,
+    "crossover": 0.9951,
+    "delete": 0.9951,
+    "edit_body": 0.9951,
+    "encapsulate": 0.9951,
+    "insert_call": 0.9951,
+    "insert_linear": 0.9951,
+    "insert_matmul": 0.9951,
+    "insert_shift": 0.9951,
+    "insert_source": 0.9951,
+    "insert_unary": 0.9951,
+    "map_split": 0.9951,
+    "permute": 0.9951,
+    "scan_wrap": 0.9951,
+    "self_reduce": 1.0683,
+    "share": 1.0153,
+    "slice_gather": 0.9951,
+    "swap_merge": 0.9951
+   }
+  },
+  "winner_lineage": [
+   "combine",
+   "mutate_dev_rule",
+   "permute",
+   "mutate_dev_rule",
+   "mutate_rule",
+   "insert_unary",
+   "mutate_dev_rule",
+   "mutate_dev_rule",
+   "mutate_dev_rule",
+   "mutate_dev_rule"
+  ],
+  "operators": {
+   "start": 1,
+   "mutate_rule": 634,
+   "map_split": 38,
+   "encapsulate": 26,
+   "mutate_dev_rule": 627,
+   "combine": 29,
+   "insert_unary": 37,
+   "delete": 51,
+   "swap_merge": 55,
+   "crossover_splice": 299,
+   "scan_wrap": 28,
+   "slice_gather": 31,
+   "insert_shift": 40,
+   "insert_linear": 37,
+   "insert_matmul": 20,
+   "change": 61,
+   "permute": 29,
+   "self_reduce": 35,
+   "insert_source": 33,
+   "share": 29,
+   "insert_call": 19,
+   "edit_body": 8
+  },
+  "max_birth_nodes": 16,
+  "start_rule": "adam",
+  "forbid_grad": false,
+  "discrete_reward": false,
+  "confirmation": {
+   "winner": {
+    "valid_s1_mean": 0.40033332705497743,
+    "valid_s2_mean": 0.08100000098347664,
+    "held_out_s1_mean": 0.3699999988079071,
+    "held_out_s2_mean": 0.06999999899417161,
+    "held_out_mean": 0.21888888881852225,
+    "held_out_min": 0.14000000339001417,
+    "mean_growths": 0.4,
+    "growth_ops": {
+     "atomic_call_reuse": 2
+    },
+    "adult_nodes_mean": 14.6,
+    "adult_params_mean": 109.4,
+    "control_shuffled_utt_mean": 0.1476666659116745,
+    "control_world_only_mean": 0.10466666668653488,
+    "held_out_s3_mean": 0.21666666865348816
+   },
+   "no_dev": {
+    "valid_s1_mean": 0.3636666625738144,
+    "valid_s2_mean": 0.06933333277702332,
+    "held_out_s1_mean": 0.32866666913032533,
+    "held_out_s2_mean": 0.07866666559129953,
+    "held_out_mean": 0.209333334180216,
+    "held_out_min": 0.13944444339722395,
+    "mean_growths": 0.0,
+    "growth_ops": {},
+    "adult_nodes_mean": 13.0,
+    "adult_params_mean": 109.0,
+    "control_shuffled_utt_mean": 0.14633333086967468,
+    "control_world_only_mean": 0.10066666677594185,
+    "held_out_s3_mean": 0.22066666781902314
+   },
+   "random_growth": {
+    "valid_s1_mean": 0.3006666600704193,
+    "valid_s2_mean": 0.06200000047683716,
+    "held_out_s1_mean": 0.31400000751018525,
+    "held_out_s2_mean": 0.0963333323597908,
+    "held_out_mean": 0.19611111233631767,
+    "held_out_min": 0.13555555293957391,
+    "mean_growths": 4.4,
+    "growth_ops": {
+     "atomic_shift": 1,
+     "atomic_call_reuse": 1,
+     "atomic_gate_branch": 2,
+     "atomic_unary": 4,
+     "atomic_linear": 7,
+     "atomic_couple": 7
+    },
+    "adult_nodes_mean": 28.8,
+    "adult_params_mean": 293.8,
+    "control_shuffled_utt_mean": 0.1303333356976509,
+    "control_world_only_mean": 0.11599999964237213,
+    "held_out_s3_mean": 0.17799999713897705
+   },
+   "with_default_adam": {
+    "valid_s1_mean": 0.3729999899864197,
+    "valid_s2_mean": 0.07266666814684868,
+    "held_out_s1_mean": 0.3293333321809769,
+    "held_out_s2_mean": 0.06666666734963655,
+    "held_out_mean": 0.2071111108486851,
+    "held_out_min": 0.14000000339001417,
+    "mean_growths": 0.4,
+    "growth_ops": {
+     "atomic_call_reuse": 2
+    },
+    "adult_nodes_mean": 14.6,
+    "adult_params_mean": 109.4,
+    "control_shuffled_utt_mean": 0.1486666679382324,
+    "control_world_only_mean": 0.10499999970197678,
+    "held_out_s3_mean": 0.2253333330154419
+   }
+  }
+ },
+ {
+  "seed": 1172,
+  "task": "continual_3stage_shift",
+  "evolve_dev": false,
+  "selection": true,
+  "candidates": 2160,
+  "steps_used": 994000,
+  "step_budget": 1000000,
+  "screen_steps": 400,
+  "steps": 1000,
+  "examples": 1024,
+  "winner": {
+   "id": 2120,
+   "parent": 2029,
+   "operator": "insert_shift",
+   "evals": 3,
+   "full_evals": 3,
+   "screen_loss": 0.7631668123934006,
+   "max_valid_loss": 0.7735756357510886,
+   "origin_gen": 1,
+   "valid_loss": 0.7631668123934006,
+   "raw_valid_loss": 0.4369424084822337,
+   "valid_s1": 0.5677777727444967,
+   "valid_s2": 0.14055555562178293,
+   "valid_accuracy": 0.28388888637224835,
+   "held_out_s1": 0.5400000015894572,
+   "held_out_s2": 0.05833333358168602,
+   "held_out_accuracy": 0.2657407410442829,
+   "growths": 0,
+   "growth_ops": [],
+   "adult_nodes": 16,
+   "adult_params": 563,
+   "nodes": 16,
+   "parameters": 563,
+   "rule_nodes": 35,
+   "rule_states": 2,
+   "struct": 1,
+   "max_rank": 3,
+   "join_bin": 2,
+   "behavior": 14,
+   "selection_score": 0.7683712240722446
+  },
+  "winner_genome": {
+   "schema_version": 1,
+   "kind": "tensor-graph",
+   "input_shapes": [
+    [
+     4,
+     12
+    ],
+    [
+     6,
+     10
+    ]
+   ],
+   "nodes": [
+    [
+     "input",
+     [],
+     {
+      "index": 0
+     }
+    ],
+    [
+     "gather",
+     [
+      0
+     ],
+     {
+      "axis": 1,
+      "indices": [
+       6,
+       7,
+       8,
+       9,
+       10,
+       11
+      ]
+     }
+    ],
+    [
+     "shift",
+     [
+      1
+     ],
+     {
+      "axis": 0,
+      "k": 1
+     }
+    ],
+    [
+     "linear",
+     [
+      2
+     ],
+     {
+      "weight": "p2.w",
+      "bias": "p2.b",
+      "width": 42
+     }
+    ],
+    [
+     "linear",
+     [
+      3
+     ],
+     {
+      "weight": "p0.w",
+      "bias": "p0.b",
+      "width": 6
+     }
+    ],
+    [
+     "reshape",
+     [
+      4
+     ],
+     {
+      "shape": [
+       4,
+       2,
+       3
+      ]
+     }
+    ],
+    [
+     "reshape",
+     [
+      5
+     ],
+     {
+      "shape": [
+       4,
+       6
+      ]
+     }
+    ],
+    [
+     "reduce",
+     [
+      6
+     ],
+     {
+      "kind": "mean",
+      "axis": 0
+     }
+    ],
+    [
+     "input",
+     [],
+     {
+      "index": 1
+     }
+    ],
+    [
+     "abs",
+     [
+      8
+     ],
+     {}
+    ],
+    [
+     "add",
+     [
+      8,
+      9
+     ],
+     {}
+    ],
+    [
+     "linear",
+     [
+      10
+     ],
+     {
+      "weight": "x0_x0_x0_p1.w",
+      "bias": "x0_x0_x0_p1.b",
+      "width": 1
+     }
+    ],
+    [
+     "tanh",
+     [
+      11
+     ],
+     {}
+    ],
+    [
+     "add",
+     [
+      11,
+      12
+     ],
+     {}
+    ],
+    [
+     "reshape",
+     [
+      13
+     ],
+     {
+      "shape": [
+       6
+      ]
+     }
+    ],
+    [
+     "mul",
+     [
+      7,
+      14
+     ],
+     {}
+    ]
+   ],
+   "outputs": [
+    15
+   ],
+   "params": {
+    "p2.w": [
+     [
+      6,
+      42
+     ],
+     0.408248290463863,
+     0.0
+    ],
+    "p2.b": [
+     [
+      42
+     ],
+     0.0,
+     0.0
+    ],
+    "p0.w": [
+     [
+      42,
+      6
+     ],
+     0.1543033499620919,
+     0.0
+    ],
+    "p0.b": [
+     [
+      6
+     ],
+     0.0,
+     0.0
+    ],
+    "x0_x0_x0_p1.w": [
+     [
+      10,
+      1
+     ],
+     0.31622776601683794,
+     0.0
+    ],
+    "x0_x0_x0_p1.b": [
+     [
+      1
+     ],
+     0.0,
+     0.0
+    ]
+   },
+   "bodies": {},
+   "rule": {
+    "schema_version": 1,
+    "kind": "tensor-graph",
+    "input_shapes": [
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ]
+    ],
+    "nodes": [
+     [
+      "input",
+      [],
+      {
+       "index": 1
+      }
+     ],
+     [
+      "input",
+      [],
+      {
+       "index": 2
+      }
+     ],
+     [
+      "input",
+      [],
+      {
+       "index": 10
+      }
+     ],
+     [
+      "input",
+      [],
+      {
+       "index": 11
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.9
+      }
+     ],
+     [
+      "mul",
+      [
+       4,
+       2
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.09999999999999998
+      }
+     ],
+     [
+      "mul",
+      [
+       6,
+       0
+      ],
+      {}
+     ],
+     [
+      "add",
+      [
+       5,
+       7
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.999
+      }
+     ],
+     [
+      "mul",
+      [
+       9,
+       3
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.0010000000000000009
+      }
+     ],
+     [
+      "mul",
+      [
+       0,
+       0
+      ],
+      {}
+     ],
+     [
+      "mul",
+      [
+       11,
+       12
+      ],
+      {}
+     ],
+     [
+      "add",
+      [
+       10,
+       13
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 1.0
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -0.10536051565782628
+      }
+     ],
+     [
+      "mul",
+      [
+       1,
+       16
+      ],
+      {}
+     ],
+     [
+      "exp",
+      [
+       17
+      ],
+      {}
+     ],
+     [
+      "sub",
+      [
+       15,
+       18
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 1.0
+      }
+     ],
+     [
+      "call",
+      [
+       1
+      ],
+      {
+       "body": "m0"
+      }
+     ],
+     [
+      "exp",
+      [
+       21
+      ],
+      {}
+     ],
+     [
+      "sub",
+      [
+       20,
+       22
+      ],
+      {}
+     ],
+     [
+      "div",
+      [
+       8,
+       19
+      ],
+      {}
+     ],
+     [
+      "div",
+      [
+       14,
+       23
+      ],
+      {}
+     ],
+     [
+      "sqrt",
+      [
+       25
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 1e-08
+      }
+     ],
+     [
+      "add",
+      [
+       26,
+       27
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -0.01
+      }
+     ],
+     [
+      "div",
+      [
+       24,
+       28
+      ],
+      {}
+     ],
+     [
+      "mul",
+      [
+       29,
+       30
+      ],
+      {}
+     ]
+    ],
+    "outputs": [
+     31,
+     8,
+     14
+    ],
+    "params": {},
+    "bodies": {
+     "m0": [
+      [
+       [
+        "input",
+        [],
+        {
+         "index": 0
+        }
+       ],
+       [
+        "const",
+        [],
+        {
+         "value": -0.0010005003335835344
+        }
+       ],
+       [
+        "mul",
+        [
+         0,
+         1
+        ],
+        {}
+       ]
+      ],
+      2
+     ]
+    },
+    "op_weights": {
+     "_meta_const_sigma": 0.45,
+     "_meta_p_residual": 0.5,
+     "_meta_p_splice": 0.75,
+     "_meta_sigma": 0.3,
+     "add_rule_state": 1.0,
+     "change": 1.0,
+     "combine": 1.0,
+     "crossover": 1.0,
+     "delete": 1.0,
+     "drop_rule_state": 1.0,
+     "edit_body": 1.0,
+     "encapsulate": 1.0,
+     "insert_call": 1.0,
+     "insert_linear": 1.0,
+     "insert_shift": 1.0,
+     "insert_source": 1.0,
+     "insert_unary": 1.0,
+     "map_split": 1.0,
+     "permute": 1.0,
+     "self_reduce": 1.0,
+     "share": 1.0,
+     "slice_gather": 1.0,
+     "swap_merge": 1.0
+    }
+   },
+   "op_weights": {
+    "_meta_const_sigma": 0.302911,
+    "_meta_p_residual": 0.5,
+    "_meta_p_splice": 0.5944,
+    "_meta_sigma": 0.3,
+    "change": 1.0068,
+    "combine": 0.866761,
+    "crossover": 0.997305,
+    "delete": 0.9886,
+    "edit_body": 0.992498,
+    "encapsulate": 1.0068,
+    "insert_call": 1.001637,
+    "insert_linear": 0.9784,
+    "insert_matmul": 0.997305,
+    "insert_shift": 1.0068,
+    "insert_source": 1.1977,
+    "insert_unary": 0.997305,
+    "map_split": 1.157127,
+    "mutate_rule": 0.9864,
+    "permute": 0.994272,
+    "scan_wrap": 0.9819,
+    "self_reduce": 1.0068,
+    "share": 0.9326,
+    "slice_gather": 1.079757,
+    "swap_merge": 0.881903
+   }
+  },
+  "winner_lineage": [
+   "insert_linear",
+   "map_split",
+   "insert_matmul",
+   "slice_gather",
+   "map_split",
+   "mutate_rule",
+   "swap_merge",
+   "delete",
+   "slice_gather",
+   "change",
+   "crossover_splice",
+   "swap_merge",
+   "change",
+   "insert_shift"
+  ],
+  "operators": {
+   "start": 1,
+   "permute": 104,
+   "encapsulate": 69,
+   "insert_unary": 120,
+   "self_reduce": 105,
+   "swap_merge": 126,
+   "map_split": 97,
+   "mutate_rule": 200,
+   "scan_wrap": 62,
+   "insert_linear": 129,
+   "delete": 174,
+   "insert_shift": 87,
+   "change": 166,
+   "crossover_splice": 297,
+   "combine": 58,
+   "insert_source": 107,
+   "slice_gather": 85,
+   "edit_body": 58,
+   "insert_call": 42,
+   "share": 38,
+   "insert_matmul": 33,
+   "crossover_merge": 2
+  },
+  "max_birth_nodes": 16,
+  "start_rule": "adam",
+  "forbid_grad": false,
+  "discrete_reward": false,
+  "confirmation": {
+   "winner": {
+    "valid_s1_mean": 0.5519999980926513,
+    "valid_s2_mean": 0.12833333015441895,
+    "held_out_s1_mean": 0.5246666669845581,
+    "held_out_s2_mean": 0.09599999934434891,
+    "held_out_mean": 0.26733333319425584,
+    "held_out_min": 0.25555555274089176,
+    "mean_growths": 0.0,
+    "growth_ops": {},
+    "adult_nodes_mean": 16.0,
+    "adult_params_mean": 563.0,
+    "control_shuffled_utt_mean": 0.13766666799783706,
+    "control_world_only_mean": 0.10133333504199982,
+    "held_out_s3_mean": 0.18133333325386047
+   },
+   "no_dev": {
+    "valid_s1_mean": 0.5519999980926513,
+    "valid_s2_mean": 0.12833333015441895,
+    "held_out_s1_mean": 0.5246666669845581,
+    "held_out_s2_mean": 0.09599999934434891,
+    "held_out_mean": 0.26733333319425584,
+    "held_out_min": 0.25555555274089176,
+    "mean_growths": 0.0,
+    "growth_ops": {},
+    "adult_nodes_mean": 16.0,
+    "adult_params_mean": 563.0,
+    "control_shuffled_utt_mean": 0.13766666799783706,
+    "control_world_only_mean": 0.10133333504199982,
+    "held_out_s3_mean": 0.18133333325386047
+   },
+   "random_growth": {
+    "valid_s1_mean": 0.6090000033378601,
+    "valid_s2_mean": 0.10466666519641876,
+    "held_out_s1_mean": 0.5699999928474426,
+    "held_out_s2_mean": 0.050333335250616076,
+    "held_out_mean": 0.2591111076374849,
+    "held_out_min": 0.22944443921248117,
+    "mean_growths": 4.4,
+    "growth_ops": {
+     "atomic_shift": 1,
+     "atomic_call_reuse": 1,
+     "atomic_gate_branch": 2,
+     "atomic_unary": 4,
+     "atomic_linear": 7,
+     "atomic_couple": 7
+    },
+    "adult_nodes_mean": 32.6,
+    "adult_params_mean": 2691.8,
+    "control_shuffled_utt_mean": 0.09833333417773246,
+    "control_world_only_mean": 0.09733333140611648,
+    "held_out_s3_mean": 0.15699999481439592
+   },
+   "with_default_adam": {
+    "valid_s1_mean": 0.5519999980926513,
+    "valid_s2_mean": 0.12833333015441895,
+    "held_out_s1_mean": 0.5246666669845581,
+    "held_out_s2_mean": 0.09599999934434891,
+    "held_out_mean": 0.26733333319425584,
+    "held_out_min": 0.25555555274089176,
+    "mean_growths": 0.0,
+    "growth_ops": {},
+    "adult_nodes_mean": 16.0,
+    "adult_params_mean": 563.0,
+    "control_shuffled_utt_mean": 0.13766666799783706,
+    "control_world_only_mean": 0.10133333504199982,
+    "held_out_s3_mean": 0.18133333325386047
+   }
+  }
+ },
+ {
+  "seed": 1172,
+  "task": "continual_3stage_shift",
+  "evolve_dev": true,
+  "selection": false,
+  "candidates": 2440,
+  "steps_used": 1000000,
+  "step_budget": 1000000,
+  "screen_steps": 400,
+  "steps": 1000,
+  "examples": 1024,
+  "winner": {
+   "id": 686,
+   "parent": 267,
+   "operator": "slice_gather",
+   "evals": 3,
+   "full_evals": 3,
+   "screen_loss": 0.7602938431211644,
+   "max_valid_loss": 0.7750203415751458,
+   "origin_gen": 1,
+   "valid_loss": 0.7602938431211644,
+   "raw_valid_loss": 0.40823131799697876,
+   "valid_s1": 0.4816666642824809,
+   "valid_s2": 0.04277777640769879,
+   "valid_accuracy": 0.28240740454445284,
+   "held_out_s1": 0.5955555538336436,
+   "held_out_s2": 0.046666666166856885,
+   "held_out_accuracy": 0.2896296280280997,
+   "growths": 0,
+   "growth_ops": [],
+   "adult_nodes": 15,
+   "adult_params": 91,
+   "nodes": 15,
+   "parameters": 91,
+   "rule_nodes": 34,
+   "rule_states": 2,
+   "dev_rule_nodes": 6,
+   "struct": 1,
+   "max_rank": 2,
+   "join_bin": 3,
+   "behavior": 14,
+   "selection_score": 0.7676570923481552
+  },
+  "winner_genome": {
+   "schema_version": 1,
+   "kind": "tensor-graph",
+   "input_shapes": [
+    [
+     4,
+     12
+    ],
+    [
+     6,
+     10
+    ]
+   ],
+   "nodes": [
+    [
+     "input",
+     [],
+     {
+      "index": 0
+     }
+    ],
+    [
+     "linear",
+     [
+      0
+     ],
+     {
+      "weight": "p0.w",
+      "bias": "p0.b",
+      "width": 6
+     }
+    ],
+    [
+     "gather",
+     [
+      1
+     ],
+     {
+      "axis": 0,
+      "indices": [
+       0,
+       1
+      ]
+     }
+    ],
+    [
+     "gather",
+     [
+      1
+     ],
+     {
+      "axis": 0,
+      "indices": [
+       2,
+       3
+      ]
+     }
+    ],
+    [
+     "stopgrad",
+     [
+      2
+     ],
+     {}
+    ],
+    [
+     "concat",
+     [
+      4,
+      3
+     ],
+     {
+      "axis": 0
+     }
+    ],
+    [
+     "reduce",
+     [
+      5
+     ],
+     {
+      "kind": "mean",
+      "axis": 0
+     }
+    ],
+    [
+     "input",
+     [],
+     {
+      "index": 1
+     }
+    ],
+    [
+     "linear",
+     [
+      7
+     ],
+     {
+      "weight": "p1.w",
+      "bias": "p1.b",
+      "width": 1
+     }
+    ],
+    [
+     "linear",
+     [
+      8
+     ],
+     {
+      "weight": "p2.w",
+      "bias": "p2.b",
+      "width": 1
+     }
+    ],
+    [
+     "add",
+     [
+      8,
+      9
+     ],
+     {}
+    ],
+    [
+     "reshape",
+     [
+      10
+     ],
+     {
+      "shape": [
+       6
+      ]
+     }
+    ],
+    [
+     "add",
+     [
+      6,
+      11
+     ],
+     {}
+    ],
+    [
+     "sin",
+     [
+      12
+     ],
+     {}
+    ],
+    [
+     "mul",
+     [
+      11,
+      13
+     ],
+     {}
+    ]
+   ],
+   "outputs": [
+    14
+   ],
+   "params": {
+    "p0.w": [
+     [
+      12,
+      6
+     ],
+     0.28867513459481287,
+     0.0
+    ],
+    "p0.b": [
+     [
+      6
+     ],
+     0.0,
+     0.0
+    ],
+    "p1.w": [
+     [
+      10,
+      1
+     ],
+     0.31622776601683794,
+     0.0
+    ],
+    "p1.b": [
+     [
+      1
+     ],
+     0.0,
+     0.0
+    ],
+    "p2.w": [
+     [
+      1,
+      1
+     ],
+     1.0,
+     0.0
+    ],
+    "p2.b": [
+     [
+      1
+     ],
+     0.0,
+     0.0
+    ]
+   },
+   "bodies": {},
+   "rule": {
+    "schema_version": 1,
+    "kind": "tensor-graph",
+    "input_shapes": [
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ]
+    ],
+    "nodes": [
+     [
+      "input",
+      [],
+      {
+       "index": 1
+      }
+     ],
+     [
+      "input",
+      [],
+      {
+       "index": 2
+      }
+     ],
+     [
+      "input",
+      [],
+      {
+       "index": 10
+      }
+     ],
+     [
+      "input",
+      [],
+      {
+       "index": 11
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.9
+      }
+     ],
+     [
+      "mul",
+      [
+       4,
+       2
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.09999999999999998
+      }
+     ],
+     [
+      "mul",
+      [
+       6,
+       0
+      ],
+      {}
+     ],
+     [
+      "add",
+      [
+       5,
+       7
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.999
+      }
+     ],
+     [
+      "mul",
+      [
+       9,
+       3
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.0010000000000000009
+      }
+     ],
+     [
+      "mul",
+      [
+       0,
+       0
+      ],
+      {}
+     ],
+     [
+      "mul",
+      [
+       11,
+       12
+      ],
+      {}
+     ],
+     [
+      "add",
+      [
+       10,
+       13
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 1.0
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -0.10536051565782628
+      }
+     ],
+     [
+      "mul",
+      [
+       1,
+       16
+      ],
+      {}
+     ],
+     [
+      "exp",
+      [
+       17
+      ],
+      {}
+     ],
+     [
+      "sub",
+      [
+       15,
+       18
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 1.0
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -0.0010005003335835344
+      }
+     ],
+     [
+      "mul",
+      [
+       1,
+       21
+      ],
+      {}
+     ],
+     [
+      "exp",
+      [
+       22
+      ],
+      {}
+     ],
+     [
+      "sub",
+      [
+       20,
+       23
+      ],
+      {}
+     ],
+     [
+      "div",
+      [
+       8,
+       19
+      ],
+      {}
+     ],
+     [
+      "div",
+      [
+       14,
+       24
+      ],
+      {}
+     ],
+     [
+      "relu",
+      [
+       26
+      ],
+      {}
+     ],
+     [
+      "sqrt",
+      [
+       27
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 1e-08
+      }
+     ],
+     [
+      "add",
+      [
+       28,
+       29
+      ],
+      {}
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -0.01
+      }
+     ],
+     [
+      "div",
+      [
+       25,
+       30
+      ],
+      {}
+     ],
+     [
+      "mul",
+      [
+       31,
+       32
+      ],
+      {}
+     ]
+    ],
+    "outputs": [
+     33,
+     8,
+     14
+    ],
+    "params": {},
+    "bodies": {}
+   },
+   "dev_rule": {
+    "schema_version": 1,
+    "kind": "tensor-graph",
+    "input_shapes": [
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ]
+    ],
+    "nodes": [
+     [
+      "const",
+      [],
+      {
+       "value": -0.02261739288900405
+      }
+     ],
+     [
+      "reshape",
+      [
+       0
+      ],
+      {
+       "shape": [
+        1
+       ]
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": 0.0
+      }
+     ],
+     [
+      "reshape",
+      [
+       2
+      ],
+      {
+       "shape": [
+        1
+       ]
+      }
+     ],
+     [
+      "const",
+      [],
+      {
+       "value": -2.0
+      }
+     ],
+     [
+      "reshape",
+      [
+       4
+      ],
+      {
+       "shape": [
+        1
+       ]
+      }
+     ]
+    ],
+    "outputs": [
+     1,
+     3,
+     5
+    ],
+    "params": {},
+    "bodies": {}
+   },
+   "op_weights": {
+    "_meta_const_sigma": 0.45,
+    "_meta_p_residual": 0.5,
+    "_meta_p_splice": 0.75,
+    "_meta_sigma": 0.3,
+    "_sub_arch": 1.677089,
+    "_sub_dev": 0.851202,
+    "_sub_rule": 0.92645,
+    "change": 1.0,
+    "combine": 1.0,
+    "crossover": 1.0,
+    "delete": 1.0,
+    "edit_body": 1.0,
+    "encapsulate": 1.0,
+    "insert_call": 1.0,
+    "insert_linear": 1.0,
+    "insert_matmul": 1.0,
+    "insert_shift": 1.0,
+    "insert_source": 1.0,
+    "insert_unary": 1.0,
+    "map_split": 1.0,
+    "permute": 1.0,
+    "scan_wrap": 1.0,
+    "self_reduce": 1.0,
+    "share": 1.0,
+    "slice_gather": 1.0,
+    "swap_merge": 1.0
+   }
+  },
+  "winner_lineage": [
+   "insert_linear",
+   "mutate_rule",
+   "combine",
+   "insert_unary",
+   "mutate_dev_rule",
+   "slice_gather"
+  ],
+  "operators": {
+   "start": 1,
+   "map_split": 54,
+   "mutate_rule": 790,
+   "insert_source": 57,
+   "mutate_dev_rule": 805,
+   "insert_shift": 58,
+   "insert_unary": 66,
+   "insert_linear": 64,
+   "combine": 35,
+   "swap_merge": 60,
+   "permute": 56,
+   "encapsulate": 53,
+   "self_reduce": 57,
+   "scan_wrap": 48,
+   "change": 63,
+   "delete": 64,
+   "edit_body": 18,
+   "share": 1,
+   "insert_matmul": 29,
+   "slice_gather": 58,
+   "insert_call": 3
+  },
+  "max_birth_nodes": 16,
+  "start_rule": "adam",
+  "forbid_grad": false,
+  "discrete_reward": false,
+  "confirmation": {
+   "winner": {
+    "valid_s1_mean": 0.5773333430290222,
+    "valid_s2_mean": 0.04333333354443312,
+    "held_out_s1_mean": 0.646999990940094,
+    "held_out_s2_mean": 0.04833333306014538,
+    "held_out_mean": 0.2965555517623822,
+    "held_out_min": 0.2611111079653104,
+    "mean_growths": 0.0,
+    "growth_ops": {},
+    "adult_nodes_mean": 15.0,
+    "adult_params_mean": 91.0,
+    "control_shuffled_utt_mean": 0.13066666722297668,
+    "control_world_only_mean": 0.14899999648332596,
+    "held_out_s3_mean": 0.1943333312869072
+   },
+   "no_dev": {
+    "valid_s1_mean": 0.5773333430290222,
+    "valid_s2_mean": 0.04333333354443312,
+    "held_out_s1_mean": 0.646999990940094,
+    "held_out_s2_mean": 0.04833333306014538,
+    "held_out_mean": 0.2965555517623822,
+    "held_out_min": 0.2611111079653104,
+    "mean_growths": 0.0,
+    "growth_ops": {},
+    "adult_nodes_mean": 15.0,
+    "adult_params_mean": 91.0,
+    "control_shuffled_utt_mean": 0.13066666722297668,
+    "control_world_only_mean": 0.14899999648332596,
+    "held_out_s3_mean": 0.1943333312869072
+   },
+   "random_growth": {
+    "valid_s1_mean": 0.5046666622161865,
+    "valid_s2_mean": 0.07333333306014538,
+    "held_out_s1_mean": 0.5163333296775818,
+    "held_out_s2_mean": 0.0803333330899477,
+    "held_out_mean": 0.28055555385847886,
+    "held_out_min": 0.18777777751286825,
+    "mean_growths": 4.4,
+    "growth_ops": {
+     "atomic_shift": 1,
+     "atomic_call_reuse": 1,
+     "atomic_gate_branch": 2,
+     "atomic_unary": 4,
+     "atomic_linear": 7,
+     "atomic_couple": 7
+    },
+    "adult_nodes_mean": 31.2,
+    "adult_params_mean": 332.6,
+    "control_shuffled_utt_mean": 0.16899999976158142,
+    "control_world_only_mean": 0.14766666442155837,
+    "held_out_s3_mean": 0.2449999988079071
+   },
+   "with_default_adam": {
+    "valid_s1_mean": 0.5773333430290222,
+    "valid_s2_mean": 0.04333333354443312,
+    "held_out_s1_mean": 0.646999990940094,
+    "held_out_s2_mean": 0.04833333306014538,
+    "held_out_mean": 0.2965555517623822,
+    "held_out_min": 0.2611111079653104,
+    "mean_growths": 0.0,
+    "growth_ops": {},
+    "adult_nodes_mean": 15.0,
+    "adult_params_mean": 91.0,
+    "control_shuffled_utt_mean": 0.13066666722297668,
+    "control_world_only_mean": 0.14899999648332596,
+    "held_out_s3_mean": 0.1943333312869072
+   }
+  }
+ }
+]

@@ -178,6 +178,7 @@ ATOMIC_DEV_OPS = (
     "atomic_unary",
     "atomic_shift",
     "atomic_call_reuse",
+    "atomic_gate_branch",
     "atomic_couple",
 )
 
@@ -189,15 +190,17 @@ _LEGACY_OP_ALIAS = {
 
 
 def _choose_op_kind(op_logit: float) -> str:
-    """Map scalar `op_logit` continuously onto 5 function-preserving atomic developmental edits."""
-    if op_logit < -0.75:
+    """Map scalar `op_logit` continuously onto 6 function-preserving atomic developmental edits."""
+    if op_logit < -0.9:
         return "atomic_linear"
-    if op_logit < -0.25:
+    if op_logit < -0.45:
         return "atomic_unary"
-    if op_logit < 0.25:
+    if op_logit < 0.0:
         return "atomic_shift"
-    if op_logit < 0.75:
+    if op_logit < 0.45:
         return "atomic_call_reuse"
+    if op_logit < 0.9:
+        return "atomic_gate_branch"
     return "atomic_couple"
 
 
@@ -244,7 +247,7 @@ def grow_at_edge(graph: Graph, params: dict[str, torch.Tensor],
     position = len(graph.nodes) if consumer is None else consumer
 
     canonical = _LEGACY_OP_ALIAS.get(op_kind, op_kind)
-    order = [canonical] + [k for k in ("atomic_couple", "atomic_shift", "atomic_call_reuse", "atomic_unary", "atomic_linear") if k != canonical]
+    order = [canonical] + [k for k in ("atomic_couple", "atomic_gate_branch", "atomic_shift", "atomic_call_reuse", "atomic_unary", "atomic_linear") if k != canonical]
     for kind in order:
         new_params_spec = dict(graph.params)
         zero_names: set[str] = set()
@@ -259,6 +262,23 @@ def grow_at_edge(graph: Graph, params: dict[str, torch.Tensor],
                         Node("add", (s, base)),
                     ]
                 nodes, outputs = _insert(graph.nodes, graph.outputs, edge, build_lin)
+
+            elif kind == "atomic_gate_branch":
+                # Context-gated zero-init developmental branch (0.00e+00 identity, zero task IDs!):
+                #   s + tanh(W_g s + b_g) * (W_v s + b_v)  with W_v = 0, b_v = 0!
+                wg_name = _fresh(graph, "dg_g")
+                wv_name = _fresh(graph, "dg_v", set(graph.params) | {wg_name + ".w", wg_name + ".b"})
+                zero_names.update({wv_name + ".w", wv_name + ".b"})
+
+                def build_gb(s, base, wg=wg_name, wv=wv_name, d=D):
+                    return [
+                        Node("linear", (s,), {"weight": wg + ".w", "bias": wg + ".b", "width": d}),
+                        Node("tanh", (base,)),
+                        Node("linear", (s,), {"weight": wv + ".w", "bias": wv + ".b", "width": d}),
+                        Node("mul", (base + 1, base + 2)),
+                        Node("add", (s, base + 3)),
+                    ]
+                nodes, outputs = _insert(graph.nodes, graph.outputs, edge, build_gb)
 
             elif kind == "atomic_unary":
                 u_op = "tanh" if (len(graph.nodes) % 2 == 0) else "relu"
@@ -398,6 +418,55 @@ def grow_at_edge(graph: Graph, params: dict[str, torch.Tensor],
             new_p = _build_preserved_params(cand, params, zero_names, generator)
             return cand, new_p, kind
         except (ValueError, IndexError, RuntimeError, KeyError):
+            continue
+    return None
+
+
+def prune_unused_branch(graph: Graph, params: dict[str, torch.Tensor], *,
+                        rms_threshold: float = 0.02) -> tuple[Graph, dict[str, torch.Tensor]] | None:
+    """Function-preserving developmental pruning: remove one grown residual branch (`dg_*`)
+    whose zero-init output parameter stayed near zero (`rms < rms_threshold`), freeing node
+    and parameter capacity for subsequent continual stages without forgetting."""
+    target_out = check(graph)
+    for idx, node in enumerate(graph.nodes):
+        if node.op != "add" or len(node.inputs) != 2:
+            continue
+        lhs, rhs = node.inputs
+        rhs_node = graph.nodes[rhs]
+        out_pnames: list[str] = []
+        if rhs_node.op == "linear" and str(rhs_node.attrs.get("weight", "")).startswith("dg_"):
+            out_pnames = [k for k in (rhs_node.attrs.get("weight"), rhs_node.attrs.get("bias")) if k in params]
+        elif rhs_node.op == "mul" and len(rhs_node.inputs) == 2:
+            for r_in in rhs_node.inputs:
+                rn = graph.nodes[r_in]
+                if rn.op == "param" and str(rn.attrs.get("name", "")).startswith("dg_"):
+                    out_pnames = [rn.attrs["name"]]
+                elif rn.op == "linear" and str(rn.attrs.get("weight", "")).startswith("dg_v"):
+                    out_pnames = [k for k in (rn.attrs.get("weight"), rn.attrs.get("bias")) if k in params]
+        if not out_pnames:
+            continue
+        rms = max(float((params[k].detach() ** 2).mean().sqrt().item()) for k in out_pnames)
+        if rms >= rms_threshold:
+            continue
+        # Bypass `idx` -> `lhs` cleanly and prune orphaned branch nodes/params!
+        new_nodes = [
+            Node(n.op, tuple(lhs if inp == idx else inp for inp in n.inputs), dict(n.attrs))
+            for n in graph.nodes
+        ]
+        new_outputs = [lhs if o == idx else o for o in graph.outputs]
+        try:
+            new_nodes, new_outputs = _prune(new_nodes, new_outputs)
+            cand = resolve(Graph(list(graph.input_shapes), new_nodes, new_outputs, dict(graph.params),
+                                 dict(graph.bodies), inherit_scale=graph.inherit_scale,
+                                 rule=graph.rule, dev_rule=graph.dev_rule,
+                                 op_weights=dict(graph.op_weights) if graph.op_weights else None))
+            if check(cand) != target_out:
+                continue
+            new_p = {k: params[k].detach().clone().requires_grad_()
+                     for k in cand.params if k in params}
+            if len(new_p) == len(cand.params):
+                return cand, new_p
+        except (ValueError, IndexError, KeyError):
             continue
     return None
 
@@ -592,6 +661,23 @@ def develop_and_train(genome: Graph, stages: list[tuple[list[torch.Tensor], torc
                             })
                             cur_graph, params = new_g, new_p
                             run = compile_graph_with_local_stats(cur_graph) if use_local else compile_graph(cur_graph)
+                    elif run_dev is not None and len(growth_log) > 0:
+                        # Explicit strong negative dev signal (`grow_score < -1.0`) triggers safe
+                        # pruning of any near-zero unused grown branch, freeing capacity cleanly.
+                        if torch.isfinite(g_scores).all() and float(g_scores.min().item()) < -1.0:
+                            pruned = prune_unused_branch(cur_graph, params)
+                            if pruned is not None:
+                                new_g, new_p = pruned
+                                growth_log.append({
+                                    "step": global_step, "stage": stage_idx, "op": "prune_unused",
+                                    "keep_plastic": 1.0,
+                                    "nodes_before": cur_graph.complexity()["nodes"],
+                                    "nodes_after": new_g.complexity()["nodes"],
+                                    "params_before": cur_graph.complexity()["parameters"],
+                                    "params_after": new_g.complexity()["parameters"],
+                                })
+                                cur_graph, params = new_g, new_p
+                                run = compile_graph_with_local_stats(cur_graph) if use_local else compile_graph(cur_graph)
 
             if use_local:
                 run.reset_stats()
@@ -796,6 +882,12 @@ def _make_verb_shift_split(seed: int, examples: int, *, mode: str,
                 continue
             if mode == "direct":
                 cands.append(([TOK_PICK, c, N_COLORS + s, TOK_PAD], idx))
+            elif mode == "color_partner":
+                same_c = [j for j, (cj, _) in enumerate(objs) if cj == c and j != idx][0]
+                cands.append(([TOK_RIGHT if swap_verb else TOK_LEFT, c, N_COLORS + s, TOK_PAD], same_c))
+            elif mode == "shape_partner":
+                same_s = [j for j, (_, sj) in enumerate(objs) if sj == s and j != idx][0]
+                cands.append(([TOK_LEFT if swap_verb else TOK_RIGHT, c, N_COLORS + s, TOK_PAD], same_s))
             else:
                 same_c = [j for j, (cj, _) in enumerate(objs) if cj == c and j != idx][0]
                 same_s = [j for j, (_, sj) in enumerate(objs) if sj == s and j != idx][0]
@@ -890,6 +982,47 @@ def continual_vlm_shift_task(seed: int, *, train_examples: int = 2048, eval_exam
     }
 
 
+def continual_3stage_shift_task(seed: int, *, train_examples: int = 1024, eval_examples: int = 600) -> dict:
+    """True 3-stage conflicting zero-replay continual grounded world (ZERO task IDs):
+      - Stage 1: Direct reference `[PICK, C, S, PAD]` -> `+C + S`
+      - Stage 2: Same-color partner `[LEFT_OF, C, S, PAD]` -> `+C - S` (0% replay!)
+      - Stage 3: Same-shape partner `[RIGHT_OF, C, S, PAD]` -> `-C + S` (0% replay!)
+      Evaluated equally across ALL 3 stages `(S1 + S2 + S3) / 3` on unseen combos!
+    """
+    all_c = TRAIN_COMBOS_DISJOINT | VALID_COMBOS | HELD_OUT_COMBOS
+    return {
+        "train_s1": _make_verb_shift_split(seed * 1000 + 1, train_examples, mode="direct",
+                                           allowed_combos=TRAIN_COMBOS_DISJOINT),
+        "train_s2": _make_verb_shift_split(seed * 1000 + 2, train_examples, mode="color_partner",
+                                           allowed_combos=TRAIN_COMBOS_DISJOINT),
+        "train_s3": _make_verb_shift_split(seed * 1000 + 11, train_examples, mode="shape_partner",
+                                           allowed_combos=TRAIN_COMBOS_DISJOINT),
+        "valid_s1": _make_verb_shift_split(seed * 1000 + 3, eval_examples, mode="direct",
+                                           allowed_combos=TRAIN_COMBOS_DISJOINT | VALID_COMBOS,
+                                           required_combos=VALID_COMBOS),
+        "valid_s2": _make_verb_shift_split(seed * 1000 + 4, eval_examples, mode="color_partner",
+                                           allowed_combos=TRAIN_COMBOS_DISJOINT | VALID_COMBOS,
+                                           required_combos=VALID_COMBOS),
+        "valid_s3": _make_verb_shift_split(seed * 1000 + 12, eval_examples, mode="shape_partner",
+                                           allowed_combos=TRAIN_COMBOS_DISJOINT | VALID_COMBOS,
+                                           required_combos=VALID_COMBOS),
+        "held_out_s1": _make_verb_shift_split(seed * 1000 + 5, eval_examples, mode="direct",
+                                              allowed_combos=all_c, required_combos=HELD_OUT_COMBOS),
+        "held_out_s2": _make_verb_shift_split(seed * 1000 + 6, eval_examples, mode="color_partner",
+                                              allowed_combos=all_c, required_combos=HELD_OUT_COMBOS),
+        "held_out_s3": _make_verb_shift_split(seed * 1000 + 13, eval_examples, mode="shape_partner",
+                                              allowed_combos=all_c, required_combos=HELD_OUT_COMBOS),
+        "control_shuffled_utt": _make_verb_shift_split(seed * 1000 + 7, eval_examples, mode="partner",
+                                                       allowed_combos=all_c, required_combos=HELD_OUT_COMBOS,
+                                                       swap_verb=True),
+        "control_world_only": _make_verb_shift_split(seed * 1000 + 8, eval_examples, mode="partner",
+                                                     allowed_combos=all_c, required_combos=HELD_OUT_COMBOS,
+                                                     zero_utterance=True),
+        "input_shapes": [(REL_UTT_LEN, REL_VOCAB_SIZE), (N_OBJECTS, OBJECT_FEAT_DIM)],
+        "n_out": N_OBJECTS,
+    }
+
+
 def _get_data(task: str, seed: int, examples: int) -> dict:
     key = (task, seed, examples)
     if key not in _EVO_DATA:
@@ -899,6 +1032,8 @@ def _get_data(task: str, seed: int, examples: int) -> dict:
             _EVO_DATA[key] = continual_grounded_rel_task(seed, train_examples=examples, s2_rel_fraction=1.0)
         elif task == "continual_verb_shift":
             _EVO_DATA[key] = continual_verb_shift_task(seed, train_examples=examples)
+        elif task == "continual_3stage_shift":
+            _EVO_DATA[key] = continual_3stage_shift_task(seed, train_examples=examples)
         elif task == "continual_natural_vlm":
             _EVO_DATA[key] = continual_natural_vlm_task(seed, train_examples=examples, s2_rel_fraction=0.75)
         elif task == "continual_vlm_noreplay":
@@ -911,6 +1046,11 @@ def _get_data(task: str, seed: int, examples: int) -> dict:
 
 
 def _make_stages(data: dict, total_steps: int) -> list[tuple[list[torch.Tensor], torch.Tensor, int]]:
+    if "train_s3" in data:
+        s1 = max(1, total_steps // 3)
+        s2 = max(1, total_steps // 3)
+        s3 = max(1, total_steps - s1 - s2)
+        return [(*data["train_s1"], s1), (*data["train_s2"], s2), (*data["train_s3"], s3)]
     s1_steps = max(1, (total_steps * 4) // 10)
     s2_steps = max(1, total_steps - s1_steps)
     return [(*data["train_s1"], s1_steps), (*data["train_s2"], s2_steps)]
@@ -918,11 +1058,15 @@ def _make_stages(data: dict, total_steps: int) -> list[tuple[list[torch.Tensor],
 
 def eval_continual_transformer(task: str, seed: int = 0, *, steps: int = 1000, examples: int = 1024,
                                seeds: int = 3) -> dict:
-    """Fair continual PyTorch Transformer baseline trained on the exact same 2-stage schedule."""
+    """Fair continual PyTorch Transformer baseline trained on the exact same multi-stage schedule."""
     data = _get_data(task, seed, examples)
     stages = _make_stages(data, steps)
-    is_rel = task in ("continual_grounded_rel", "continual_rel_noreplay", "continual_verb_shift")
+    is_rel = task in ("continual_grounded_rel", "continual_rel_noreplay",
+                      "continual_verb_shift", "continual_3stage_shift")
+    has_s3 = "valid_s3" in data
     keys = ["valid_s1", "valid_s2", "held_out_s1", "held_out_s2", "control_world_only"]
+    if has_s3:
+        keys.extend(["valid_s3", "held_out_s3"])
     if is_rel:
         keys.append("control_shuffled_utt")
     else:
@@ -951,7 +1095,10 @@ def eval_continual_transformer(task: str, seed: int = 0, *, steps: int = 1000, e
                 pred = model(ex[0], ex[1])[0].argmax(-1)
                 out[sp].append(float((pred == ey).float().mean()))
     res = {"parameters": n_params, **{k: sum(v) / seeds for k, v in out.items()}}
-    res["held_out_combined"] = 0.5 * res["held_out_s1"] + 0.5 * res["held_out_s2"]
+    if has_s3:
+        res["held_out_combined"] = (res["held_out_s1"] + res["held_out_s2"] + res["held_out_s3"]) / 3.0
+    else:
+        res["held_out_combined"] = 0.5 * res["held_out_s1"] + 0.5 * res["held_out_s2"]
     return res
 
 
@@ -983,24 +1130,37 @@ def _evaluate_evodevo_job(job: tuple) -> dict:
                 **genome.complexity(), "struct": struct_bucket(genome),
                 "max_rank": mr, "join_bin": jb, "behavior": 0, "_cases": []}
 
+    has_s3 = "valid_s3" in data
     vl_s1 = bounded_loss(adult_g, params, *data["valid_s1"])
     vl_s2 = bounded_loss(adult_g, params, *data["valid_s2"])
-    raw_v_loss = 0.5 * vl_s1 + 0.5 * vl_s2
     va_s1 = accuracy(adult_g, params, *data["valid_s1"])
     va_s2 = accuracy(adult_g, params, *data["valid_s2"])
-    va_mean = 0.5 * (va_s1 + va_s2)
+    ho_s1 = accuracy(adult_g, params, *data["held_out_s1"])
+    ho_s2 = accuracy(adult_g, params, *data["held_out_s2"])
+    if has_s3:
+        vl_s3 = bounded_loss(adult_g, params, *data["valid_s3"])
+        va_s3 = accuracy(adult_g, params, *data["valid_s3"])
+        ho_s3 = accuracy(adult_g, params, *data["held_out_s3"])
+        raw_v_loss = (vl_s1 + vl_s2 + vl_s3) / 3.0
+        va_mean = (va_s1 + va_s2 + va_s3) / 3.0
+        ho_mean = (ho_s1 + ho_s2 + ho_s3) / 3.0
+        cases = (example_losses(adult_g, params, *data["valid_s1"], limit=24)
+                 + example_losses(adult_g, params, *data["valid_s2"], limit=24)
+                 + example_losses(adult_g, params, *data["valid_s3"], limit=24))
+    else:
+        raw_v_loss = 0.5 * vl_s1 + 0.5 * vl_s2
+        va_mean = 0.5 * (va_s1 + va_s2)
+        ho_mean = 0.5 * (ho_s1 + ho_s2)
+        cases = example_losses(adult_g, params, *data["valid_s1"], limit=32) + example_losses(
+            adult_g, params, *data["valid_s2"], limit=32)
     # Ecological fitness: grounded action error + smooth bounded cross-entropy tie-breaker,
     # preventing uncalibrated logit sharpness from penalizing higher-accuracy developing adults.
     v_loss = (1.0 - va_mean) + 0.1 * raw_v_loss
-    ho_s1 = accuracy(adult_g, params, *data["held_out_s1"])
-    ho_s2 = accuracy(adult_g, params, *data["held_out_s2"])
-    cases = example_losses(adult_g, params, *data["valid_s1"], limit=32) + example_losses(
-        adult_g, params, *data["valid_s2"], limit=32)
     mr, jb = generic_descriptor(adult_g)
     return {
         "valid_loss": v_loss, "raw_valid_loss": raw_v_loss, "valid_s1": va_s1, "valid_s2": va_s2,
         "valid_accuracy": va_mean,
-        "held_out_s1": ho_s1, "held_out_s2": ho_s2, "held_out_accuracy": 0.5 * (ho_s1 + ho_s2),
+        "held_out_s1": ho_s1, "held_out_s2": ho_s2, "held_out_accuracy": ho_mean,
         "growths": len(glog), "growth_ops": [e["op"] for e in glog],
         "adult_nodes": adult_g.complexity()["nodes"],
         "adult_params": adult_g.complexity()["parameters"],
@@ -1121,7 +1281,8 @@ def confirm_evodevo(genome_enc: dict, data_seed: int, *, task: str, steps: int =
     extra_splits = [k for k in data if k.startswith("control_")]
 
     def measure(g: Graph, force_mode: str) -> dict:
-        s1s, s2s, combs, v1s, v2s, growths, a_nodes, a_params = [], [], [], [], [], [], [], []
+        has_s3 = "valid_s3" in data
+        s1s, s2s, s3s, combs, v1s, v2s, growths, a_nodes, a_params = [], [], [], [], [], [], [], [], []
         extras = {k: [] for k in extra_splits}
         ops_hist: Counter = Counter()
         for k in range(trainings):
@@ -1132,7 +1293,13 @@ def confirm_evodevo(genome_enc: dict, data_seed: int, *, task: str, steps: int =
             v2s.append(accuracy(adult, p, *data["valid_s2"]))
             h1 = accuracy(adult, p, *data["held_out_s1"])
             h2 = accuracy(adult, p, *data["held_out_s2"])
-            s1s.append(h1); s2s.append(h2); combs.append(0.5 * (h1 + h2))
+            s1s.append(h1); s2s.append(h2)
+            if has_s3:
+                h3 = accuracy(adult, p, *data["held_out_s3"])
+                s3s.append(h3)
+                combs.append((h1 + h2 + h3) / 3.0)
+            else:
+                combs.append(0.5 * (h1 + h2))
             growths.append(len(glog))
             for e in glog:
                 ops_hist[e["op"]] += 1
@@ -1140,7 +1307,7 @@ def confirm_evodevo(genome_enc: dict, data_seed: int, *, task: str, steps: int =
             a_params.append(adult.complexity()["parameters"])
             for sp in extra_splits:
                 extras[sp].append(accuracy(adult, p, *data[sp]))
-        return {
+        out_m = {
             "valid_s1_mean": sum(v1s) / trainings, "valid_s2_mean": sum(v2s) / trainings,
             "held_out_s1_mean": sum(s1s) / trainings, "held_out_s2_mean": sum(s2s) / trainings,
             "held_out_mean": sum(combs) / trainings, "held_out_min": min(combs),
@@ -1148,6 +1315,9 @@ def confirm_evodevo(genome_enc: dict, data_seed: int, *, task: str, steps: int =
             "adult_nodes_mean": sum(a_nodes) / trainings, "adult_params_mean": sum(a_params) / trainings,
             **{f"{sp}_mean": sum(vals) / trainings for sp, vals in extras.items()},
         }
+        if has_s3:
+            out_m["held_out_s3_mean"] = sum(s3s) / trainings
+        return out_m
 
     adam_g = Graph(list(genome.input_shapes), list(genome.nodes), list(genome.outputs),
                    dict(genome.params), dict(genome.bodies), inherit_scale=0.0,
@@ -1444,7 +1614,7 @@ def search_evodevo(seed: int, *, task: str = "continual_grounded_rel",
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--task", choices=("continual_grounded_rel", "continual_rel_noreplay",
-                                           "continual_verb_shift",
+                                           "continual_verb_shift", "continual_3stage_shift",
                                            "continual_natural_vlm", "continual_vlm_noreplay",
                                            "continual_vlm_shift"),
                         default="continual_grounded_rel")
