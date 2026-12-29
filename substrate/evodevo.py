@@ -33,8 +33,9 @@ import torch.nn.functional as F
 
 from substrate.graph import (
     DEV_RULE_INPUTS, RULE_BASE_INPUTS_EXT, Body, Builder, Graph, Node, Param,
-    check, check_dev_rule, compile_graph, compile_graph_with_local_stats, decode,
-    dev_rule_shapes, encode, forward, init_params, resolve, rule_shapes, trace_shapes,
+    _body_arity, _check_dev_motif, check, check_dev_rule, compile_graph,
+    compile_graph_with_local_stats, decode, dev_rule_shapes, encode, forward,
+    init_params, resolve, rule_shapes, trace_shapes,
 )
 from substrate.mutation import (
     ATOMIC_OPERATORS, RULE_OPERATORS, _edges, _fresh, _insert, _prune, _source,
@@ -599,6 +600,333 @@ def grow_at_edge(graph: Graph, params: dict[str, torch.Tensor],
     return None
 
 
+# =============================================================================
+# Ribosome-in-DNA: Genome-Encoded Developmental Motif Blueprints (`Graph.dev_motifs`)
+# =============================================================================
+
+
+def start_dev_motifs() -> dict[str, Body]:
+    """Minimal 2-motif 'maternal ribosome' encoded directly inside DNA (`Graph.dev_motifs`).
+
+    Zero hand-crafted MLPs, attention blocks, or prototype templates:
+      - `dm0` (1-arg self-transform): `input(0) -> linear(8) -> tanh`
+      - `dm1` (2-arg cross-stream coupler): `input(0) * linear(reduce(input(1), mean), 1)`
+    Evolution mutates, recombines, adds, drops, and harvests evolved `Body` modules into
+    `Graph.dev_motifs` across generations; Python enforces ONLY the universal physics of
+    bit-exact `0.00e+00` zero-init residual expression (`s + alpha * call(motif, ...)`).
+    """
+    dm0 = Body([
+        Node("input", (), {"index": 0}),
+        Node("linear", (0,), {"weight": "m0.w", "bias": "m0.b", "width": 8}),
+        Node("tanh", (1,)),
+    ], 2)
+    dm1 = Body([
+        Node("input", (), {"index": 0}),
+        Node("input", (), {"index": 1}),
+        Node("reduce", (1,), {"kind": "mean", "axis": 0}),
+        Node("linear", (2,), {"weight": "m1.w", "bias": "m1.b", "width": 1}),
+        Node("mul", (0, 3)),
+    ], 4)
+    return {"dm0": dm0, "dm1": dm1}
+
+
+def _motif_sanity_check(body: Body) -> bool:
+    """Fast structural & execution smoke test for a mutated developmental motif `Body`."""
+    try:
+        _check_dev_motif(body)
+        if len(body.nodes) > 14:
+            return False
+        arity = max(1, _body_arity(body))
+        # Test instantiating on a tiny dummy 2-stream graph to confirm shapes & finiteness!
+        b_nodes = [Node("input", (), {"index": 0}), Node("input", (), {"index": 1})]
+        call_ins = (0,) if arity == 1 else (0, 1)
+        b_nodes.append(Node("call", call_ins, {"body": "probe"}))
+        g_probe = resolve(Graph([(4, 6), (6, 8)], b_nodes, [2], {}, {"probe": body}))
+        gen = torch.Generator().manual_seed(0)
+        xs = [torch.randn(2, 4, 6, generator=gen), torch.randn(2, 6, 8, generator=gen)]
+        with torch.no_grad():
+            out = forward(g_probe, init_params(g_probe, gen), xs, gen)[0]
+        return bool(torch.isfinite(out).all()) and math.prod(out.shape[1:]) <= 2048
+    except (ValueError, RuntimeError, IndexError, KeyError, TypeError):
+        return False
+
+
+def mutate_dev_motif(rng: random.Random, graph: Graph, *, max_motifs: int = 4) -> tuple[dict[str, Body], str] | None:
+    """Pure-atomic evolution of genome-encoded developmental motifs (`Graph.dev_motifs`).
+
+    Can mutate an existing motif (insert unary/linear/shift/reduce/matmul/permute/combine/delete/change),
+    duplicate a motif (up to `max_motifs`), drop a motif (if `len > 1`), or **harvest an evolved
+    `Body` from `graph.bodies` directly into `graph.dev_motifs`**!
+    """
+    motifs = dict(graph.dev_motifs) if graph.dev_motifs else start_dev_motifs()
+    keys = sorted(motifs.keys())
+    roll = rng.random()
+
+    # 1. Harvest an evolved `Body` from `graph.bodies` into developmental DNA!
+    if roll < 0.12 and len(motifs) < max_motifs and graph.bodies:
+        harvestable = []
+        for bk, body in graph.bodies.items():
+            try:
+                _check_dev_motif(body)
+                if 1 <= _body_arity(body) <= 2 and len(body.nodes) <= 12 and _motif_sanity_check(body):
+                    harvestable.append(body)
+            except ValueError:
+                continue
+        if harvestable:
+            nk = f"dm{len(motifs)}"
+            while nk in motifs:
+                nk += "_"
+            motifs[nk] = rng.choice(harvestable)
+            return motifs, "harvest_dev_motif"
+
+    # 2. Drop a motif if we have more than 1
+    if roll < 0.20 and len(motifs) > 1:
+        drop_k = rng.choice(keys)
+        del motifs[drop_k]
+        return motifs, "drop_dev_motif"
+
+    # 3. Duplicate & mutate a motif (gene duplication!)
+    dup_mode = (roll < 0.30 and len(motifs) < max_motifs)
+    target_k = rng.choice(keys)
+    base_body = motifs[target_k]
+
+    for _ in range(30):
+        nodes = [Node(n.op, tuple(n.inputs), dict(n.attrs)) for n in base_body.nodes]
+        out_idx = int(base_body.output)
+        arity = max(1, _body_arity(base_body))
+        op_choice = rng.choice((
+            "insert_unary", "insert_linear", "insert_shift", "insert_reduce",
+            "insert_matmul", "combine", "change", "delete",
+        ))
+        try:
+            used_w = {n.attrs.get("weight", "").rsplit(".", 1)[0] for n in nodes if n.op == "linear"}
+            fresh_w = f"mw{len(used_w)}"
+            while fresh_w in used_w:
+                fresh_w += "x"
+
+            if op_choice == "insert_unary":
+                src = rng.randrange(len(nodes))
+                uop = rng.choice(("relu", "tanh", "sin", "abs", "exp"))
+                nid = len(nodes)
+                nodes.append(Node(uop, (src,)))
+                if src == out_idx or rng.random() < 0.6:
+                    out_idx = nid
+
+            elif op_choice == "insert_linear":
+                src = rng.randrange(len(nodes))
+                w = rng.choice((1, 4, 6, 8, 12, 16))
+                nid = len(nodes)
+                nodes.append(Node("linear", (src,), {"weight": fresh_w + ".w", "bias": fresh_w + ".b", "width": w}))
+                if src == out_idx or rng.random() < 0.6:
+                    out_idx = nid
+
+            elif op_choice == "insert_shift":
+                src = rng.randrange(len(nodes))
+                nid = len(nodes)
+                nodes.append(Node("shift", (src,), {"axis": 0, "k": rng.choice((-1, 1))}))
+                if src == out_idx or rng.random() < 0.6:
+                    out_idx = nid
+
+            elif op_choice == "insert_reduce":
+                src = rng.randrange(len(nodes))
+                nid = len(nodes)
+                nodes.append(Node("reduce", (src,), {"kind": rng.choice(("mean", "max", "sum")),
+                                                     "axis": 0, "keep": rng.choice((True, False))}))
+                if src == out_idx or rng.random() < 0.5:
+                    out_idx = nid
+
+            elif op_choice == "insert_matmul" and len(nodes) >= 2:
+                a_i = rng.randrange(len(nodes))
+                b_i = rng.randrange(len(nodes))
+                p_id = len(nodes)
+                # Project b_i -> permute -> matmul(a_i, permute(b_i)) or direct matmul
+                if rng.random() < 0.5:
+                    nodes.append(Node("permute", (b_i,), {"perm": [1, 0]}))
+                    mm_id = len(nodes)
+                    nodes.append(Node("matmul", (a_i, p_id)))
+                else:
+                    mm_id = len(nodes)
+                    nodes.append(Node("matmul", (a_i, b_i)))
+                out_idx = mm_id
+
+            elif op_choice == "combine" and len(nodes) >= 2:
+                a_i = rng.randrange(len(nodes))
+                b_i = rng.randrange(len(nodes))
+                nid = len(nodes)
+                nodes.append(Node(rng.choice(("add", "sub", "mul")), (a_i, b_i)))
+                out_idx = nid
+
+            elif op_choice == "change":
+                editable = [i for i, n in enumerate(nodes)
+                            if n.op in ("linear", "shift", "reduce", "relu", "tanh", "sin", "abs", "exp", "add", "sub", "mul")]
+                if not editable:
+                    continue
+                ti = rng.choice(editable)
+                tn = nodes[ti]
+                na = dict(tn.attrs)
+                nop = tn.op
+                if nop == "linear":
+                    na["width"] = rng.choice((1, 4, 6, 8, 12, 16, 24))
+                elif nop == "shift":
+                    na["k"] = -int(na.get("k", 1))
+                elif nop == "reduce":
+                    na["kind"] = rng.choice(("mean", "max", "sum"))
+                elif nop in ("relu", "tanh", "sin", "abs", "exp"):
+                    nop = rng.choice(("relu", "tanh", "sin", "abs", "exp"))
+                else:
+                    nop = rng.choice(("add", "sub", "mul"))
+                nodes[ti] = Node(nop, tn.inputs, na)
+
+            elif op_choice == "delete" and len(nodes) > 3:
+                # Re-point output to an earlier non-input ancestor to prune cleanly.
+                cands = [i for i in range(len(nodes)) if i != out_idx and nodes[i].op != "input"]
+                if not cands:
+                    continue
+                out_idx = rng.choice(cands)
+
+            # Prune unreachable nodes inside the motif cleanly.
+            keep, stack = set(), [out_idx]
+            while stack:
+                ci = stack.pop()
+                if ci not in keep:
+                    keep.add(ci)
+                    stack.extend(nodes[ci].inputs)
+            order = sorted(keep)
+            rmap = {old: new for new, old in enumerate(order)}
+            pruned_nodes = [Node(nodes[old].op, tuple(rmap[j] for j in nodes[old].inputs), dict(nodes[old].attrs))
+                            for old in order]
+            cand_body = Body(pruned_nodes, rmap[out_idx])
+            if _motif_sanity_check(cand_body):
+                if dup_mode:
+                    nk = f"dm{len(motifs)}"
+                    while nk in motifs:
+                        nk += "_"
+                    motifs[nk] = cand_body
+                    return motifs, "dup_dev_motif"
+                motifs[target_k] = cand_body
+                return motifs, "mutate_dev_motif"
+        except (IndexError, ValueError, KeyError):
+            continue
+    return None
+
+
+def express_motif(graph: Graph, params: dict[str, torch.Tensor],
+                  edge: tuple[int | None, int], motif_key: str, motif_body: Body,
+                  generator: torch.Generator, *,
+                  max_nodes: int = 64, max_parameters: int = 20000,
+                  max_elements: int = 8192) -> tuple[Graph, dict[str, torch.Tensor], str] | None:
+    """Universal Ribosome-in-DNA expression physics: instantiate genome-encoded `motif_body`
+    at `edge` with fresh per-growth weights and bit-exact `0.00e+00` forward identity!
+
+    Tries:
+      1. Direct `s + alpha * call(inst_body, s[, ctx])` with scalar `alpha = 0.0` (4 main nodes!)
+      2. If output width `W != D`, `s + W_out(call(inst_body, s[, ctx]))` with `W_out = 0, b_out = 0`!
+    """
+    shapes = trace_shapes(graph)
+    target_out = check(graph)
+    consumer, _ = edge
+    src = _source(graph.nodes, graph.outputs, edge)
+    sh = shapes[src]
+    if not sh:
+        return None
+    D = sh[-1]
+    position = len(graph.nodes) if consumer is None else consumer
+    arity = max(1, _body_arity(motif_body))
+
+    # Build fresh parameter-prefixed instance of `motif_body` so each growth gets its own plastic weights!
+    p_prefix = _fresh(graph, "dgm") + "_"
+    inst_nodes = []
+    for n in motif_body.nodes:
+        na = dict(n.attrs)
+        if n.op == "linear":
+            na["weight"] = p_prefix + str(na["weight"])
+            if na.get("bias"):
+                na["bias"] = p_prefix + str(na["bias"])
+        inst_nodes.append(Node(n.op, tuple(n.inputs), na))
+    inst_body = Body(inst_nodes, int(motif_body.output))
+    body_name = _fresh(graph, "dm_i", set(graph.bodies))
+    new_bodies = {**graph.bodies, body_name: inst_body}
+
+    # Candidate context bindings (uniformly shuffled — ZERO missing-input bias!).
+    if arity <= 1:
+        ctx_trials: list[tuple[str, int] | None] = [None]
+    else:
+        present_in = {n.attrs["index"] for n in graph.nodes[:position] if n.op == "input"}
+        missing_in = [idx for idx in range(len(graph.input_shapes)) if idx not in present_in]
+        pool: list[tuple[str, int]] = [("missing", idx) for idx in missing_in] + [
+            ("node", i) for i in range(position) if i != src and len(shapes[i]) >= 1
+        ]
+        if not pool:
+            return None
+        perm = torch.randperm(len(pool), generator=generator).tolist()
+        ctx_trials = [pool[k] for k in perm[:4]]
+
+    for ctx_item in ctx_trials:
+        for mode in ("scalar_gate", "zero_proj"):
+            new_params_spec = dict(graph.params)
+            zero_names: set[str] = set()
+            try:
+                if mode == "scalar_gate":
+                    a_name = _fresh(graph, "dg_a")
+                    new_params_spec[a_name] = Param((1,), std=0.0, mean=0.0)
+                    zero_names.add(a_name)
+
+                    def build_sg(s, base, ci=ctx_item, bn=body_name, an=a_name):
+                        out = []
+                        def emit(nd):
+                            out.append(nd); return base + len(out) - 1
+                        if ci is None:
+                            c_ins = (s,)
+                        elif ci[0] == "missing":
+                            oid = emit(Node("input", (), {"index": ci[1]}))
+                            c_ins = (s, oid)
+                        else:
+                            c_ins = (s, ci[1])
+                        cid = emit(Node("call", c_ins, {"body": bn}))
+                        aid = emit(Node("param", (), {"name": an}))
+                        mid = emit(Node("mul", (cid, aid)))
+                        emit(Node("add", (s, mid)))
+                        return out
+                    nodes, outputs = _insert(graph.nodes, graph.outputs, edge, build_sg)
+                else:
+                    wo_name = _fresh(graph, "dg_o")
+                    zero_names.update({wo_name + ".w", wo_name + ".b"})
+
+                    def build_zp(s, base, ci=ctx_item, bn=body_name, wo=wo_name, d=D):
+                        out = []
+                        def emit(nd):
+                            out.append(nd); return base + len(out) - 1
+                        if ci is None:
+                            c_ins = (s,)
+                        elif ci[0] == "missing":
+                            oid = emit(Node("input", (), {"index": ci[1]}))
+                            c_ins = (s, oid)
+                        else:
+                            c_ins = (s, ci[1])
+                        cid = emit(Node("call", c_ins, {"body": bn}))
+                        pid = emit(Node("linear", (cid,), {"weight": wo + ".w", "bias": wo + ".b", "width": d}))
+                        emit(Node("add", (s, pid)))
+                        return out
+                    nodes, outputs = _insert(graph.nodes, graph.outputs, edge, build_zp)
+
+                nodes, outputs = _prune(list(nodes), list(outputs))
+                cand = resolve(Graph(list(graph.input_shapes), nodes, outputs, new_params_spec,
+                                     new_bodies, inherit_scale=graph.inherit_scale,
+                                     rule=graph.rule, dev_rule=graph.dev_rule,
+                                     dev_motifs=dict(graph.dev_motifs),
+                                     op_weights=dict(graph.op_weights) if graph.op_weights else None))
+                sz = cand.complexity()
+                if (check(cand) != target_out or sz["nodes"] > max_nodes
+                        or sz["parameters"] > max_parameters
+                        or any(math.prod(s) > max_elements for s in trace_shapes(cand))):
+                    continue
+                new_p = _build_preserved_params(cand, params, zero_names, generator)
+                return cand, new_p, f"motif:{motif_key}"
+            except (ValueError, IndexError, RuntimeError, KeyError):
+                continue
+    return None
+
+
 def prune_unused_branch(graph: Graph, params: dict[str, torch.Tensor], *,
                         rms_threshold: float = 0.02) -> tuple[Graph, dict[str, torch.Tensor]] | None:
     """Function-preserving developmental pruning: remove one grown residual branch (`dg_*`)
@@ -786,12 +1114,15 @@ def develop_and_train(genome: Graph, stages: list[tuple[list[torch.Tensor], torc
                     cur_l = ema_loss if math.isfinite(ema_loss) else 2.0
                     d_loss = (cur_l - prev_ckpt_loss) if math.isfinite(prev_ckpt_loss) else 0.0
                     prev_ckpt_loss = cur_l
-                    trigger, edge_pick, op_kind, cons_logit = False, None, "atomic_linear", -4.0
+                    trigger, edge_pick, op_kind, op_logit_val, cons_logit = False, None, "atomic_linear", 0.0, -4.0
                     if force_dev_mode == "random":
                         if rng.random() < 0.5:
                             trigger = True
                             edge_pick = rng.choice(cand_edges)
-                            op_kind = rng.choice(ATOMIC_DEV_OPS)
+                            if cur_graph.dev_motifs:
+                                op_kind = rng.choice(sorted(cur_graph.dev_motifs.keys()))
+                            else:
+                                op_kind = rng.choice(ATOMIC_DEV_OPS)
                             cons_logit = -4.0
                     elif run_dev is not None:
                         telem = _compute_edge_telemetry(
@@ -813,23 +1144,42 @@ def develop_and_train(genome: Graph, stages: list[tuple[list[torch.Tensor], torc
                             if float(g_scores[best_i].item()) > 0.0:
                                 trigger = True
                                 edge_pick = cand_edges[best_i]
-                                op_kind = _choose_op_kind(float(o_logits[best_i].item()))
+                                op_logit_val = float(o_logits[best_i].item())
+                                if cur_graph.dev_motifs:
+                                    mkeys = sorted(cur_graph.dev_motifs.keys())
+                                    sig_p = 1.0 / (1.0 + math.exp(-max(-10.0, min(10.0, op_logit_val))))
+                                    op_kind = mkeys[min(len(mkeys) - 1, int(sig_p * len(mkeys)))]
+                                else:
+                                    op_kind = _choose_op_kind(op_logit_val)
                                 cons_logit = float(c_logits[best_i].item())
                     if trigger and edge_pick is not None:
                         old_names = set(params.keys())
-                        edge_act = None
-                        if op_kind == "atomic_proto_branch":
-                            from substrate.graph import _Env, _apply
-                            src_id = _source(cur_graph.nodes, cur_graph.outputs, edge_pick)
-                            with torch.no_grad():
-                                _env = _Env(params, cur_graph.bodies, gen, b_xs[0].dtype)
-                                _vs = []
-                                for _n in cur_graph.nodes[:src_id + 1]:
-                                    _vs.append(_apply(_n, [_vs[j] for j in _n.inputs], b_xs, _env))
-                                edge_act = _vs[src_id].detach()
-                        grown = grow_at_edge(cur_graph, params, edge_pick, op_kind, gen,
-                                             max_nodes=max_nodes, max_parameters=max_parameters,
-                                             edge_act=edge_act)
+                        if cur_graph.dev_motifs:
+                            # Ribosome-in-DNA: express genome-encoded `Graph.dev_motifs` blueprint!
+                            mkeys = sorted(cur_graph.dev_motifs.keys())
+                            try_keys = [op_kind] + [k for k in mkeys if k != op_kind]
+                            grown = None
+                            for mk in try_keys:
+                                if mk in cur_graph.dev_motifs:
+                                    grown = express_motif(cur_graph, params, edge_pick, mk,
+                                                          cur_graph.dev_motifs[mk], gen,
+                                                          max_nodes=max_nodes, max_parameters=max_parameters)
+                                    if grown is not None:
+                                        break
+                        else:
+                            edge_act = None
+                            if op_kind == "atomic_proto_branch":
+                                from substrate.graph import _Env, _apply
+                                src_id = _source(cur_graph.nodes, cur_graph.outputs, edge_pick)
+                                with torch.no_grad():
+                                    _env = _Env(params, cur_graph.bodies, gen, b_xs[0].dtype)
+                                    _vs = []
+                                    for _n in cur_graph.nodes[:src_id + 1]:
+                                        _vs.append(_apply(_n, [_vs[j] for j in _n.inputs], b_xs, _env))
+                                    edge_act = _vs[src_id].detach()
+                            grown = grow_at_edge(cur_graph, params, edge_pick, op_kind, gen,
+                                                 max_nodes=max_nodes, max_parameters=max_parameters,
+                                                 edge_act=edge_act)
                         if grown is not None:
                             new_g, new_p, used_kind = grown
                             keep_p = 1.0 / (1.0 + math.exp(max(-10.0, min(10.0, cons_logit))))
@@ -1364,20 +1714,30 @@ def _mutate_evodevo(rng: random.Random, graph: Graph, *, evolve_dev: bool, evolv
                     max_birth_nodes: int = 64,
                     forbid_grad: bool = False,
                     body_library: list[Body] | None = None) -> tuple[Graph, str] | None:
-    """Peer-subsystem self-adaptive mutation across (birth arch, Graph.rule, Graph.dev_rule).
+    """Peer-subsystem self-adaptive mutation across (birth arch, Graph.rule, Graph.dev_rule, Graph.dev_motifs).
 
-    When `evolve_dev=True`, all 3 genetic subsystems start at symmetric weight `1.0` inside
-    `Graph.op_weights` (`_sub_arch`, `_sub_rule`, `_sub_dev`, evolving log-normally per lineage)
-    so `Graph.dev_rule` is explored as a peer subsystem rather than starved by 18 arch ops.
+    All active genetic subsystems start at symmetric weight `1.0` inside `Graph.op_weights`
+    (`_sub_arch`, `_sub_rule`, `_sub_dev`, `_sub_motif`), self-adapting log-normally per lineage.
     """
     if evolve_dev and graph.dev_rule is not None:
         ow = dict(graph.op_weights) if graph.op_weights else {}
         w_arch = max(0.05, float(ow.get("_sub_arch", 1.0)))
         w_rule = max(0.05, float(ow.get("_sub_rule", 1.0))) if (evolve_rule and graph.rule is not None) else 0.0
         w_dev = max(0.05, float(ow.get("_sub_dev", 1.0)))
-        total_w = w_arch + w_rule + w_dev
+        w_motif = max(0.05, float(ow.get("_sub_motif", 1.0))) if graph.dev_motifs else 0.0
+        total_w = w_arch + w_rule + w_dev + w_motif
         pick = rng.random() * total_w
-        if pick < w_dev:
+        if pick < w_motif and graph.dev_motifs:
+            m_res = mutate_dev_motif(rng, graph)
+            if m_res is not None:
+                new_ow = dict(ow)
+                new_ow["_sub_motif"] = min(10.0, max(0.05, w_motif * math.exp(rng.gauss(0.0, 0.2))))
+                child = Graph(list(graph.input_shapes), list(graph.nodes), list(graph.outputs),
+                              dict(graph.params), dict(graph.bodies),
+                              inherit_scale=0.0, rule=graph.rule, dev_rule=graph.dev_rule,
+                              dev_motifs=m_res[0], op_weights=new_ow)
+                return child, m_res[1]
+        elif pick < w_motif + w_dev:
             res = mutate_dev_rule(rng, graph.dev_rule)
             if res is not None:
                 new_ow = dict(ow)
@@ -1385,9 +1745,9 @@ def _mutate_evodevo(rng: random.Random, graph: Graph, *, evolve_dev: bool, evolv
                 child = Graph(list(graph.input_shapes), list(graph.nodes), list(graph.outputs),
                               dict(graph.params), dict(graph.bodies),
                               inherit_scale=0.0, rule=graph.rule, dev_rule=res[0],
-                              op_weights=new_ow)
+                              dev_motifs=dict(graph.dev_motifs), op_weights=new_ow)
                 return child, "mutate_dev_rule"
-        elif pick < w_dev + w_rule and graph.rule is not None:
+        elif pick < w_motif + w_dev + w_rule and graph.rule is not None:
             from substrate.mutation import mutate_rule as _mutate_rule
             r_res = _mutate_rule(rng, graph.rule, forbid_grad=forbid_grad)
             if r_res is not None:
@@ -1396,7 +1756,7 @@ def _mutate_evodevo(rng: random.Random, graph: Graph, *, evolve_dev: bool, evolv
                 child = Graph(list(graph.input_shapes), list(graph.nodes), list(graph.outputs),
                               dict(graph.params), dict(graph.bodies),
                               inherit_scale=0.0, rule=r_res[0], dev_rule=graph.dev_rule,
-                              op_weights=new_ow)
+                              dev_motifs=dict(graph.dev_motifs), op_weights=new_ow)
                 return child, "mutate_rule"
         # Fall through to architecture mutation and self-adapt `_sub_arch`.
         res = mutate(rng, graph, max_nodes=max_birth_nodes, evolve_inheritance=False,
@@ -1409,10 +1769,12 @@ def _mutate_evodevo(rng: random.Random, graph: Graph, *, evolve_dev: bool, evolv
         new_ow["_sub_arch"] = min(10.0, max(0.05, w_arch * math.exp(rng.gauss(0.0, 0.2))))
         new_ow["_sub_rule"] = w_rule if w_rule > 0 else 1.0
         new_ow["_sub_dev"] = w_dev
+        if w_motif > 0:
+            new_ow["_sub_motif"] = w_motif
         child = Graph(list(child.input_shapes), list(child.nodes), list(child.outputs),
                       dict(child.params), dict(child.bodies),
                       inherit_scale=0.0, rule=child.rule, dev_rule=graph.dev_rule,
-                      op_weights=new_ow)
+                      dev_motifs=dict(graph.dev_motifs), op_weights=new_ow)
         return child, op_name
     if forbid_grad and evolve_rule and graph.rule is not None and rng.random() < 0.20:
         from substrate.mutation import mutate_rule as _mutate_rule
@@ -1421,6 +1783,7 @@ def _mutate_evodevo(rng: random.Random, graph: Graph, *, evolve_dev: bool, evolv
             child = Graph(list(graph.input_shapes), list(graph.nodes), list(graph.outputs),
                           dict(graph.params), dict(graph.bodies),
                           inherit_scale=0.0, rule=r_res[0], dev_rule=graph.dev_rule,
+                          dev_motifs=dict(graph.dev_motifs),
                           op_weights=dict(graph.op_weights) if graph.op_weights else None)
             return child, "mutate_rule"
     res = mutate(rng, graph, max_nodes=max_birth_nodes, evolve_inheritance=False,
@@ -1429,11 +1792,11 @@ def _mutate_evodevo(rng: random.Random, graph: Graph, *, evolve_dev: bool, evolv
     if res is None:
         return None
     child, op_name = res
-    if graph.dev_rule is not None:
+    if graph.dev_rule is not None or graph.dev_motifs:
         child = Graph(list(child.input_shapes), list(child.nodes), list(child.outputs),
                       dict(child.params), dict(child.bodies),
                       inherit_scale=0.0, rule=child.rule, dev_rule=graph.dev_rule,
-                      op_weights=child.op_weights)
+                      dev_motifs=dict(graph.dev_motifs), op_weights=child.op_weights)
     return child, op_name
 
 
@@ -1451,9 +1814,21 @@ def _crossover_evodevo(rng: random.Random, a: Graph, b: Graph, pkeys: list[str],
             dev_r = cx_d if cx_d is not None else rng.choice((a.dev_rule, b.dev_rule))
         else:
             dev_r = rng.choice((a.dev_rule, b.dev_rule))
+    motifs = dict(a.dev_motifs)
+    if a.dev_motifs and b.dev_motifs:
+        all_k = sorted(set(a.dev_motifs) | set(b.dev_motifs))
+        motifs = {}
+        for k in all_k[:4]:
+            if k in a.dev_motifs and k in b.dev_motifs:
+                motifs[k] = rng.choice((a.dev_motifs[k], b.dev_motifs[k]))
+            elif k in a.dev_motifs:
+                motifs[k] = a.dev_motifs[k]
+            else:
+                motifs[k] = b.dev_motifs[k]
     child = Graph(list(child.input_shapes), list(child.nodes), list(child.outputs),
                   dict(child.params), dict(child.bodies),
-                  inherit_scale=0.0, rule=child.rule, dev_rule=dev_r, op_weights=child.op_weights)
+                  inherit_scale=0.0, rule=child.rule, dev_rule=dev_r,
+                  dev_motifs=motifs, op_weights=child.op_weights)
     return child, op_name
 
 
@@ -1512,7 +1887,7 @@ def confirm_evodevo(genome_enc: dict, data_seed: int, *, task: str, steps: int =
 
     adam_g = Graph(list(genome.input_shapes), list(genome.nodes), list(genome.outputs),
                    dict(genome.params), dict(genome.bodies), inherit_scale=0.0,
-                   rule=None, dev_rule=genome.dev_rule)
+                   rule=None, dev_rule=genome.dev_rule, dev_motifs=dict(genome.dev_motifs))
     return {
         "winner": measure(genome, "rule"),
         "no_dev": measure(genome, "none"),
@@ -1541,13 +1916,19 @@ def search_evodevo(seed: int, *, task: str = "continual_grounded_rel",
                    max_birth_nodes: int = 64,
                    start_rule: str = "adam",
                    forbid_grad: bool = False,
-                   discrete_reward: bool = False) -> dict:
-    """100% debt-free pure-atomic Evo-Devo archive search (`evolve_dev=False` gives exact static A/B)."""
+                   discrete_reward: bool = False,
+                   use_ribosome: bool = False) -> dict:
+    """100% debt-free pure-atomic Evo-Devo archive search (`evolve_dev=False` gives exact static A/B).
+
+    When `use_ribosome=True`, replaces hard-coded developmental growth templates with genome-encoded
+    `Graph.dev_motifs` co-evolving alongside birth topology, `Graph.rule`, and `Graph.dev_rule`.
+    """
     rng = random.Random(seed)
     data = _get_data(task, seed, examples)
     init_g = start(data["input_shapes"], data["n_out"])
     init_g.rule = _init_evodevo_rule(start_rule)
     init_g.dev_rule = start_dev_rule() if evolve_dev else None
+    init_g.dev_motifs = start_dev_motifs() if (evolve_dev and use_ribosome) else {}
     pkeys = policy_names(allow_compound=False, evolve_rule=True)
     init_g.op_weights = default_op_weights(pkeys)
 
@@ -1579,7 +1960,9 @@ def search_evodevo(seed: int, *, task: str = "continual_grounded_rel",
 
     def evodevo_sig(idx: int) -> tuple:
         g = graphs[idx]
-        return (_topo_sig(g), _topo_sig(g.dev_rule) if g.dev_rule is not None else None)
+        m_sig = (tuple((k, tuple(n.op for n in b.nodes)) for k, b in sorted(g.dev_motifs.items()))
+                 if g.dev_motifs else None)
+        return (_topo_sig(g), _topo_sig(g.dev_rule) if g.dev_rule is not None else None, m_sig)
 
     def select_distinct(pool_ids, fn, limit: int) -> list[int]:
         picked: list[int] = []
@@ -1820,6 +2203,7 @@ def main():
     parser.add_argument("--start-rule", choices=("adam", "sgd", "spsa", "hebbian"), default="adam")
     parser.add_argument("--forbid-grad", action="store_true", help="restrict Graph.rule to 0-backward() gradient-free plasticity")
     parser.add_argument("--discrete-reward", action="store_true", help="train strictly on non-differentiable hard-argmax 0/1 error")
+    parser.add_argument("--ribosome", action="store_true", help="use Ribosome-in-DNA genome-encoded Graph.dev_motifs instead of fixed Python templates")
     parser.add_argument("--no-static-ab", action="store_true", help="skip the static evolve_dev=False arm")
     parser.add_argument("--no-control", action="store_true", help="skip the random-walk control arm")
     parser.add_argument("--output", type=Path, default=None)
@@ -1863,11 +2247,13 @@ def main():
                                  screen_steps=args.screen_steps, examples=args.examples,
                                  workers=args.workers, max_birth_nodes=args.max_birth_nodes,
                                  start_rule=args.start_rule, forbid_grad=args.forbid_grad,
-                                 discrete_reward=args.discrete_reward)
+                                 discrete_reward=args.discrete_reward,
+                                 use_ribosome=args.ribosome)
             run["max_birth_nodes"] = args.max_birth_nodes
             run["start_rule"] = args.start_rule
             run["forbid_grad"] = args.forbid_grad
             run["discrete_reward"] = args.discrete_reward
+            run["use_ribosome"] = args.ribosome
             run["confirmation"] = confirm_evodevo(run["winner_genome"], seed, task=args.task,
                                                   steps=args.steps, examples=args.examples, trainings=5,
                                                   discrete_reward=args.discrete_reward)

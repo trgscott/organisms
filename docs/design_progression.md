@@ -734,6 +734,31 @@ verified bit-exact (`0.00e+00` compiled vs. reference) and passing numerical
   principle in [design.md](design.md) (keeping 29-op base physics fixed outside
   DNA while moving evolvable developmental motif `Body`s inside DNA next).
 
+### Stage 28 — Ribosome-in-DNA Evo-Devo (`Graph.dev_motifs`, `m7-ribosome-*.json`)
+
+Moved the developmental building blocks out of hard-coded Python templates and
+directly into the genome via backward-compatible `Graph.dev_motifs: dict[str,
+Body]` in [graph.py](../substrate/graph.py) and 4-subsystem co-evolution
+(`arch`, `rule`, `dev_rule`, `dev_motifs` — including gene duplication and
+harvesting evolved `Body` modules into developmental DNA) in
+[evodevo.py](../substrate/evodevo.py), with Python enforcing only the universal
+physics of bit-exact `0.00e+00` residual expression (`s + alpha * call(motif)`):
+
+- **New all-time continual-learning record (`m7-ribosome-verb-shift.json`, 3/3 active):**
+  Ribosome-in-DNA Evo-Devo averaged **`46.6%`** vs `20.1%` `no_dev` (`+26.5 pp`),
+  `26.3%` `random_growth` (`+20.3 pp`), `21.5%` Static (`+25.1 pp`), `24.4%`
+  Control (`+22.2 pp`), and `36.5%` 40k Continual Transformer. **Seed 1232**
+  shattered our continual record at **`89.3%`** (`S1 = 78.6%`, **`S2 = 100.0%`**,
+  `swap_verb = 0.0%`, `world_only = 14.3%`): born **literally deaf** in just
+  **7 nodes and 11 parameters** (`no_dev = 16.3%` → **`+73.0 pp` causal!**), it
+  mutated its own developmental gene `dm1` into a 3-node pure-ReLU cross-modal
+  receptive field (`relu(reduce(input(1), mean))`) and stamped it out 6 times
+  (`11 → 791` params, 50× smaller and `+52.8 pp` higher than the 40k Transformer!).
+- **3-stage continual balance (`m7-ribosome-3stage.json`):** Beat Static
+  (`27.1%` vs `26.5%`), Control (`20.6%`), and 40k Continual Transformer
+  (`22.9%`), preserving Stage 2 (`23.3%` vs `7.2%` Static / `0.9%` 40k TF).
+
+
 
 
 

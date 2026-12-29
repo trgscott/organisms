@@ -1469,6 +1469,62 @@ class SubstrateTests(unittest.TestCase):
         self.assertIn("loops", conf)
         self.assertIn("without_loop", conf)
 
+    def test_ribosome_in_dna_dev_motifs_expression_mutation_and_search(self):
+        from substrate.evodevo import (
+            _candidate_growth_edges, confirm_evodevo, continual_verb_shift_task,
+            develop_and_train, express_motif, mutate_dev_motif, plateau_dev_rule,
+            prune_unused_branch, search_evodevo, start_dev_motifs,
+        )
+
+        # 1. dev_motifs round-trip serialization, bit-exact 0.00e+00 expression & pruning.
+        g0 = start([(4, 12), (6, 10)], 6)
+        g0.dev_rule = plateau_dev_rule()
+        g0.dev_motifs = start_dev_motifs()
+        self.assertEqual(encode(decode(encode(g0))), encode(g0))
+        gen = torch.Generator().manual_seed(0)
+        p0 = init_params(g0, gen)
+        xs = [torch.randn(4, 4, 12, generator=gen), torch.randn(4, 6, 10, generator=gen)]
+        with torch.no_grad():
+            y0 = forward(g0, p0, xs, gen)[0]
+        edges = _candidate_growth_edges(g0, trace_shapes(g0))
+        for mk, mb in g0.dev_motifs.items():
+            res = express_motif(g0, p0, edges[0], mk, mb, torch.Generator().manual_seed(1))
+            self.assertIsNotNone(res)
+            g1, p1, lbl = res
+            self.assertEqual(lbl, f"motif:{mk}")
+            with torch.no_grad():
+                y1 = forward(g1, p1, xs, gen)[0]
+            torch.testing.assert_close(y1, y0, atol=1e-5, rtol=1e-5)
+            pr = prune_unused_branch(g1, p1)
+            self.assertIsNotNone(pr)
+            self.assertEqual(pr[0].complexity()["nodes"], g0.complexity()["nodes"])
+
+        # 2. Mutating dev_motifs produces valid expressible blueprints & search_evodevo(use_ribosome=True) runs cleanly.
+        rng = random.Random(9)
+        cur = g0
+        for _ in range(8):
+            mr = mutate_dev_motif(rng, cur)
+            self.assertIsNotNone(mr)
+            cur = Graph(list(cur.input_shapes), list(cur.nodes), list(cur.outputs),
+                        dict(cur.params), dict(cur.bodies), dev_rule=cur.dev_rule, dev_motifs=mr[0])
+            self.assertEqual(check(cur), [(6,)])
+        d_vs = continual_verb_shift_task(0, train_examples=32, eval_examples=16)
+        adult, _, glog, _ = develop_and_train(g0, [(*d_vs["train_s1"], 12), (*d_vs["train_s2"], 12)],
+                                              seed=0, dev_interval=6, force_dev_mode="rule")
+        self.assertGreater(len(glog), 0)
+        self.assertTrue(all(e["op"].startswith("motif:") for e in glog))
+        self.assertGreater(adult.complexity()["nodes"], g0.complexity()["nodes"])
+
+        r_run = search_evodevo(0, task="continual_verb_shift", evolve_dev=True, selection=True,
+                               candidates=24, steps=12, screen_steps=6, examples=32, workers=1,
+                               batch=6, verify_trainings=1, finalists=2, max_birth_nodes=16,
+                               use_ribosome=True)
+        wg = decode(r_run["winner_genome"])
+        self.assertTrue(bool(wg.dev_motifs))
+        r_conf = confirm_evodevo(r_run["winner_genome"], 0, task="continual_verb_shift",
+                                 steps=12, examples=32, trainings=2, dev_interval=6)
+        self.assertIn("winner", r_conf)
+
 
 if __name__ == "__main__":
     unittest.main()

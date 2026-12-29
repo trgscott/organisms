@@ -143,7 +143,11 @@ Active development lives in [substrate/](substrate/):
   variable-depth pointer chasing (`multihop`, train `k=1..3` → unseen OOD depth
   `k=4`), pure-atomic evolution hit **`79.6%`** vs `51.7%` control (`+27.9 pp`,
   `3/3` used `loop`, peak **`95.9%`** in `130p` with a `+35.3 pp` co-evolved
-  Fast-Forgetting-Variance Adam rule).
+  Fast-Forgetting-Variance Adam rule). Moving developmental building blocks into
+  DNA via **Ribosome-in-DNA (`Graph.dev_motifs`)** set a new continual-learning
+  record of **`89.3%`** (`S1 78.6% / S2 100.0%`, `11p → 791p` born-deaf seed,
+  **`+73.0 pp > no_dev`**, `+52.8 pp > 40k Transformer`) with zero hard-coded
+  Python growth templates.
 
 Explore the full documentation:
 

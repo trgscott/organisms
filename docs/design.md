@@ -164,13 +164,14 @@ and the **developmental ribosome**:
   mutating the lowest-level interpreter causes infinite regress and near-100%
   lethal pleiotropy (just as biology's core genetic code and chemical physics
   stay frozen).
-- **Move the developmental ribosome inside DNA:** Today `grow_at_edge` in
-  [evodevo.py](../substrate/evodevo.py) still hard-codes 8 Python templates.
-  The clean next evolutionary step is letting the genome carry its own
-  evolvable **developmental motif `Body`s** (seeded with a viable minimal
-  "maternal" motif at generation 0), so `Graph.dev_rule` chooses *when*,
-  *where*, and *which* genome-encoded `Body` to stamp out while Python enforces
-  only the physics of bit-exact zero-init insertion (`s + a * call(motif, s)`).
+- **Move the developmental ribosome inside DNA (`Graph.dev_motifs`, implemented in M7):**
+  Rather than hard-coding growth templates in Python, `--ribosome` moves
+  developmental motif blueprints directly into `Graph.dev_motifs` (seeded with
+  2 minimal maternal motifs `dm0`, `dm1` at generation 0), co-evolving across
+  4 peer subsystems (`arch`, `rule`, `dev_rule`, `dev_motifs` — including gene
+  duplication and harvesting evolved `Body` modules into developmental DNA)
+  while Python enforces only the universal physics of bit-exact `0.00e+00`
+  zero-init residual expression (`s + alpha * call(motif, s[, ctx])`).
 - **Longer-term generative encodings (Milestone 7+):** Iterated `loop` bodies
   open a direct path to **Neural Cellular Automata / GRN** cell-division
   programs and coordinate-based **Hypernetworks** that unfold compact evolved

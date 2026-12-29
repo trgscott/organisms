@@ -1106,6 +1106,30 @@ snapshot**):
      - **Seed 1211 (`valid = 100.0%`, OOD `k = 4` `held_out = 94.0%` [`min 91.5%`], `592` params):** Combined masked transitive-closure propagation with a PonderNet adaptive-halting `loop` inside `call m0`.
   2. **Honest `natural_dialogue` w/ `loop` check (`500k` steps, half of Section 16's budget):** All 3 selection winners adopted `loop` and stayed cleanly below the 64-node ceiling (`40–45` nodes vs `58–60` previously; Seed 1221 evolved `D = 29` persistent state and hit `34.2%` / `35.4%` repair, beating 54k `MultiTurnViTVLM` `33.5%` at half the budget), yet at `500k` steps `loop` was not causally superior to non-looped DAGs (`29.0%` vs `29.5%` control, Seed 1221 `without_loop = 35.7%`) — confirming that iterative `loop` shines specifically where multi-hop depth extrapolation is demanded (`+27.9 pp` on `multihop`).
 
+---
+
+## 18. Ribosome-in-DNA Evo-Devo (`Graph.dev_motifs`, `m7-ribosome-*.json`)
+
+**Pre-declared before running (code frozen, zero hard-coded Python growth templates):**
+- **Genome-encoded developmental ribosome ([graph.py](../substrate/graph.py), [evodevo.py](../substrate/evodevo.py)):**
+  Added backward-compatible `Graph.dev_motifs: dict[str, Body]` seeded with 2
+  minimal 29-primitive maternal motifs (`dm0`: `linear(8) -> tanh`; `dm1`:
+  `s * linear(reduce(ctx, mean), 1)`). All 4 genetic subsystems (`arch`, `rule`,
+  `dev_rule`, `dev_motifs` — including gene duplication and harvesting evolved
+  `Body` modules into developmental DNA) co-evolve symmetrically while Python
+  enforces only the universal physics of bit-exact `0.00e+00` residual
+  expression (`s + alpha * call(motif, s[, ctx])` or zero-init output projection).
+
+| Task (`3` fresh paired seeds, `max_birth = 16`, `1M`/arm) | **Ribosome Evo-Devo (`dev=T, sel=T`)** | `no_dev` | `rand_grow` | Static (`dev=F, sel=T`) | Control (`dev=T, sel=F`) | 40k Continual TF | Active Seeds |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| **`continual_verb_shift`** (`m7-ribosome-verb-shift.json`, `1230..1232`) | **`46.6%`** *(25.3, 25.1, **89.3%**!)* | `20.1%` (**`+26.5 pp`**) | `26.3%` (**`+20.3 pp`**) | `21.5%` (**`+25.1 pp`**) | `24.4%` (**`+22.2 pp`**) | `36.5%` (**`+10.1 pp`**) | **`3/3` active!** |
+| **`continual_3stage_shift`** (`m7-ribosome-3stage.json`, `1240..1242`) | **`27.1%`** *(`S1 35.1%, S2 23.3%, S3 22.8%`)* | `23.3%` (`+3.8 pp`) | `18.7%` (`+8.4 pp`) | `26.5%` *(`S2 7.2%`!)* | `20.6%` (`+6.5 pp`) | `22.9%` *(`S2 0.9%`!)* | `1/3` active (Seed 1240 `+11.2 pp > no_dev`) |
+
+- **New all-time continual-learning record — Seed 1232 (`89.3%`, `S1 = 78.6%`, `S2 = 100.0%`, `swap_verb = 0.0%`, `world_only = 14.3%`):**
+  - **Extreme genomic compression via Ribosome-in-DNA:** Born **literally deaf** in just **7 nodes and 11 parameters** (reading only `input(1)` scene, `no_dev = 16.3%` chance!), Seed 1232 mutated its own developmental gene `dm1` down to a crisp **3-node pure-ReLU cross-modal receptive field** (`relu(reduce(input(1), mean, axis=0))`, 0 internal params), then stamped out that exact evolved gene 6 times (`7 → 44` nodes, `11 → 791` params — **50× smaller** and **`+52.8 pp` higher** than the 40k Continual Transformer `36.5%`!), beating `no_dev` by **`+73.0 pp`**, `random_growth` (`38.3%`) by **`+51.0 pp`**, Static (`12.6%`) by **`+76.7 pp`**, and Control (`27.1%`) by **`+62.2 pp`**! *(Its `+13.7 pp` edge over `with_default_adam` [`75.6%`] came cleanly from global-step bias-correction warmup on newly expressed branches inside `Graph.rule` vs. `t=1` variance spikes in per-param Adam.)*
+- **3-stage continual balance (`m7-ribosome-3stage.json`):** Ribosome Evo-Devo beat Static (`27.1%` vs `26.5%`), Control (`20.6%`), and the 40k Continual Transformer (`22.9%`), preserving Stage 2 (`23.3%` vs `7.2%` Static and `0.9%` 40k Transformer) with Seed 1240 gaining `+11.2 pp` over `no_dev` (`26.7%` vs `15.5%`).
+
+
 
 
 

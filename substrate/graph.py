@@ -93,6 +93,7 @@ class Graph:
     inherit_scale: float = 0.0
     rule: Graph | None = None
     dev_rule: Graph | None = None
+    dev_motifs: dict[str, Body] = field(default_factory=dict)
     op_weights: dict[str, float] | None = None
 
     def complexity(self) -> dict:
@@ -103,6 +104,9 @@ class Graph:
             info["rule_states"] = len(self.rule.outputs) - 1
         if self.dev_rule is not None:
             info["dev_rule_nodes"] = self.dev_rule.complexity()["nodes"]
+        if self.dev_motifs:
+            info["dev_motifs"] = len(self.dev_motifs)
+            info["dev_motif_nodes"] = sum(len(b.nodes) for b in self.dev_motifs.values())
         return info
 
 
@@ -689,6 +693,34 @@ def check_dev_rule(dev_rule: Graph) -> None:
         raise ValueError(f"developmental rule must return 2 or {DEV_RULE_OUTPUTS} scalar (1,) outputs")
 
 
+def _check_dev_motif(body: Body) -> None:
+    """Validate a latent genome-encoded developmental motif `Body` (Ribosome-in-DNA blueprint).
+
+    Symbolic `linear` parameter names are instantiated fresh on expression during a lifetime
+    (so they do not sit in `graph.params` at birth).
+    """
+    if not body.nodes or type(body.output) is not int or not 0 <= body.output < len(body.nodes):
+        raise ValueError("dev_motif output out of range")
+    for position, node in enumerate(body.nodes):
+        if node.op not in ARITY or node.op in ("scan", "call", "loop", "param"):
+            raise ValueError(f"unsupported dev_motif op {node.op!r}")
+        if ARITY[node.op] is None:
+            if not node.inputs:
+                raise ValueError(f"{node.op} needs at least one input")
+        elif len(node.inputs) not in ARITY[node.op]:
+            raise ValueError(f"{node.op} has the wrong number of inputs")
+        if any(type(i) is not int or not 0 <= i < position for i in node.inputs):
+            raise ValueError("dev_motif nodes may only read earlier nodes")
+        if node.op == "input":
+            idx = node.attrs.get("index")
+            if type(idx) is not int or not 0 <= idx <= 1:
+                raise ValueError("dev_motif input index must be 0 or 1")
+        if node.op == "linear":
+            w = node.attrs.get("width")
+            if not node.attrs.get("weight") or type(w) is not int or w < 1:
+                raise ValueError("dev_motif linear needs weight name and positive width")
+
+
 def check(graph: Graph) -> list[tuple[int, ...]]:
     """Validate structure and shapes by tracing zeros; return output shapes without batch."""
     if not (isinstance(graph.inherit_scale, (int, float)) and not isinstance(graph.inherit_scale, bool)
@@ -704,6 +736,8 @@ def check(graph: Graph) -> list[tuple[int, ...]]:
         check_rule(graph.rule)
     if graph.dev_rule is not None:
         check_dev_rule(graph.dev_rule)
+    for motif in graph.dev_motifs.values():
+        _check_dev_motif(motif)
     _check_nodes(graph.nodes, len(graph.input_shapes), graph)
     for body in graph.bodies.values():
         _check_nodes(body.nodes, None, graph)
@@ -807,6 +841,7 @@ def resolve(graph: Graph) -> Graph:
                    inherit_scale=float(graph.inherit_scale),
                    rule=resolve(graph.rule) if graph.rule is not None else None,
                    dev_rule=resolve(graph.dev_rule) if graph.dev_rule is not None else None,
+                   dev_motifs=dict(graph.dev_motifs),
                    op_weights=dict(graph.op_weights) if graph.op_weights is not None else None)
     check(result)
     return result
@@ -826,6 +861,8 @@ def encode(graph: Graph) -> dict:
         out["rule"] = encode(graph.rule)
     if graph.dev_rule is not None:
         out["dev_rule"] = encode(graph.dev_rule)
+    if graph.dev_motifs:
+        out["dev_motifs"] = {k: [nodes(b.nodes), b.output] for k, b in sorted(graph.dev_motifs.items())}
     if graph.op_weights is not None:
         out["op_weights"] = {k: round(float(v), 6) for k, v in sorted(graph.op_weights.items())}
     return out
@@ -839,6 +876,9 @@ def decode(value: dict) -> Graph:
             return [Node(op, tuple(inputs), dict(attrs)) for op, inputs, attrs in items]
         rule = decode(value["rule"]) if value.get("rule") is not None else None
         dev_rule = decode(value["dev_rule"]) if value.get("dev_rule") is not None else None
+        raw_m = value.get("dev_motifs")
+        dev_motifs = ({k: Body(nodes(items), output) for k, (items, output) in raw_m.items()}
+                      if raw_m else {})
         raw_w = value.get("op_weights")
         op_weights = {str(k): float(v) for k, v in raw_w.items()} if raw_w is not None else None
         graph = Graph([tuple(s) for s in value["input_shapes"]], nodes(value["nodes"]),
@@ -846,7 +886,7 @@ def decode(value: dict) -> Graph:
                       {k: Param(tuple(shape), std, mean) for k, (shape, std, mean) in value["params"].items()},
                       {k: Body(nodes(items), output) for k, (items, output) in value["bodies"].items()},
                       inherit_scale=float(value.get("inherit_scale", 0.0)),
-                      rule=rule, dev_rule=dev_rule, op_weights=op_weights)
+                      rule=rule, dev_rule=dev_rule, dev_motifs=dev_motifs, op_weights=op_weights)
     except (KeyError, TypeError, ValueError) as error:
         raise ValueError(f"malformed tensor-graph genome: {error}") from error
     check(graph)
