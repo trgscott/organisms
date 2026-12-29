@@ -1071,6 +1071,43 @@ snapshot**):
   2. **Standout architecture — Seed 1201 (`47.9%` [`min 47.0%`], `repair = 44.5%`, `3,665` params — 14.8× smaller than `MultiTurnViTVLM`):** Spontaneously invented a **28×28 character co-occurrence Gram matrix** projected through an exact **rank-2 `(x, y)` coordinate bottleneck** (`linear(13 -> 2)` → `16`-cell 2D spatial direction map) summed with a `sin`-filtered raw-RGB occupancy & cursor-highlight detector (`no_feedback` drops `-24.3 pp`). Seed 1202 (`41.3%`, `min 40.2%`, `repair = 34.1%`) showed massive character-order dependence (**`shuf_c = 12.2%`, `-29.1 pp`!**) and `-24.7 pp` no-feedback drop.
   3. **Honest Milestone 7 frontier (`zero_state = 41.1%` vs `41.0%`):** Both `MultiTurnViTVLM` (`0_st = 34.0%`) and all 3 selection winners solved 2D interactive repair **purely reactively** from Turn-2's physical cursor highlight + raw-char direction without yet fusing Turn-1's color/shape memory through `state_1` (`D = 1..2`), capping pure-reactive repair near ~48% and leaving persistent raw-RGB cross-turn belief memory (`50% → 85%+`) as the clear next Milestone 7 target.
 
+---
+
+## 17. Adaptive-Halting / Looped Computation (`loop` — 29th Generic Primitive, `m7-loop-*.json`)
+
+**Pre-declared before running (code frozen, zero edits between arms):**
+- **29th primitive ([graph.py](../substrate/graph.py), [mutation.py](../substrate/mutation.py)):**
+  `loop(state[, context], body=b, steps=T[, halt=h])` (`1 <= T <= 8`) lifts the
+  acyclic fixed-depth DAG ceiling with weight-tied iteration and optional
+  differentiable **PonderNet geometric adaptive halting** (`0.00e+00`
+  compiled-vs-reference match, passes numerical `gradcheck`, `without_loop`
+  causal depth ablation sets `steps = 1`).
+- **Paired confirmations:**
+  1. **`multihop` (`runs/m7-loop-multihop.json`, seeds `1210..1212`, `1.2M` steps/arm, `steps = 600`):**
+     Variable-depth pointer chasing on `N = 10` nodes (`train`/`valid`: `k ∈ {1, 2, 3}`,
+     strictly unseen OOD depth **`held_out`: `k = 4`**; `without_loop` witness = `0.0%`,
+     fixed & PonderNet `loop` witnesses = `100.0%`, `control_zero_query` ceiling = `50%`).
+  2. **`natural_dialogue` w/ `loop` (`runs/m7-loop-natural-dialogue.json`, seeds `1220..1222`, `500k` steps/arm, `--ecological-fitness`):**
+     Tests whether weight-tied `loop` relieves the 64-node ceiling hit in Section 16 (`41.0%` mean at `1M` steps).
+
+### 17.1 Results (`m7-loop-multihop.json` & `m7-loop-natural-dialogue.json`)
+
+| Task / Arm (`3` fresh paired seeds) | Params | `valid` | **`held_out`** *(per seed)* | Controls / Ablations | `loop` Usage |
+| --- | ---: | ---: | ---: | --- | --- |
+| `multihop` Witnesses (`fixed` / `ponder_halt`) | `3` / `6` | `100.0%` | **`100.0%`** *(OOD `k = 4`)* | `without_loop = 0.0%`, `zero_q = 47.2%`, `zero_A = 0.0%` | Expressiveness witness |
+| **`multihop` Pure-Atomic Sel (`1210..1212`, `1.2M`)** | `98–592` | **`96.9%`** | **`79.6%`** *(**95.9, 94.0**, 48.8%)* | `zero_q = 49.9%`, `zero_A = 9.5%`, Seed 1212 `wo_loop = -9.8 pp` | **`3/3` used `loop`** (`2/3` w/ PonderNet `halt`!) |
+| `multihop` Control (`selection=False`, `1.2M`) | `13–116` | `62.0%` | `51.7%` *(54.3, 52.4, 48.3%)* | — | `1/3` |
+| `natural_dialogue` w/ `loop` Sel (`1220..1222`, `500k`) | `1.8k–4.1k` | `32.5%` | `29.0%` *(27.9, **34.2**, 25.0%)* | `repair = 27.1%`, `0_st = 28.8%`, `no_fb = 14.5%`, `shuf_c = 16.9%` | **`3/3` used `loop`** (`40–45` nodes vs `58–60` pre-`loop`!) |
+| `natural_dialogue` w/ `loop` Control (`500k`) | `1.0k–1.6k` | `30.8%` | `29.5%` *(26.7, 31.3, 30.6%)* | `repair = 27.0%`, `valid_loss = 0.7118` vs Sel `0.6858` | — |
+
+- **Key takeaways:**
+  1. **Variable-depth OOD depth-4 extrapolation breakthrough (`multihop`, `+27.9 pp` over control, `3/3` wins):**
+     - **Seed 1210 (`valid = 100.0%`, OOD `k = 4` `held_out = 95.9%`, `130` params):** Combined **two PonderNet adaptive-halting `loop` nodes** (`steps = 2, halt = lh0/x0_lh0`) with Neumann-series graph-power propagation AND a **co-evolved Fast-Forgetting-Variance Adam rule (`v' = 0.8991·v + 0.001·g²` via encapsulated `call m0(x) = 0.9·x`)** that beat default PyTorch Adam by **`+35.3 pp`** (`95.9%` vs `60.6%`)!
+     - **Seed 1211 (`valid = 100.0%`, OOD `k = 4` `held_out = 94.0%` [`min 91.5%`], `592` params):** Combined masked transitive-closure propagation with a PonderNet adaptive-halting `loop` inside `call m0`.
+  2. **Honest `natural_dialogue` w/ `loop` check (`500k` steps, half of Section 16's budget):** All 3 selection winners adopted `loop` and stayed cleanly below the 64-node ceiling (`40–45` nodes vs `58–60` previously; Seed 1221 evolved `D = 29` persistent state and hit `34.2%` / `35.4%` repair, beating 54k `MultiTurnViTVLM` `33.5%` at half the budget), yet at `500k` steps `loop` was not causally superior to non-looped DAGs (`29.0%` vs `29.5%` control, Seed 1221 `without_loop = 35.7%`) — confirming that iterative `loop` shines specifically where multi-hop depth extrapolation is demanded (`+27.9 pp` on `multihop`).
+
+
+
 
 
 

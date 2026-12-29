@@ -1423,6 +1423,52 @@ class SubstrateTests(unittest.TestCase):
         opt_zm.step()
         self.assertEqual(opt_zm.step_count, 1)
 
+    def test_loop_adaptive_halting_gradcheck_witness_and_search(self):
+        from substrate.mutation import loop_wrap
+        from substrate.search import confirm, without_loop
+        from substrate.tasks import multihop_task
+        from substrate.witnesses import looped_pointer_chasing
+
+        # 1. Fixed-T and PonderNet adaptive-halting loops: round-trip, compiled==ref, and exact gradcheck.
+        for adapt in (False, True):
+            g = looped_pointer_chasing(n_nodes=6, steps=3, adaptive_halt=adapt)
+            self.assertEqual(encode(decode(encode(g))), encode(g))
+            gen = torch.Generator().manual_seed(0)
+            p = init_params(g, gen, dtype=torch.float64)
+            A = torch.randn(3, 6, 6, dtype=torch.float64, generator=gen) * 0.3
+            q = torch.randn(3, 6, 1, dtype=torch.float64, generator=gen) * 0.3
+            y_ref = forward(g, p, [A, q], gen)[0]
+            y_cmp = compile_graph(g)(p, [A, q], gen)[0]
+            torch.testing.assert_close(y_cmp, y_ref, atol=1e-10, rtol=1e-10)
+            names = list(p.keys())
+            def fn(*vals, _g=g, _names=names, _A=A, _q=q):
+                return compile_graph(_g)(dict(zip(_names, vals)), [_A, _q], torch.Generator().manual_seed(0))[0]
+            self.assertTrue(torch.autograd.gradcheck(fn, tuple(p[k] for k in names), eps=1e-6, atol=1e-4))
+
+        # 2. Variable-depth OOD depth-4 extrapolation (100% with loop vs 0% under without_loop!).
+        data = multihop_task(0, train_examples=256, eval_examples=200)
+        g_fix = looped_pointer_chasing(10, steps=4, adaptive_halt=False)
+        g_no = without_loop(g_fix)
+        self.assertIsNotNone(g_no)
+        p_fix, _ = train(g_fix, *data["train"], steps=300, seed=0)
+        p_no, _ = train(g_no, *data["train"], steps=300, seed=0)
+        self.assertGreater(accuracy(g_fix, p_fix, *data["held_out"]), 0.95)
+        self.assertLess(accuracy(g_no, p_no, *data["held_out"]), 0.15)
+
+        # 3. Pure-atomic `loop_wrap` mutation & end-to-end search smoke test on `multihop`.
+        g_st = start([(10, 10), (10, 1)], 10)
+        rng = random.Random(3)
+        res = loop_wrap(rng, g_st, trace_shapes(g_st))
+        cand = resolve(Graph(list(g_st.input_shapes), res[0], res[1], dict(g_st.params), res[2]))
+        self.assertEqual(check(cand), [(10,)])
+        self.assertTrue(any(n.op == "loop" for n in cand.nodes))
+        run = search(0, candidates=16, workers=1, steps=8, examples=32, task="multihop",
+                     verify_trainings=1, finalists=2)
+        self.assertEqual(check(decode(run["winner_genome"])), [(10,)])
+        conf = confirm(run["winner_genome"], 0, steps=8, examples=32, trainings=2, task="multihop")
+        self.assertIn("loops", conf)
+        self.assertIn("without_loop", conf)
+
 
 if __name__ == "__main__":
     unittest.main()

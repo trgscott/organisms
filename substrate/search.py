@@ -24,7 +24,7 @@ from substrate.mutation import (
 )
 from substrate.rules import adam_rule, sgd_rule
 from substrate.tasks import (
-    content_lookup_keys_task, content_lookup_task, lookup_task, pattern_order_task,
+    content_lookup_keys_task, content_lookup_task, lookup_task, multihop_task, pattern_order_task,
     pattern_task, pattern_xor_task, unsegmented_lookup_task,
 )
 from substrate.training import accuracy, bounded_loss, example_losses, train
@@ -71,6 +71,8 @@ def _data(seed: int, examples: int, task: str = "pattern") -> dict:
             _DATA[key] = grounded_dialogue_task(seed, train_examples=examples)
         elif task == "grounded_clarify":
             _DATA[key] = grounded_clarify_task(seed, train_examples=examples)
+        elif task == "multihop":
+            _DATA[key] = multihop_task(seed, train_examples=examples)
         elif task == "natural_vision_lang":
             _DATA[key] = natural_vision_lang_task(seed, train_examples=examples)
         elif task == "natural_dialogue":
@@ -1058,6 +1060,17 @@ def _rewrite(graph: Graph, replace) -> Graph | None:
     return result if check(result) == check(graph) else None
 
 
+def without_loop(graph: Graph) -> Graph | None:
+    """Collapse every iterative `loop` node to `steps = 1` (exact causal depth ablation!)."""
+    def replace(node, inputs, base, shape):
+        if node.op != "loop" or int(node.attrs.get("steps", 1)) <= 1:
+            return None
+        attrs = dict(node.attrs)
+        attrs["steps"] = 1
+        return [Node("loop", inputs, attrs)]
+    return _rewrite(graph, replace)
+
+
 def without_pooling(graph: Graph) -> Graph | None:
     """Every reduction over an element axis becomes a flatten, keeping positions apart."""
     def replace(node, inputs, base, shape):
@@ -1231,6 +1244,8 @@ def confirm(genome: dict, data_seed: int, *, steps: int, examples: int, training
             "operations": dict(Counter(node.op for node in graph.nodes)),
             "bodies": len(graph.bodies),
             "calls": sum(node.op == "call" for node in graph.nodes),
+            "loops": sum(node.op == "loop" for node in graph.nodes),
+            "without_loop": measure(without_loop(graph)),
             "has_rule": graph.rule is not None,
             "rule_nodes": graph.rule.complexity()["nodes"] if graph.rule is not None else 0,
             "linear_over_elements": sum(node.op == "linear" and len(shapes[node.inputs[0]]) >= 2
@@ -1242,7 +1257,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--task", choices=("pattern", "pattern_xor", "pattern_order", "lookup",
                                            "content_lookup", "content_lookup_split",
-                                           "content_lookup_keys", "unsegmented_lookup",
+                                           "content_lookup_keys", "unsegmented_lookup", "multihop",
                                            "grounded_rel", "grounded_vocab",
                                            "grounded_prod", "grounded_dialogue",
                                            "grounded_clarify", "natural_vision_lang",

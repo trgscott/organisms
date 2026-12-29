@@ -339,3 +339,52 @@ def unsegmented_lookup_task(seed: int, *, length: int = 23, n_records: int = 3,
             "valid": sample(eval_examples, seen_k),
             "held_out": sample(eval_examples, unseen_k),
             "train_keys": seen_k.tolist(), "held_out_keys": unseen_k.tolist()}
+
+
+def multihop_task(seed: int, *, n_nodes: int = 10, train_examples: int = 512,
+                  eval_examples: int = 600) -> dict:
+    """Variable-depth multi-hop pointer chasing testing iterative / looped depth extrapolation.
+
+    Input 0: directed pointer adjacency matrix `A (N, N)` (`A[i, j] = 1` means node `i` points to `j`).
+    Input 1: one-hot start node `q0 (N, 1)`.
+    Every graph contains TWO strictly isomorphic absorbing-sink chains of length `k`
+    (`v_0 -> v_1 -> ... -> v_k -> v_k`, remaining nodes in a cycle), so `A` alone has a strict
+    50% ceiling (`control_zero_query`) and `q0` alone has a 0% ceiling (`control_zero_graph`).
+      - `train` & `valid`: variable depth `k in {1, 2, 3}`
+      - `held_out`: strictly unseen OOD depth `k = 4`!
+    """
+    if n_nodes < 10:
+        raise ValueError("multihop_task needs at least 10 nodes for two isomorphic 4-hop chains")
+    gen = torch.Generator().manual_seed(seed)
+
+    def sample(count: int, depths: tuple[int, ...], *, zero_query: bool = False, zero_graph: bool = False):
+        A = torch.zeros(count, n_nodes, n_nodes)
+        q0 = torch.zeros(count, n_nodes, 1)
+        y = torch.zeros(count, dtype=torch.long)
+        for i in range(count):
+            k = depths[int(torch.randint(len(depths), (1,), generator=gen).item())]
+            perm = torch.randperm(n_nodes, generator=gen).tolist()
+            c_len = k + 1
+            chain_a = perm[:c_len]
+            chain_b = perm[c_len:2 * c_len]
+            rest = perm[2 * c_len:]
+            if not zero_graph:
+                for ch in (chain_a, chain_b):
+                    for t in range(k):
+                        A[i, ch[t], ch[t + 1]] = 1.0
+                    A[i, ch[k], ch[k]] = 1.0  # absorbing sink
+                if rest:
+                    for t in range(len(rest)):
+                        A[i, rest[t], rest[(t + 1) % len(rest)]] = 1.0
+            if not zero_query:
+                q0[i, chain_a[0], 0] = 1.0
+            y[i] = chain_a[k]
+        return [A, q0], y
+
+    return {
+        "train": sample(train_examples, (1, 2, 3)),
+        "valid": sample(eval_examples, (1, 2, 3)),
+        "held_out": sample(eval_examples, (4,)),
+        "control_zero_query": sample(eval_examples, (4,), zero_query=True),
+        "control_zero_graph": sample(eval_examples, (4,), zero_graph=True),
+    }

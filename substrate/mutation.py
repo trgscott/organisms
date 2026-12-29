@@ -13,8 +13,8 @@ import random
 import torch
 
 from substrate.graph import (
-    MAX_RULE_STATES, RULE_BASE_INPUTS, Body, Graph, Node, Param, _body_arity, check, check_rule,
-    encode, forward, init_params, resolve, rule_arity, rule_shapes, trace_shapes,
+    MAX_LOOP_STEPS, MAX_RULE_STATES, RULE_BASE_INPUTS, Body, Graph, Node, Param, _body_arity,
+    check, check_rule, encode, forward, init_params, resolve, rule_arity, rule_shapes, trace_shapes,
 )
 
 
@@ -270,7 +270,7 @@ def delete(rng, graph, shapes):
 
 def change(rng, graph, shapes):
     """Change one attribute or swap an operation for another of the same arity."""
-    tunable = ("linear", "shift", "reduce", "const", "reshape", "gather") + UNARY_CHOICES + BINARY_CHOICES
+    tunable = ("linear", "shift", "reduce", "const", "reshape", "gather", "loop") + UNARY_CHOICES + BINARY_CHOICES
     target = rng.choice([i for i, node in enumerate(graph.nodes) if node.op in tunable])
     node = graph.nodes[target]
     op, attrs = node.op, dict(node.attrs)
@@ -280,6 +280,13 @@ def change(rng, graph, shapes):
             attrs["width"] = rng.choice(dims)
         else:
             attrs["width"] = _sample_width(rng, current=int(attrs["width"]))
+    elif op == "loop":
+        cur_s = int(attrs.get("steps", 2))
+        cands = [s for s in range(2, MAX_LOOP_STEPS + 1) if s != cur_s]
+        if cands:
+            attrs["steps"] = rng.choice(cands)
+        else:
+            raise ValueError("no alternate loop step count")
     elif op == "shift":
         attrs["k"] += rng.choice((-1, 1))
     elif op == "reduce":
@@ -807,6 +814,89 @@ def scan_wrap(rng, graph, shapes):
     return nodes, outputs, {**graph.bodies, name: step}, params
 
 
+def loop_wrap(rng, graph, shapes):
+    """Wrap an edge in a weight-tied iterative `loop(state[, ctx], body, steps)` (optionally
+    with a differentiable PonderNet adaptive-halting `halt` body), lifting the acyclic DAG ceiling."""
+    if len(graph.bodies) >= 5:
+        raise ValueError("graph already at module limit")
+    edges = [e for e in _edges(graph.nodes, graph.outputs)
+             if len(shapes[_source(graph.nodes, graph.outputs, e)]) >= 1
+             and shapes[_source(graph.nodes, graph.outputs, e)][-1] <= 48]
+    if not edges:
+        raise ValueError("no valid edge for loop_wrap")
+    edge = rng.choice(edges)
+    consumer, _ = edge
+    src = _source(graph.nodes, graph.outputs, edge)
+    sh = shapes[src]
+    D = sh[-1]
+    position = len(graph.nodes) if consumer is None else consumer
+
+    steps = rng.randint(2, 4)
+    taken_b = set(graph.bodies)
+    body_name = _fresh(graph, "lb", taken_b)
+    taken_b.add(body_name)
+    taken_p = set(graph.params)
+    w_name = _fresh(graph, "lp", taken_p)
+    taken_p.update({w_name + ".w", w_name + ".b"})
+
+    # Optionally supply ANY earlier tensor as immutable context (like iterative cross-modal / graph loops).
+    ctx_cands = [i for i in range(position) if i != src and len(shapes[i]) >= 1]
+    use_ctx = bool(ctx_cands) and rng.random() < 0.5
+    ctx_id = rng.choice(ctx_cands) if use_ctx else None
+
+    if use_ctx and shapes[ctx_id] == sh:
+        # Residual update reading both state (0) and same-shape context (1): state + tanh(linear(state + ctx))
+        b_nodes = [
+            Node("input", (), {"index": 0}),
+            Node("input", (), {"index": 1}),
+            Node("add", (0, 1)),
+            Node("linear", (2,), {"weight": w_name + ".w", "bias": w_name + ".b", "width": D}),
+            Node("tanh", (3,)),
+            Node("add", (0, 4)),
+        ]
+        step_body = Body(b_nodes, 5)
+    elif use_ctx:
+        # Cross-shape context: pool ctx down to scalar so `input(1)` is live for `edit_body` with zero shape constraints!
+        b_nodes = [Node("input", (), {"index": 0}), Node("input", (), {"index": 1})]
+        cur_c = 1
+        for _ in range(len(shapes[ctx_id])):
+            b_nodes.append(Node("reduce", (cur_c,), {"kind": "mean", "axis": 0}))
+            cur_c = len(b_nodes) - 1
+        b_nodes.append(Node("linear", (0,), {"weight": w_name + ".w", "bias": w_name + ".b", "width": D}))
+        lin_i = len(b_nodes) - 1
+        b_nodes.append(Node("add", (lin_i, cur_c)))
+        b_nodes.append(Node("tanh", (len(b_nodes) - 1,)))
+        b_nodes.append(Node("add", (0, len(b_nodes) - 1)))
+        step_body = Body(b_nodes, len(b_nodes) - 1)
+    else:
+        # Residual weight-tied update: state + tanh(linear(state))
+        b_nodes = [
+            Node("input", (), {"index": 0}),
+            Node("linear", (0,), {"weight": w_name + ".w", "bias": w_name + ".b", "width": D}),
+            Node("tanh", (1,)),
+            Node("add", (0, 2)),
+        ]
+        step_body = Body(b_nodes, 3)
+
+    bodies = {**graph.bodies, body_name: step_body}
+    loop_attrs: dict = {"body": body_name, "steps": steps}
+    if rng.random() < 0.5 and len(bodies) < 6:
+        halt_name = _fresh(graph, "lh", taken_b)
+        hw_name = _fresh(graph, "lh", taken_p)
+        halt_body = Body([
+            Node("input", (), {"index": 0}),
+            Node("linear", (0,), {"weight": hw_name + ".w", "bias": hw_name + ".b", "width": 1}),
+        ], 1)
+        bodies[halt_name] = halt_body
+        loop_attrs["halt"] = halt_name
+
+    nodes, outputs = _insert(
+        graph.nodes, graph.outputs, edge,
+        lambda s, base: [Node("loop", (s, ctx_id) if ctx_id is not None else (s,), loop_attrs)],
+    )
+    return nodes, outputs, bodies
+
+
 def encapsulate(rng, graph, shapes):
     """Factor a connected single-exit subgraph (2-6 nodes) into a reusable per-genome module."""
     if len(graph.nodes) < 6 or len(graph.bodies) >= 4:
@@ -961,10 +1051,10 @@ def edit_body(rng, graph, shapes):
 
 ATOMIC_OPERATORS = (insert_unary, insert_linear, insert_source, insert_shift, insert_matmul, combine,
                     self_reduce, delete, change, map_split, permute, slice_gather, swap_merge, scan_wrap,
-                    share, encapsulate, insert_call, edit_body)
+                    loop_wrap, share, encapsulate, insert_call, edit_body)
 COMPOUND_OPERATORS = (neighbourhood, bilinear)
 OPERATORS = ATOMIC_OPERATORS
-RULE_OPERATORS = tuple(op for op in ATOMIC_OPERATORS if op not in (scan_wrap, insert_matmul))
+RULE_OPERATORS = tuple(op for op in ATOMIC_OPERATORS if op not in (scan_wrap, loop_wrap, insert_matmul))
 
 
 def operator_pool(*, allow_compound: bool = False, evolve_rule: bool = False,
@@ -987,21 +1077,40 @@ def policy_names(*, allow_compound: bool = False, evolve_rule: bool = False,
 
 
 def _scan_steps(graph: Graph) -> int:
-    """Total loop iterations executed by scan nodes across main graph and called bodies."""
+    """Total sequential iterations executed by `scan` and `loop` nodes (multiplicative across nesting)."""
     shapes = trace_shapes(graph)
+
+    def _body_mult(body_key: str | None, depth: int = 0) -> int:
+        if not body_key or body_key not in graph.bodies or depth > 4:
+            return 1
+        mult = 1
+        for bn in graph.bodies[body_key].nodes:
+            if bn.op == "loop":
+                mult += int(bn.attrs.get("steps", 1)) * _body_mult(bn.attrs.get("body"), depth + 1)
+            elif bn.op == "scan":
+                mult += 8 * _body_mult(bn.attrs.get("body"), depth + 1)
+            elif bn.op == "call":
+                mult += _body_mult(bn.attrs.get("body"), depth + 1) - 1
+        return mult
+
     total = 0
     for node in graph.nodes:
         if node.op == "scan" and node.inputs and node.inputs[0] < len(shapes):
             shape = shapes[node.inputs[0]]
             axis = node.attrs.get("axis", 0)
             if 0 <= axis < len(shape):
-                total += shape[axis]
+                total += shape[axis] * _body_mult(node.attrs.get("body"))
+        elif node.op == "loop":
+            total += int(node.attrs.get("steps", 1)) * _body_mult(node.attrs.get("body"))
         elif node.op == "call":
             body = graph.bodies.get(node.attrs.get("body"))
-            if body and any(n.op == "scan" for n in body.nodes):
-                # Conservative estimate using the first input's leading dimension.
-                in_shape = shapes[node.inputs[0]] if node.inputs and node.inputs[0] < len(shapes) else ()
-                total += in_shape[0] if in_shape else 1
+            if body:
+                for bn in body.nodes:
+                    if bn.op == "scan":
+                        in_shape = shapes[node.inputs[0]] if node.inputs and node.inputs[0] < len(shapes) else ()
+                        total += (in_shape[0] if in_shape else 1) * _body_mult(bn.attrs.get("body"))
+                    elif bn.op == "loop":
+                        total += int(bn.attrs.get("steps", 1)) * _body_mult(bn.attrs.get("body"))
     return total
 
 
@@ -1028,8 +1137,10 @@ def _rename_attrs(node: Node, prefix: str) -> dict:
         attrs["weight"] = prefix + attrs["weight"]
         if attrs.get("bias"):
             attrs["bias"] = prefix + attrs["bias"]
-    elif node.op in ("scan", "call"):
+    elif node.op in ("scan", "call", "loop"):
         attrs["body"] = prefix + attrs["body"]
+        if node.op == "loop" and attrs.get("halt"):
+            attrs["halt"] = prefix + attrs["halt"]
     return attrs
 
 

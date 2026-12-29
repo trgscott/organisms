@@ -64,3 +64,39 @@ def layer_norm(size: int, eps: float = 1e-5) -> Graph:
     deviation = b.add("exp", b.add("mul", b.add("log", b.add("add", variance, b.const(eps))), b.const(.5)))
     scaled = b.add("mul", b.add("div", centred, deviation), b.param("gain", (size,), mean=1.0))
     return b.graph(b.add("add", scaled, b.param("offset", (size,))))
+
+
+def looped_pointer_chasing(n_nodes: int = 10, steps: int = 4, *, adaptive_halt: bool = False) -> Graph:
+    """Weight-tied iterative `loop` (optionally PonderNet adaptive-halting) witness for `multihop_task`.
+
+    Inputs: `(A (N, N), q0 (N, 1))`. Each loop step applies a learned propagation + residual
+    projection over `(state, A)` — reusing the exact same weights across all `steps` iterations!
+    """
+    b = Builder((n_nodes, n_nodes), (n_nodes, 1))
+    A, q0 = b.input(0), b.input(1)
+    step = Builder(params=b.params)
+    s_in, a_in = step.input(0), step.input(1)
+    a_t = step.add("permute", a_in, perm=[1, 0])
+    hop = step.add("matmul", a_t, s_in)
+    # Learned residual mix over `(hop, s_in)` so training verifies gradients through all `steps` loop iterations.
+    pair = step.add("concat", hop, s_in, axis=1)  # (N, 2)
+    s_next = step.linear(pair, "step_mix", 2, 1)  # (N, 1)
+    b.body("hop_step", step, s_next)
+
+    loop_attrs: dict = {"body": "hop_step", "steps": steps}
+    if adaptive_halt:
+        hb = Builder(params=b.params)
+        hs, ha = hb.input(0), hb.input(1)
+        # Halt when current node is an absorbing sink (self-loop diagonal of `A` aligned with `state`!).
+        ha_t = hb.add("permute", ha, perm=[1, 0])
+        h_hop = hb.add("matmul", ha_t, hs)
+        diff = hb.add("sub", h_hop, hs)
+        abs_d = hb.add("abs", diff)
+        h_feat = hb.add("concat", hs, abs_d, axis=1)  # (N, 2)
+        h_logit = hb.linear(hb.add("reduce", h_feat, kind="sum", axis=0), "halt_head", 2, 1)
+        b.body("halt_gate", hb, h_logit)
+        loop_attrs["halt"] = "halt_gate"
+
+    final_q = b.add("loop", q0, A, **loop_attrs)
+    logits = b.add("reshape", final_q, shape=[n_nodes])
+    return b.graph(logits)

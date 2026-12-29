@@ -27,8 +27,9 @@ ARITY = {"input": (0,), "param": (0,), "const": (0,), "noise": (1,), "index": (1
          **{name: (1,) for name in UNARY}, **{name: (2,) for name in BINARY},
          "where": (3,), "stopgrad": (1,), "reshape": (1,), "permute": (1,), "concat": None,
          "reduce": (1,), "gather": (1, 2), "shift": (1,), "matmul": (2,), "linear": (1,),
-         "scan": (2,), "call": None}
+         "scan": (2,), "call": None, "loop": (1, 2)}
 MAX_SCAN_DEPTH = 4
+MAX_LOOP_STEPS = 8
 RULE_BASE_INPUTS = 6       # (w, g, step, progress, w_rms, g_rms) + K carried state inputs
 RULE_BASE_INPUTS_EXT = 10  # + (loss, loss_delta, hebb, post_sq) for gradient-free / hybrid plasticity
 VALID_RULE_BASES = (RULE_BASE_INPUTS, RULE_BASE_INPUTS_EXT)
@@ -238,6 +239,51 @@ def _apply(node: Node, x: list[torch.Tensor], args: list[torch.Tensor], env: _En
         body = env.bodies[a["body"]]
         inner = _Env(env.params, env.bodies, env.generator, env.dtype, env.depth + 1, env.infer)
         return _run(body.nodes, list(x), inner)[body.output]
+    if op == "loop":
+        if env.depth >= MAX_SCAN_DEPTH:
+            raise ValueError("loop bodies are nested too deeply or recursively")
+        body = env.bodies[a["body"]]
+        halt_key = a.get("halt")
+        halt_body = env.bodies[halt_key] if halt_key else None
+        n_steps = int(a["steps"])
+        aligned = _batch(*x)
+        state = aligned[0]
+        ctx = aligned[1] if len(aligned) > 1 else None
+        init_shape = tuple(state.shape[1:])
+        inner = _Env(env.params, env.bodies, env.generator, env.dtype, env.depth + 1, env.infer)
+        if halt_body is None:
+            for _ in range(n_steps):
+                bargs = [state, ctx] if ctx is not None else [state]
+                state = _run(body.nodes, bargs, inner)[body.output]
+                if tuple(state.shape[1:]) != init_shape:
+                    raise ValueError("loop body must preserve state shape")
+            return state
+        # Differentiable PonderNet / ACT geometric adaptive halting (weights sum to 1.0 identically).
+        bsz = state.shape[0]
+        rem = torch.ones((bsz,) + (1,) * (state.dim() - 1), dtype=state.dtype)
+        acc = None
+        for step_i in range(n_steps):
+            bargs = [state, ctx] if ctx is not None else [state]
+            state = _run(body.nodes, bargs, inner)[body.output]
+            if tuple(state.shape[1:]) != init_shape:
+                raise ValueError("loop body must preserve state shape")
+            if step_i == n_steps - 1:
+                w_step = rem
+            else:
+                h_args = [state, ctx] if ctx is not None else [state]
+                h_raw = _run(halt_body.nodes, h_args, inner)[halt_body.output]
+                h_scalar = h_raw.reshape(h_raw.shape[0], -1).mean(dim=1)
+                if h_scalar.shape[0] == 1 and bsz > 1:
+                    h_scalar = h_scalar.expand(bsz)
+                p_halt = torch.sigmoid(h_scalar).reshape((bsz,) + (1,) * (state.dim() - 1))
+                w_step = rem * p_halt
+                rem = rem * (1.0 - p_halt)
+            term = w_step * state
+            acc = term if acc is None else (acc + term)
+            if not torch.is_grad_enabled() and step_i < n_steps - 1 and float(rem.max().item()) < 1e-4:
+                acc = acc + rem * state
+                break
+        return acc
     raise ValueError(f"unknown operation {op!r}")
 
 
@@ -284,6 +330,20 @@ def _check_nodes(nodes: list[Node], arguments: int | None, graph: Graph) -> None
                 raise ValueError("unknown called body")
             if _body_arity(graph.bodies[a["body"]]) > len(node.inputs):
                 raise ValueError("call supplies fewer inputs than body expects")
+        if node.op == "loop":
+            if a.get("body") not in graph.bodies:
+                raise ValueError("unknown loop body")
+            if _body_arity(graph.bodies[a["body"]]) > len(node.inputs):
+                raise ValueError("loop supplies fewer inputs than body expects")
+            n_steps = a.get("steps")
+            if type(n_steps) is not int or not 1 <= n_steps <= MAX_LOOP_STEPS:
+                raise ValueError(f"loop steps must be an integer in 1..{MAX_LOOP_STEPS}")
+            halt_key = a.get("halt")
+            if halt_key is not None:
+                if halt_key not in graph.bodies:
+                    raise ValueError("unknown loop halt body")
+                if _body_arity(graph.bodies[halt_key]) > len(node.inputs):
+                    raise ValueError("loop supplies fewer inputs than halt body expects")
         if node.op == "gather" and (len(node.inputs) == 1) != ("indices" in a):
             raise ValueError("gather needs constant indices or an index input, not both")
 
@@ -480,6 +540,55 @@ def _compile_nodes(nodes: list[Node], compiled_bodies: dict, local_acc: dict | N
                     bv[k] = fn(bv, bargs, p, g, dt)
                 return bv[body_out]
             steps.append(_call)
+        elif op == "loop":
+            body_key, n_loop, halt_key = a["body"], int(a["steps"]), a.get("halt")
+            def _loop(v, args, p, g, dt, ins=ins, bk=body_key, nl=n_loop, hk=halt_key, cb=compiled_bodies):
+                body_steps, body_out = cb[bk]
+                n_body = len(body_steps)
+                aligned = _batch(*(v[i] for i in ins))
+                state = aligned[0]
+                ctx = aligned[1] if len(aligned) > 1 else None
+                if hk is None:
+                    for _ in range(nl):
+                        bargs = (state, ctx) if ctx is not None else (state,)
+                        bv = [None] * n_body
+                        for k, fn in enumerate(body_steps):
+                            bv[k] = fn(bv, bargs, p, g, dt)
+                        state = bv[body_out]
+                    return state
+                halt_steps, halt_out = cb[hk]
+                n_halt = len(halt_steps)
+                bsz = state.shape[0]
+                rshape = (bsz,) + (1,) * (state.dim() - 1)
+                rem = torch.ones(rshape, dtype=state.dtype)
+                acc = None
+                for step_i in range(nl):
+                    bargs = (state, ctx) if ctx is not None else (state,)
+                    bv = [None] * n_body
+                    for k, fn in enumerate(body_steps):
+                        bv[k] = fn(bv, bargs, p, g, dt)
+                    state = bv[body_out]
+                    if step_i == nl - 1:
+                        w_step = rem
+                    else:
+                        hargs = (state, ctx) if ctx is not None else (state,)
+                        hv = [None] * n_halt
+                        for k, fn in enumerate(halt_steps):
+                            hv[k] = fn(hv, hargs, p, g, dt)
+                        h_raw = hv[halt_out]
+                        h_scalar = h_raw.reshape(h_raw.shape[0], -1).mean(dim=1)
+                        if h_scalar.shape[0] == 1 and bsz > 1:
+                            h_scalar = h_scalar.expand(bsz)
+                        p_halt = torch.sigmoid(h_scalar).reshape(rshape)
+                        w_step = rem * p_halt
+                        rem = rem * (1.0 - p_halt)
+                    term = w_step * state
+                    acc = term if acc is None else (acc + term)
+                    if not torch.is_grad_enabled() and step_i < nl - 1 and float(rem.max().item()) < 1e-4:
+                        acc = acc + rem * state
+                        break
+                return acc
+            steps.append(_loop)
         else:
             raise ValueError(f"unknown operation {op!r}")
     return tuple(steps)
@@ -658,13 +767,20 @@ def trace_shapes(graph: Graph) -> list[tuple[int, ...]]:
 
 def _reachable_bodies(graph: Graph) -> set[str]:
     called: set[str] = set()
-    stack = [n.attrs.get("body") for n in graph.nodes if n.op in ("scan", "call")]
+    def _refs(nodes):
+        out = []
+        for n in nodes:
+            if n.op in ("scan", "call", "loop"):
+                out.append(n.attrs.get("body"))
+                if n.op == "loop" and n.attrs.get("halt"):
+                    out.append(n.attrs.get("halt"))
+        return out
+    stack = _refs(graph.nodes)
     while stack:
         name = stack.pop()
         if name and name not in called and name in graph.bodies:
             called.add(name)
-            stack.extend(n.attrs.get("body") for n in graph.bodies[name].nodes
-                         if n.op in ("scan", "call"))
+            stack.extend(_refs(graph.bodies[name].nodes))
     return called
 
 

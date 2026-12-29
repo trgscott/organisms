@@ -27,10 +27,11 @@ retracted claims are recorded alongside breakthroughs.
 Active development lives in [substrate/](substrate/):
 
 - **One generic tensor-graph genome:** Every network is a computation graph
-  over arbitrary-rank PyTorch tensors built from **28 generic primitives**
+  over arbitrary-rank PyTorch tensors built from **29 generic primitives**
   (arithmetic, reshaping, shifting, reductions, matrix multiplication,
-  sequential `scan` loops, and reusable `call` modules). No named neural layers
-  are supplied.
+  sequential `scan` loops, reusable `call` modules, and weight-tied /
+  PonderNet adaptive-halting **`loop`** iteration). No named neural layers are
+  supplied.
 - **Three timescales — Evolution → Development → Learning:** Pure Darwinian
   evolution mutates and recombines birth topologies using **18 pure-atomic
   operators** (zero compound macros by default), `Graph.dev_rule` governs
@@ -136,7 +137,13 @@ Active development lives in [substrate/](substrate/):
   beat the 54k `MultiTurnViTVLM` (`33.5%`, `6.8%` repair), averaging **`41.0%`**
   vs `32.4%` control (`35.7%` repair, `-22.7 pp` no-feedback, `-17.6 pp`
   char-order), led by a **3,665-param Char-Gram Rank-2 `(x, y)` Repair VLM**
-  (**`47.9%`**, `44.5%` repair — 14.8× smaller than the 54k ViT).
+  (**`47.9%`**, `44.5%` repair — 14.8× smaller than the 54k ViT). Adding the
+  29th generic primitive **`loop`** (weight-tied & PonderNet adaptive halting,
+  verified with exact `gradcheck`) lifted the fixed-depth DAG ceiling: on
+  variable-depth pointer chasing (`multihop`, train `k=1..3` → unseen OOD depth
+  `k=4`), pure-atomic evolution hit **`79.6%`** vs `51.7%` control (`+27.9 pp`,
+  `3/3` used `loop`, peak **`95.9%`** in `130p` with a `+35.3 pp` co-evolved
+  Fast-Forgetting-Variance Adam rule).
 
 Explore the full documentation:
 

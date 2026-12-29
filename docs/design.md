@@ -99,12 +99,14 @@ evolved and *why* it works is part of the research.
   or GPU for small evolving graphs). Keeping all tasks and models pure batched
   PyTorch ensures a clean switch to GPU/MPS when natural-environment scales
   justify it.
-- **Minimal generic primitive set (28 ops):** Covers sources, minimal
+- **Minimal generic primitive set (29 ops):** Covers sources, minimal
   arithmetic (`add`, `sub`, `mul`, `div`, `exp`, `log`, `sin`, `abs`, `sqrt`,
   `where`), tensor structure (`reshape`, `permute`, `concat`, `reduce`,
-  `gather`, `shift`), `matmul`, control (`scan`, `call`, `stopgrad`), and
-  basic conveniences (`linear`, `relu`, `tanh`). Rich activations (GCU,
-  SiLU/Swish, GELU, SwiGLU, Maxout) are composed rather than hard-coded.
+  `gather`, `shift`), `matmul`, control (`scan`, `call`, **`loop`** with
+  optional differentiable PonderNet adaptive halting, `stopgrad`), and basic
+  conveniences (`linear`, `relu`, `tanh`). Rich activations (GCU, SiLU/Swish,
+  GELU, SwiGLU, Maxout) and looped/universal architectures are composed rather
+  than hard-coded.
 - **Purist pure-atomic mutation pool:** Multi-op architecture macros
   (`neighbourhood`, `bilinear`) are disabled by default (opt-in only via
   `--allow-compound-ops` for historical comparisons) so discoveries are
@@ -143,9 +145,36 @@ honestly what is currently flexible in **Evolution** vs. **Development** vs.
 | **1. Compute primitives** *(intra-cell morphology)* | Arithmetic, nonlinearities, stochasticity (`noise`), local projections | High (all 28 generic ops freely composable in `Graph`, `rule`, `dev_rule`) | Low (inserts residual `linear`, `tanh`/`relu`, `mul`, `add`) | Development does not yet compose arbitrary compute ops |
 | **2. State & temporal dynamics** *(event / neural dynamics)* | Recurrence (`scan`), persistent cross-turn state (`resize_state`), continuous vs. discrete/spiking dynamics | Moderate (synchronous discrete-time `scan` + evolvable state width `D`; spiking threshold/reset can be emulated via `where`, not native) | None yet (cannot grow `scan` loops or state width mid-lifetime) | True **spiking / event-driven** asynchronous neurons, membrane time constants, continuous-time ODEs, and neuromodulatory compartments |
 | **3. Spatial & physical morphology** *(geometric & embodied form)* | Tensor geometry (rank, widths, spatial shifts, pooling) **and** physical space (wiring length, sensory/motor body geometry) | High for tensor geometry; **0% for physical space** | Very low (`atomic_shift` + upcoming `atomic_widen`; no mid-lifetime rank/axis change) | Spatial embedding with distance-dependent wiring cost/delay; evolvable sensorimotor morphology (saccades, variable crops, embodied bodies) |
-| **4. Wiring & control flow** *(topology)* | Connectivity, branching/merging, weight sharing, modular reuse (`call`), dynamic routing (`matmul`, gating), cyclicity | High for DAGs + bounded `scan` (`≤ 32` steps) | Moderate (residual insertion, coupling, prototype gating, near-zero branch pruning) | **Acyclic DAG restriction** (no arbitrary cyclic graphs or adaptive-halting / variable-depth loops); no arbitrary mid-lifetime edge rewiring |
+| **4. Wiring & control flow** *(topology)* | Connectivity, branching/merging, weight sharing, modular reuse (`call`), dynamic routing (`matmul`, gating), iterative depth & halting (`loop`) | High for DAGs + bounded `scan` (`≤ 32`) + weight-tied / PonderNet adaptive-halting **`loop`** (`1..8` steps) | Moderate (residual insertion, coupling, prototype gating, near-zero branch pruning) | Unbounded arbitrary cyclic graphs (outside bounded `loop`/`scan`); arbitrary mid-lifetime edge rewiring |
 | **5. Credit assignment & plasticity** *(learning dynamics)* | Weight-update rules (`Graph.rule`): backprop, hybrid surprise/Hebbian, pure zero-`backward()` rules | High (unified 10-base `Graph.rule` across all entry points, `K = 0..4` states) | Plasticity gating (`keep_p`) via `Graph.dev_rule` | Elementwise per-parameter updates only; no arbitrary multi-phase energy relaxation (Equilibrium Propagation / Predictive Coding) yet |
 | **6. Developmental morphogenesis** *(growth & consolidation rules)* | `Graph.dev_rule` transforming dimensions 1–5 *during* one lifetime from local telemetry | Free evolution of parameter-free `Graph.dev_rule` | Function-preserving growth, pruning, and critical-period consolidation | Fixed checkpoint cadence (`dev_interval`), uniform `keep_p` across prior weights, narrow reach into dimensions 1–3 |
+
+### Indirect encoding & the "ribosome-in-DNA" principle (long-term scaling)
+
+Our genomes are currently **hybrid**: birth topology (`Graph.nodes`) is mostly
+direct, while `call`/`scan`/`loop` bodies provide temporal/modular reuse and
+`Graph.dev_rule` provides lifetime developmental compression (e.g. a 42-param
+birth seed unfolding into a 1,230-param continual adult). Scaling to much larger
+networks without searching directly over millions of edges requires deeper
+**indirect encoding** — guided by a biological separation between **physics**
+and the **developmental ribosome**:
+
+- **Keep base physics fixed outside DNA:** The 29 tensor primitives, shape
+  rules, and conservation laws (`graph.py`) stay fixed outside the genome;
+  mutating the lowest-level interpreter causes infinite regress and near-100%
+  lethal pleiotropy (just as biology's core genetic code and chemical physics
+  stay frozen).
+- **Move the developmental ribosome inside DNA:** Today `grow_at_edge` in
+  [evodevo.py](../substrate/evodevo.py) still hard-codes 8 Python templates.
+  The clean next evolutionary step is letting the genome carry its own
+  evolvable **developmental motif `Body`s** (seeded with a viable minimal
+  "maternal" motif at generation 0), so `Graph.dev_rule` chooses *when*,
+  *where*, and *which* genome-encoded `Body` to stamp out while Python enforces
+  only the physics of bit-exact zero-init insertion (`s + a * call(motif, s)`).
+- **Longer-term generative encodings (Milestone 7+):** Iterated `loop` bodies
+  open a direct path to **Neural Cellular Automata / GRN** cell-division
+  programs and coordinate-based **Hypernetworks** that unfold compact evolved
+  DNA into large modular phenotypes.
 
 ### Open design questions
 
@@ -199,7 +228,7 @@ the system is completely prior-free:
 | Fixed developmental cadence (`dev_interval = steps // 8`, `max_growths = 6`), `op_logit` bins, & `sigmoid(-c)` plasticity floor `0.01` | [evodevo.py](../substrate/evodevo.py) | Fixed checkpoint spacing and consolidation mapping; eventually `dev_rule` can output continuous step-interval / per-edge plasticity directly |
 | Fixed `batch = 64`, Xavier init on `linear`, & `early_stop` (`0.99/0.97 * chance`) | [graph.py](../substrate/graph.py), [training.py](../substrate/training.py) | Convenient training defaults; `Param.std`/`mean` on `linear` and minibatch size are not yet evolvable |
 | ~~Standalone `rules.py` legacy heuristics (`parsimony = 0.002`, `60/40%`, `0.65 * start_loss`)~~ & `all_in` multi-input niche in `search.py` | [rules.py](../substrate/rules.py), [search.py](../substrate/search.py) | **`rules.py` migrated to `parsimony = 0.0`, 50/50 top-$\sqrt{|P|}$, and `< start_loss` in M6-2c;** `all_in` in `search.py` still explicitly protects multi-stream graphs |
-| Acyclic top-level DAG + bounded `scan` (`max_scan_steps = 32`) | [graph.py](../substrate/graph.py) | Prevents unbounded cyclic / adaptive-halting computation (deferred to Milestone 7) |
+| Bounded `loop` (`max_steps = 8`) & `scan` (`max_scan_steps = 32`) instead of arbitrary cyclic graphs | [graph.py](../substrate/graph.py) | `loop` + PonderNet adaptive halting lifted fixed-depth DAG limits; arbitrary unbounded cyclic computation remains deferred to Milestone 7+ |
 
 ### Active frontier: Evolution into Development (Evo-Devo, Milestone 6-2)
 

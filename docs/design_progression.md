@@ -706,6 +706,35 @@ Unified Milestone 5b (`grounded_dialogue`, 2-turn physical state-changing repair
   direction (`zero_state = 41.1%` vs `41.0%`), leaving persistent cross-turn
   raw-RGB belief memory (`50% → 85%+`) as the next interactive-language frontier.
 
+### Stage 27 — 29th Primitive `loop` (Weight-Tied & PonderNet Adaptive Halting) & Indirect-Encoding Design
+
+Lifted the acyclic fixed-depth DAG restriction in Dimension 4 of
+[design.md](design.md) by adding **`loop(state[, context], body=b, steps=T[,
+halt=h])`** (`1 <= T <= 8`) to [graph.py](../substrate/graph.py), `loop_wrap` +
+multiplicative `_scan_steps` bounding to [mutation.py](../substrate/mutation.py),
+and `without_loop` causal ablation to [search.py](../substrate/search.py) —
+verified bit-exact (`0.00e+00` compiled vs. reference) and passing numerical
+`gradcheck` for both fixed-$T$ and differentiable PonderNet geometric halting:
+
+- **Variable-depth OOD depth-4 pointer chasing (`m7-loop-multihop.json`, `1.2M`/arm):**
+  Train/valid at `k ∈ {1, 2, 3}`, held-out strictly at unseen depth `k = 4`
+  (witness `100.0%` vs `0.0%` `without_loop`). Pure-atomic evolution averaged
+  **`79.6%`** (`95.9%, 94.0%, 48.8%`) vs **`51.7%`** paired control (`+27.9 pp`,
+  `3/3` wins, **`3/3` used `loop`**), with **Seed 1210 (`95.9%`, `130p`)**
+  pairing two PonderNet adaptive-halting `loop` nodes with a co-evolved
+  **Fast-Forgetting-Variance Adam rule (`v' = 0.8991·v + 0.001·g²`)** beating
+  PyTorch Adam by **`+35.3 pp`** (`95.9%` vs `60.6%`) and **Seed 1211
+  (`94.0%`, `min 91.5%`)** embedding a PonderNet `loop` inside `call m0`.
+- **`natural_dialogue` w/ `loop` (`m7-loop-natural-dialogue.json`, `500k`/arm):**
+  `3/3` winners adopted `loop` and compressed below the 64-node wall (`40–45`
+  nodes vs `58–60`; Seed 1221 evolved `D = 29` and hit `34.2%` > 54k ViT
+  `33.5%`), while overall `500k`-step mean (`29.0%` vs `29.5%` control) showed
+  `loop` gives its decisive advantage on true multi-hop depth tasks.
+- Also documented the **Indirect Encoding & Developmental Ribosome-in-DNA**
+  principle in [design.md](design.md) (keeping 29-op base physics fixed outside
+  DNA while moving evolvable developmental motif `Body`s inside DNA next).
+
+
 
 
 
