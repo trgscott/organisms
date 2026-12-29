@@ -33,16 +33,17 @@ Active development lives in [substrate/](substrate/):
   PonderNet adaptive-halting **`loop`** iteration). No named neural layers are
   supplied.
 - **Three timescales — Evolution → Development → Learning:** Pure Darwinian
-  evolution mutates and recombines birth topologies using **18 pure-atomic
-  operators** (zero compound macros by default), `Graph.dev_rule` governs
-  function-preserving within-lifetime structural growth and synaptic
-  consolidation, and PyTorch automatic differentiation trains weights inside
-  each lifetime.
+  evolution mutates and recombines birth topologies using **19 pure-atomic
+  operators** (zero compound macros by default), `Graph.dev_rule` +
+  `Graph.dev_motifs` govern function-preserving within-lifetime structural
+  growth and synaptic consolidation, and 10-base `Graph.rule` trains weights
+  via backprop, hybrid surprise/Hebbian, or pure zero-`backward()` updates.
 - **Everything is evolvable by default:** Layer widths, persistent state widths
   (`resize_state`), per-genome self-adaptive mutation policies, callable
-  sub-modules, **learning rules (`Graph.rule`)**, and **developmental rules
-  (`Graph.dev_rule`)** are all ordinary 28-primitive graphs (`--evolve-inherit`
-  remains opt-in after pure Darwinian screening beat inherited screening 5/5).
+  sub-modules, **learning rules (`Graph.rule`)**, **developmental rules
+  (`Graph.dev_rule`)**, and **DNA developmental motifs (`Graph.dev_motifs`)**
+  are all ordinary 29-primitive graphs (`--evolve-inherit` remains opt-in after
+  pure Darwinian screening beat inherited screening 5/5).
 - **100% debt-free search & controls:** Selection uses an op-name-free True
   ALPS archive (uniform 4-way symmetric parent roles, `O(√G)` ALPS layers,
   `parsimony = 0.0`, adaptive successive halving), behavioral novelty, and
@@ -53,9 +54,10 @@ Active development lives in [substrate/](substrate/):
 
 ## Where the project stands
 
-- **Expressiveness is verified:** All 5 canonical architecture families and 9
-  textbook optimizers (including `AdamW`, `Lion`, `LARS`, and `LAMB`) are
-  hand-built as witnesses from the same 28 primitives and verified to `< 1e-10`.
+- **Expressiveness is verified:** All 6 canonical architecture families
+  (including weight-tied / PonderNet `loop`) and 12 optimizers (9 backprop + 3
+  zero-`backward()` gradient-free: `Oja`, `3-factor Hebbian`, `SPSA`) are
+  hand-built as witnesses from the same 29 primitives and verified to `< 1e-10`.
 - **Pure-atomic reliability clears on 5a grounded language, attention & 5b multi-turn repair (`grounded_prod` & `pattern` still open):**
   Under pure-atomic defaults (zero macros, zero op-named niches, equal 4M-step
   budget with matching controls), evolution has cleared **`5/5` strict passes on
@@ -93,61 +95,39 @@ Active development lives in [substrate/](substrate/):
   `softmax`/`exp`), while cosine-scheduled **`RMS-Modulated Adam`** beat tuned
   `AdamW` and `Lion` on **both** TinyShakespeare 808k GPT (`1.7424` vs `1.7569`)
   and **CIFAR-10 1.04M ResNet** (`88.49%` vs `88.29%`).
-- **Milestone 6-1 & 6-2 (100% debt-free search, raw `24×24×3` RGB + raw char English, and Evo-Devo):**
-  All 6 non-compute search heuristics in [docs/design.md](docs/design.md) are
-  now retired (self-adaptive mutation meta-params, `parsimony = 0.0`, uniform
-  4-way symmetric parent selection, `O(√G)` ALPS layers, adaptive successive
-  halving). In [natural_world.py](substrate/natural_world.py) (`[16, 108]` noisy
-  RGB patches + `[48, 28]` raw character-level English, zero tokenizers or
-  `(x, y)` inputs) and [evodevo.py](substrate/evodevo.py) (`Graph.dev_rule` +
-  bit-exact `0.00e+00` function-preserving mid-lifetime growth), diagnosing a
-  **sharp-logit calibration trap** and switching to ecological action fitness
-  unlocked a **15-node, 2,529-param Dual-Stream Bilinear Patch-Gram VLM**
-  (`38.9%` combined OOD, `-30.3 pp` world-only, `-18.6 pp` word-order, `-17.3 pp`
-  char-order — zero nonlinearities, 21× smaller than 54k `ViTVLM` `42.0%`) and
-  jumped flat `natural_vision_lang` to **`39.7%` / `41.3%` Adam** (`32.2%` vs
-  `27.2%` control, Seed 990 `8,460p` via a 4-char n-gram reader + weight-tied
-  MLP-Mixer). On zero-replay conflicting `continual_verb_shift`, peer-subsystem
-  Evo-Devo cleared **3/3 strict causal passes** (**`59.0%`** vs `20.0%`
-  `no_dev` [`+39.0 pp`], `25.0%` `random_growth` [`+34.0 pp`], `35.2%` Static
-  [`+23.8 pp`], `23.8%` Control, `36.5%` 40k Transformer), discovering a
-  loss-gated two-stage morphogenesis rule (`sqrt(loss - 0.1)`, **`73.5%`**,
-  `S2 98.4%`, `+11.9 pp` co-evolved `Graph.rule`), a 42p born-blind organism
-  that wires its own visual cortex mid-lifetime (**`72.9%`**, `+56.9 pp >
-  no_dev`), and — after replacing all growth templates with **5 bit-exact
-  (`0.00e+00`) pure-atomic developmental primitives + 10-base `Graph.rule`** —
-  an **`80.1%`** (`S1 67.8% / S2 92.3%`, `+63.9 pp > no_dev`) organism that
-  co-evolved **zero-memory warmed-up SignSGD** (`+19.4 pp` over PyTorch Adam by
-  dropping stale Stage-1 momentum/variance!). **Milestone 6-3** further retired
-  backpropagation as the sole learning paradigm via a 10-base `Graph.rule` with
-  lazy `backward()` skipping and local Hebbian hooks (`Oja`, `3-factor Hebbian`,
-  `SPSA` verified with **0 `backward()` calls**), evolving **Asymmetric
-  Probe-Keep SPSA** (`43.3%` vs `40.8%` tuned textbook SPSA across 3 unseen
-  non-differentiable hard-`argmax` discrete-reward tasks where PyTorch Adam is
-  dead at chance). On a **neutral 0%-replay CIFAR-10 continual audit**
-  ([continual_bench.py](substrate/continual_bench.py), ~`465k` cap on MPS,
-  **0 task boundaries at train OR test**), autonomous **`surprise_proto_evodevo`**
-  detected hidden shifts within 3 steps — hitting **`34.0%`** on Task-Free
-  Domain-CIFAR-10 (`394k` params, `+9.0 pp > AdamW`, `+10.2 pp > SI`, `+11.5 pp
+- **Milestone 6 (100% debt-free search, raw RGB + raw chars, causal Evo-Devo & gradient-free plasticity):**
+  All 8 major non-compute heuristics in [docs/design.md](docs/design.md) are
+  retired. On [natural_world.py](substrate/natural_world.py) (`[16, 108]` noisy
+  `24×24×3` RGB patches + `[48, 28]` raw char English, zero tokenizers),
+  ecological action fitness unlocked a **2,529p Dual-Stream Bilinear Patch-Gram
+  VLM** (`38.9%` continual OOD, zero nonlinearities) and jumped flat
+  `natural_vision_lang` to **`39.7%` / `41.3%` Adam** (`32.5%` vs `27.4%` ctrl;
+  54k `ViTVLM` `46.0%`). On conflicting zero-replay `continual_verb_shift`,
+  pure-atomic Evo-Devo cleared **3/3 strict causal passes** (`59.0%` vs `20.0%`
+  `no_dev`, `35.2%` Static, `36.5%` 40k TF), hitting **`80.1%`** with atomic
+  growth + co-evolved zero-memory SignSGD (`+19.4 pp > Adam`). **Milestone 6-3**
+  retired backprop-only training via unified 10-base `Graph.rule` with lazy
+  `backward()` skipping, evolving **Asymmetric Probe-Keep SPSA** (`43.3%` vs
+  `40.8%` tuned SPSA across 3 unseen hard-`argmax` discrete-reward tasks where
+  Adam is dead at chance). On a **neutral 0%-replay CIFAR-10 audit** on MPS
+  ([continual_bench.py](substrate/continual_bench.py), ~`465k` cap, **0 task
+  boundaries at train or test**), autonomous **`surprise_proto_evodevo`** hit
+  **`34.0%`** on Domain-CIFAR-10 (`+9.0 pp > AdamW`, `+10.2 pp > SI`, `+11.5 pp
   > EWC`; boundary-oracle `LwF` `37.1%`), **`28.4% ± 0.9%`** on 10-way Split
-  Class-IL (**`+10.6 pp`** over collapsed `LwF` `17.8%` / `EWC` `17.7%` / `SI`
-  `17.6%`, 35% faster), and **`79.8%`** on Split Task-IL (`proto_gated_evodevo`
-  `81.7%`, `LwF` `88.1%`). On our **Milestone 7 bridge (`natural_dialogue`:
-  2-turn physical raw-RGB + raw-char repair)**, 3/3 pure-atomic selection seeds
-  beat the 54k `MultiTurnViTVLM` (`33.5%`, `6.8%` repair), averaging **`41.0%`**
-  vs `32.4%` control (`35.7%` repair, `-22.7 pp` no-feedback, `-17.6 pp`
-  char-order), led by a **3,665-param Char-Gram Rank-2 `(x, y)` Repair VLM**
-  (**`47.9%`**, `44.5%` repair — 14.8× smaller than the 54k ViT). Adding the
-  29th generic primitive **`loop`** (weight-tied & PonderNet adaptive halting,
-  verified with exact `gradcheck`) lifted the fixed-depth DAG ceiling: on
-  variable-depth pointer chasing (`multihop`, train `k=1..3` → unseen OOD depth
-  `k=4`), pure-atomic evolution hit **`79.6%`** vs `51.7%` control (`+27.9 pp`,
-  `3/3` used `loop`, peak **`95.9%`** in `130p` with a `+35.3 pp` co-evolved
-  Fast-Forgetting-Variance Adam rule). Moving developmental building blocks into
-  DNA via **Ribosome-in-DNA (`Graph.dev_motifs`)** set a new continual-learning
-  record of **`89.3%`** (`S1 78.6% / S2 100.0%`, `11p → 791p` born-deaf seed,
-  **`+73.0 pp > no_dev`**, `+52.8 pp > 40k Transformer`) with zero hard-coded
-  Python growth templates.
+  Class-IL (**`+10.6 pp`** over collapsed `LwF` `17.8%` / `EWC` / `SI`, 35%
+  faster), and **`79.8%`** on Split Task-IL (`proto_gated_evodevo` `81.7%`).
+- **Milestone 7 bridge (multi-turn raw-RGB repair, PonderNet `loop` & Ribosome-in-DNA):**
+  On 2-turn physical raw-RGB + raw-char `natural_dialogue`, 3/3 pure-atomic
+  selection seeds beat the 54k `MultiTurnViTVLM` (`33.5%`, `6.8%` repair),
+  averaging **`41.0%`** vs `32.4%` control (`35.7%` repair), led by a **3,665p
+  Char-Gram Rank-2 `(x, y)` Repair VLM** (**`47.9%`**, `44.5%` repair). Adding
+  the 29th generic primitive **`loop`** (weight-tied & PonderNet adaptive
+  halting) hit **`79.6%`** vs `51.7%` control on OOD depth-4 `multihop` (`3/3`
+  used `loop`, peak **`95.9%`** in `130p` with a `+35.3 pp` Fast-Forgetting
+  Adam rule). Moving developmental blueprints into DNA (**Ribosome-in-DNA
+  `Graph.dev_motifs`**) set a new continual-learning record of **`89.3%`**
+  (`S1 78.6% / S2 100.0%`, `11p → 791p` born-deaf seed, **`+73.0 pp > no_dev`**,
+  `+52.8 pp > 40k Transformer`) with zero hard-coded Python growth templates.
 
 Explore the full documentation:
 

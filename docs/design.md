@@ -111,12 +111,14 @@ evolved and *why* it works is part of the research.
   (`neighbourhood`, `bilinear`) are disabled by default (opt-in only via
   `--allow-compound-ops` for historical comparisons) so discoveries are
   genuinely assembled from atomic edits and evolved `call` modules.
-- **Learning & developmental rules as ordinary graphs (`Graph.rule`, `Graph.dev_rule`):**
-  Optimizers (`Graph.rule`, variable state count `K = 0..4`, lazy per-tensor RMS
-  norms `w_rms`, `g_rms`, enabled by default) and within-lifetime developmental
-  controllers (`Graph.dev_rule`, parameter-free, mapping 7 local telemetry
-  inputs to `(grow_score, op_logit, consolidate_logit)`) are both ordinary
-  28-primitive tensor graphs.
+- **Learning & developmental rules as ordinary graphs (`Graph.rule`, `Graph.dev_rule`, `Graph.dev_motifs`):**
+  Optimizers (`Graph.rule`, unified 10-base signature exposing `w, g, step,
+  progress, w_rms, g_rms, loss, loss_delta, hebb, post_sq` + `K = 0..4` carried
+  states, with lazy `backward()` skipping when `g` is unused), within-lifetime
+  developmental controllers (`Graph.dev_rule`, parameter-free, 7 local telemetry
+  inputs → `(grow_score, op_logit, consolidate_logit)`), and genome-encoded
+  developmental motif blueprints (`Graph.dev_motifs`, `--ribosome`) are all
+  ordinary 29-primitive tensor graphs.
 - **Op-name-free selection, proper Brier & ecological action fitness:**
   Search runs inside a 100% debt-free True ALPS MAP-Elites archive (uniform
   4-way symmetric parent selection, `top_k = sqrt(|P|)`, `O(sqrt(G))` geometric
@@ -142,9 +144,9 @@ honestly what is currently flexible in **Evolution** vs. **Development** vs.
 
 | Dimension | What it covers | Evolution today | Development today | Honest blind spots / not yet modeled |
 |---|---|---|---|---|
-| **1. Compute primitives** *(intra-cell morphology)* | Arithmetic, nonlinearities, stochasticity (`noise`), local projections | High (all 28 generic ops freely composable in `Graph`, `rule`, `dev_rule`) | Low (inserts residual `linear`, `tanh`/`relu`, `mul`, `add`) | Development does not yet compose arbitrary compute ops |
+| **1. Compute primitives** *(intra-cell morphology)* | Arithmetic, nonlinearities, stochasticity (`noise`), local projections | High (all 29 generic ops freely composable in `Graph`, `rule`, `dev_rule`) | Moderate (`--ribosome` `Graph.dev_motifs` lets Development evolve and stamp arbitrary compute motifs from DNA; default mode uses 8 atomic ops) | Developmental motifs currently disallow nested `scan`/`loop`/`call` inside a motif |
 | **2. State & temporal dynamics** *(event / neural dynamics)* | Recurrence (`scan`), persistent cross-turn state (`resize_state`), continuous vs. discrete/spiking dynamics | Moderate (synchronous discrete-time `scan` + evolvable state width `D`; spiking threshold/reset can be emulated via `where`, not native) | None yet (cannot grow `scan` loops or state width mid-lifetime) | True **spiking / event-driven** asynchronous neurons, membrane time constants, continuous-time ODEs, and neuromodulatory compartments |
-| **3. Spatial & physical morphology** *(geometric & embodied form)* | Tensor geometry (rank, widths, spatial shifts, pooling) **and** physical space (wiring length, sensory/motor body geometry) | High for tensor geometry; **0% for physical space** | Very low (`atomic_shift` + upcoming `atomic_widen`; no mid-lifetime rank/axis change) | Spatial embedding with distance-dependent wiring cost/delay; evolvable sensorimotor morphology (saccades, variable crops, embodied bodies) |
+| **3. Spatial & physical morphology** *(geometric & embodied form)* | Tensor geometry (rank, widths, spatial shifts, pooling) **and** physical space (wiring length, sensory/motor body geometry) | High for tensor geometry; **0% for physical space** | Low (`atomic_shift` + Net2WiderNet `atomic_widen`; no mid-lifetime rank/axis change) | Spatial embedding with distance-dependent wiring cost/delay; evolvable sensorimotor morphology (saccades, variable crops, embodied bodies) |
 | **4. Wiring & control flow** *(topology)* | Connectivity, branching/merging, weight sharing, modular reuse (`call`), dynamic routing (`matmul`, gating), iterative depth & halting (`loop`) | High for DAGs + bounded `scan` (`≤ 32`) + weight-tied / PonderNet adaptive-halting **`loop`** (`1..8` steps) | Moderate (residual insertion, coupling, prototype gating, near-zero branch pruning) | Unbounded arbitrary cyclic graphs (outside bounded `loop`/`scan`); arbitrary mid-lifetime edge rewiring |
 | **5. Credit assignment & plasticity** *(learning dynamics)* | Weight-update rules (`Graph.rule`): backprop, hybrid surprise/Hebbian, pure zero-`backward()` rules | High (unified 10-base `Graph.rule` across all entry points, `K = 0..4` states) | Plasticity gating (`keep_p`) via `Graph.dev_rule` | Elementwise per-parameter updates only; no arbitrary multi-phase energy relaxation (Equilibrium Propagation / Predictive Coding) yet |
 | **6. Developmental morphogenesis** *(growth & consolidation rules)* | `Graph.dev_rule` transforming dimensions 1–5 *during* one lifetime from local telemetry | Free evolution of parameter-free `Graph.dev_rule` | Function-preserving growth, pruning, and critical-period consolidation | Fixed checkpoint cadence (`dev_interval`), uniform `keep_p` across prior weights, narrow reach into dimensions 1–3 |
@@ -179,24 +181,26 @@ and the **developmental ribosome**:
 
 ### Open design questions
 
-- **Causal Evo-Devo (`M6-2`) — 3/3 causal pass on symbolic shift; natural-modality Evo-Devo next:**
-  Peer-subsystem co-evolution (`arch / rule / dev_rule`) + 1-step live silent
-  `start_dev_rule` cleared **3/3 strict causal passes** on conflicting
-  zero-replay `continual_verb_shift` (`59.0%` vs `20.0%` `no_dev`, `25.0%`
-  `random_growth`, `35.2%` Static Evolution, `23.8%` Control, `36.5%` 40k
-  Continual Transformer) — discovering a loss-gated two-stage morphogenesis
-  switch (`sqrt(loss_cur - 0.1)`, `73.5%` / `S2 98.4%`, `+11.9 pp` co-evolved
-  `Graph.rule`) and a born-blind organism (`42p → 1,230p`, `72.9%`) that wires
-  its own visual cortex mid-lifetime. Scaling causal Evo-Devo onto raw RGB +
-  raw character English (`M6-3`) is the next open frontier.
-- **Raw 2D visual + raw character binding (`M6-1`):** Ecological fitness jumped
-  pure-atomic search on raw `24×24×3` RGB + raw 48-char English to `39.7%`
-  (`41.3%` Adam, `8.5k` params) via a spontaneously evolved 4-char n-gram reader
-  + weight-tied MLP-Mixer; reliably overtaking the 54k `ViTVLM` (`46.0%`) across
-  seeds remains open.
-- **Multi-head co-adaptation & IID generalization:** Three-head bidirectional
-  clarification (`grounded_clarify`, `0/5` past 50%) and IID-validated `pattern`
-  (`0/5`) remain open neutral-valley challenges.
+- **Multi-stage & natural-modality Evo-Devo (`M6-2` → `M7`):** Pure-atomic
+  Evo-Devo cleared **3/3 causal passes** on conflicting zero-replay
+  `continual_verb_shift` (`59.0%` template-free; **`89.3%` / `S2 100.0%`** with
+  Ribosome-in-DNA `Graph.dev_motifs`), and autonomous boundary-free
+  `surprise_proto_evodevo` beat `LwF`/`EWC`/`SI`/`AdamW` by `+10.6 pp` on
+  0%-replay Split-CIFAR-10 Class-IL (`28.4%`). Scaling evolved Ribosome-in-DNA
+  motifs to 3+ continual stages (`27.1%` vs `22.9%` 40k Transformer) and
+  conflicting raw-RGB shifts remains open.
+- **Persistent cross-turn raw-RGB memory & visual binding (`M6-1` / `M7`):**
+  Pure-atomic search beat the 54k `MultiTurnViTVLM` (`33.5%`) on 3/3 seeds of
+  2-turn raw-RGB `natural_dialogue` (`41.0%`, peak `47.9%` in `3,665p`), yet
+  both evolved models and the 54k ViT repaired reactively from Turn 2's cursor
+  without fusing persistent Turn-1 belief memory (`zero_state = 41.1%`). On flat
+  `natural_vision_lang`, pure-atomic search reached `39.7%` (`41.3%` Adam) vs
+  `46.0%` for the 54k `ViTVLM`.
+- **Gradient-free scaling, multi-head co-adaptation & IID generalization:**
+  Pure zero-`backward()` evolution beat tuned SPSA on 3 unseen discrete-reward
+  tasks (`43.3%` vs `40.8%`), while high-dimensional zero-backprop continual
+  learning (`17.6%`), 3-head `grounded_clarify` (`0/5` past 50%), and
+  IID-validated `pattern` (`0/5`) remain open frontiers.
 
 ### Active un-hardcoding debt (planned removals)
 
@@ -231,27 +235,30 @@ the system is completely prior-free:
 | ~~Standalone `rules.py` legacy heuristics (`parsimony = 0.002`, `60/40%`, `0.65 * start_loss`)~~ & `all_in` multi-input niche in `search.py` | [rules.py](../substrate/rules.py), [search.py](../substrate/search.py) | **`rules.py` migrated to `parsimony = 0.0`, 50/50 top-$\sqrt{|P|}$, and `< start_loss` in M6-2c;** `all_in` in `search.py` still explicitly protects multi-stream graphs |
 | Bounded `loop` (`max_steps = 8`) & `scan` (`max_scan_steps = 32`) instead of arbitrary cyclic graphs | [graph.py](../substrate/graph.py) | `loop` + PonderNet adaptive halting lifted fixed-depth DAG limits; arbitrary unbounded cyclic computation remains deferred to Milestone 7+ |
 
-### Active frontier: Evolution into Development (Evo-Devo, Milestone 6-2)
+### Active frontier: Evolution into Development (Evo-Devo & Ribosome-in-DNA)
 
-With all 6 non-compute search heuristics above retired, [evodevo.py](../substrate/evodevo.py)
+With all 8 major debt items above retired, [evodevo.py](../substrate/evodevo.py)
 implements the **three-timescale** substrate:
 1. **Evolution** (across lifetimes, pure Darwinian): co-evolves a compact birth
-   seed + `Graph.rule` (weight plasticity) + `Graph.dev_rule` (structural growth
-   and synaptic consolidation), all in the exact same 28 generic primitives.
+   seed + 10-base `Graph.rule` (weight plasticity) + `Graph.dev_rule`
+   (regulatory growth/consolidation timing) + `Graph.dev_motifs` (genome-encoded
+   developmental motif blueprints under `--ribosome`), all in the exact same 29
+   generic primitives.
 2. **Development** (within one continual lifetime): bit-exact (`0.00e+00`)
-   function-preserving residual growth (`residual_mlp`, `residual_shift`,
-   pure-bilinear `residual_couple`) plus critical-period synaptic consolidation
-   (`plasticity[k] *= sigmoid(-consolidate_logit)` on pre-existing weights while
-   newly grown branches enter at plasticity `1.0`), preserving 100% of surviving
-   weights and optimizer state.
-3. **Learning** (fast within-lifetime weight & working-memory updates).
+   function-preserving growth — either via 8 atomic primitives (including
+   Net2WiderNet `atomic_widen` and Hebbian `atomic_proto_branch`) or via
+   universal Ribosome-in-DNA motif expression (`s + alpha * call(motif, s[, ctx])`)
+   — plus safe `prune_unused_branch` pruning and critical-period synaptic
+   consolidation (`plasticity[k] *= sigmoid(-consolidate_logit)`), preserving
+   100% of surviving weights and optimizer state.
+3. **Learning** (fast within-lifetime weight & working-memory updates, backprop,
+   hybrid surprise/Hebbian, or pure zero-`backward()`).
 
-On true conflicting zero-replay `continual_verb_shift`, pure-atomic
-peer-subsystem co-evolution (`arch / rule / dev_rule`) cleared **3/3 strict
-causal passes** (`59.0%` vs `20.0%` `no_dev`, `25.0%` `random_growth`, `35.2%`
-Static, `23.8%` Control, `36.5%` 40k Continual Transformer), discovering
-coupled learning + loss-gated two-stage morphogenesis rules (`73.5%`, `S2
-98.4%`, `+11.9 pp` over PyTorch Adam).
+On conflicting zero-replay `continual_verb_shift`, pure-atomic Evo-Devo cleared
+**3/3 strict causal passes** (`59.0%` vs `20.0%` `no_dev`, `35.2%` Static,
+`36.5%` 40k Transformer), reaching **`80.1%`** with atomic ops + zero-memory
+SignSGD and **`89.3%`** (`S1 78.6% / S2 100.0%`, `11p → 791p` born-deaf seed,
+`+73.0 pp > no_dev`) under Ribosome-in-DNA (`Graph.dev_motifs`).
 
 ## Risks
 
@@ -272,17 +279,23 @@ coupled learning + loss-gated two-stage morphogenesis rules (`73.5%`, `S2
 
 Active code lives in [substrate/](../substrate/):
 
-- [graph.py](../substrate/graph.py): tensor-graph IR, shape inference,
-  compilation (`compile_graph`), weight inheritance, and JSON serialization.
-- [training.py](../substrate/training.py): objective-agnostic gradient training
-  (`loss_fn`), compiled `Graph.rule` execution, strictly proper `bounded_loss`
-  (Brier score), and per-example validation losses.
-- [mutation.py](../substrate/mutation.py): 18 pure-atomic structural operators,
-  structural crossover, per-genome `op_weights`, and variable-state rule edits.
-- [search.py](../substrate/search.py): True ALPS MAP-Elites, behavioral
-  novelty, epsilon-lexicase selection, noisy-elite verification, and ablations.
-- [rules.py](../substrate/rules.py): 9 verified optimizer witnesses and
-  standalone learning-rule evolution.
+- [graph.py](../substrate/graph.py): 29-primitive tensor-graph IR (including
+  weight-tied / PonderNet `loop`), shape inference, compilation
+  (`compile_graph`, `compile_graph_with_local_stats`), `Graph.dev_rule` &
+  `Graph.dev_motifs`, and JSON serialization.
+- [training.py](../substrate/training.py): objective-agnostic training (`loss_fn`
+  / `env`), unified 10-base `Graph.rule` execution with lazy `backward()`
+  skipping & local Hebbian hooks, strictly proper `bounded_loss`, and
+  per-example validation losses.
+- [mutation.py](../substrate/mutation.py): 19 pure-atomic structural operators
+  (including `loop_wrap`), structural crossover, self-adaptive `op_weights`,
+  `resize_state`, and variable-state / gradient-free rule edits.
+- [search.py](../substrate/search.py): 100% debt-free True ALPS MAP-Elites,
+  behavioral novelty, epsilon-lexicase selection, ecological fitness,
+  noisy-elite verification, and causal ablations (including `without_loop`).
+- [rules.py](../substrate/rules.py): 12 verified optimizer witnesses (9 backprop
+  + 3 zero-`backward()` gradient-free: `Oja`, `3-factor Hebbian`, `SPSA`) and
+  standalone backprop & discrete-reward gradient-free rule evolution.
 - [world.py](../substrate/world.py) & [grounded.py](../substrate/grounded.py):
   Milestone 5a/5b grounded comprehension, communicative production, 2-turn
   interactive repair, bidirectional clarification, leakage controls, and tuned
@@ -290,16 +303,21 @@ Active code lives in [substrate/](../substrate/):
 - [scaling.py](../substrate/scaling.py), [external_bench.py](../substrate/external_bench.py) & [continual_bench.py](../substrate/continual_bench.py):
   12–16 object noisy 2-hop/2-turn scaling audit, neutral external MPS benchmarks
   (MQAR, ListOps, 808k TinyShakespeare GPT, 1.04M CIFAR-10 ResNet), and 0%-replay
-  continual-learning audit (Split-CIFAR-10 & Domain-IL CIFAR-10).
-- [natural_world.py](../substrate/natural_world.py): Milestone 6-1 raw noisy
+  continual-learning audit (Split-CIFAR-10 Task-IL/Class-IL & Domain-IL CIFAR-10
+  with boundary-free `surprise_proto_evodevo`, `EWC`, `SI`, and `LwF`).
+- [natural_world.py](../substrate/natural_world.py): Milestone 6-1/7 raw noisy
   `24×24×3` RGB visual patches (`[16, 108]`) + raw character-level English
-  (`[48, 28]`) grounded world, witness, and tuned `ViTVLM` baselines.
-- [evodevo.py](../substrate/evodevo.py): Milestone 6-2 three-timescale Evo-Devo
-  engine (`Graph.dev_rule`, bit-exact function-preserving growth, critical-period
-  synaptic consolidation, continual worlds, and causal ablation suite).
+  (`[48, 28]`) grounded comprehension (`natural_vision_lang`) & 2-turn physical
+  repair (`natural_dialogue`), witnesses, and tuned `ViTVLM` / `MultiTurnViTVLM`
+  baselines.
+- [evodevo.py](../substrate/evodevo.py): three-timescale Evo-Devo engine
+  (`Graph.dev_rule`, Ribosome-in-DNA `Graph.dev_motifs`, 8 bit-exact atomic
+  growth ops incl. `atomic_widen` & `atomic_proto_branch`, `prune_unused_branch`,
+  critical-period consolidation, continual worlds, and causal ablations).
 - [witnesses.py](../substrate/witnesses.py), [tasks.py](../substrate/tasks.py),
   [reachability.py](../substrate/reachability.py): hand-built architecture
-  witnesses and synthetic rediscovery benchmarks.
+  witnesses (including `looped_pointer_chasing`) and synthetic rediscovery /
+  `multihop` OOD depth benchmarks.
 
 For the full chronological history of how this substrate evolved, read
 [Design progression](design_progression.md). For all experimental results,
