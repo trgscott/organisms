@@ -605,15 +605,16 @@ def grow_at_edge(graph: Graph, params: dict[str, torch.Tensor],
 # =============================================================================
 
 
-def start_dev_motifs() -> dict[str, Body]:
-    """Minimal 2-motif 'maternal ribosome' encoded directly inside DNA (`Graph.dev_motifs`).
+def start_dev_motifs(*, proto_route: bool = False) -> dict[str, Body]:
+    """Minimal 'maternal ribosome' encoded directly inside DNA (`Graph.dev_motifs`).
 
-    Zero hand-crafted MLPs, attention blocks, or prototype templates:
-      - `dm0` (1-arg self-transform): `input(0) -> linear(8) -> tanh`
-      - `dm1` (2-arg cross-stream coupler): `input(0) * linear(reduce(input(1), mean), 1)`
-    Evolution mutates, recombines, adds, drops, and harvests evolved `Body` modules into
-    `Graph.dev_motifs` across generations; Python enforces ONLY the universal physics of
-    bit-exact `0.00e+00` zero-init residual expression (`s + alpha * call(motif, ...)`).
+    Zero hand-crafted MLPs, attention blocks, or task templates:
+      - `dm0` (1-arg shared self-transform): `input(0) -> linear(8) -> tanh`
+      - `dm1` (2-arg shared cross-stream coupler): `input(0) * linear(reduce(input(1), mean), 1)`
+      - `dmp0` (optional when `proto_route=True`; 1-arg regime-isolated specialist):
+        any motif key starting with `dmp` is expressed with the stationary unit-gain
+        `dg_proto_gate`, while `dm*` remain shared (un-gated) so Stage-1 sensory organs
+        stay open across future stages while `Graph.dev_rule` freely chooses shared vs specialist!
     """
     dm0 = Body([
         Node("input", (), {"index": 0}),
@@ -627,7 +628,14 @@ def start_dev_motifs() -> dict[str, Body]:
         Node("linear", (2,), {"weight": "m1.w", "bias": "m1.b", "width": 1}),
         Node("mul", (0, 3)),
     ], 4)
-    return {"dm0": dm0, "dm1": dm1}
+    motifs = {"dm0": dm0, "dm1": dm1}
+    if proto_route:
+        motifs["dmp0"] = Body([
+            Node("input", (), {"index": 0}),
+            Node("linear", (0,), {"weight": "mp0.w", "bias": "mp0.b", "width": 8}),
+            Node("tanh", (1,)),
+        ], 2)
+    return motifs
 
 
 def _motif_sanity_check(body: Body) -> bool:
@@ -810,17 +818,111 @@ def mutate_dev_motif(rng: random.Random, graph: Graph, *, max_motifs: int = 4) -
     return None
 
 
+def _proto_gate_body() -> Body:
+    """Reusable 29-primitive unit-gain Hebbian cosine prototype gate `Body` (shared across all growths!).
+
+    Inputs: `(x_vec (C,), c_proto (C,), b_thresh (1,), g_gain (1,)) -> tanh(relu(cos_sim(x_vec, c_proto) - b_thresh) * g_gain) (1,)`.
+    - Cross-stage (`cos_sim <= b_thresh`): exact `0.0000` (zero interference).
+    - Within-stage (`cos_sim ~= mu`): `tanh(1.0) ~= 0.76` (full unit-scale gradient flow, zero attenuation).
+    """
+    return Body([
+        Node("input", (), {"index": 0}),
+        Node("input", (), {"index": 1}),
+        Node("input", (), {"index": 2}),
+        Node("input", (), {"index": 3}),
+        Node("mul", (0, 0)),
+        Node("reduce", (4,), {"kind": "sum", "axis": 0, "keep": True}),
+        Node("const", (), {"value": 1e-6}),
+        Node("add", (5, 6)),
+        Node("sqrt", (7,)),
+        Node("div", (0, 8)),
+        Node("mul", (9, 1)),
+        Node("reduce", (10,), {"kind": "sum", "axis": 0, "keep": True}),
+        Node("sub", (11, 2)),
+        Node("relu", (12,)),
+        Node("mul", (13, 3)),
+        Node("tanh", (14,)),
+    ], 15)
+
+
+def _sensory_summary_body(in_shapes: list[tuple[int, ...]]) -> tuple[Body, int]:
+    """Build a compact 29-primitive `Body` that summarizes raw stationary inputs into one unit-concatenated vector.
+
+    Each input `x_i` is flattened if `prod(shape) <= 64`, otherwise mean-pooled to `(shape[-1],)`,
+    then L2-normalized before concatenation so all modalities contribute equally regardless of scale.
+    """
+    nodes: list[Node] = []
+    def emit(nd: Node) -> int:
+        nodes.append(nd)
+        return len(nodes) - 1
+    eps_id = emit(Node("const", (), {"value": 1e-6}))
+    normed_ids: list[int] = []
+    total_dim = 0
+    for idx, sh in enumerate(in_shapes):
+        cur = emit(Node("input", (), {"index": idx}))
+        prod = math.prod(sh)
+        if prod <= 64:
+            if len(sh) > 1:
+                cur = emit(Node("reshape", (cur,), {"shape": [prod]}))
+            dim = prod
+        else:
+            for _ in range(len(sh) - 1):
+                cur = emit(Node("reduce", (cur,), {"kind": "mean", "axis": 0}))
+            dim = sh[-1]
+        sq = emit(Node("mul", (cur, cur)))
+        sm = emit(Node("reduce", (sq,), {"kind": "sum", "axis": 0, "keep": True}))
+        add = emit(Node("add", (sm, eps_id)))
+        nrm = emit(Node("sqrt", (add,)))
+        unit = emit(Node("div", (cur, nrm)))
+        normed_ids.append(unit)
+        total_dim += dim
+    out_id = normed_ids[0] if len(normed_ids) == 1 else emit(Node("concat", tuple(normed_ids), {"axis": 0}))
+    return Body(nodes, out_id), total_dim
+
+
+def _eval_sensory_vec(xs: list[torch.Tensor], in_indices: list[int]) -> torch.Tensor:
+    """Exact PyTorch mirror of `_sensory_summary_body` for initializing `(c_proto, b_thresh, g_gain)`."""
+    parts = []
+    for idx in in_indices:
+        x = xs[idx].detach()
+        B = x.shape[0]
+        if x[0].numel() <= 64:
+            v = x.reshape(B, -1)
+        else:
+            v = x.reshape(B, -1, x.shape[-1]).mean(dim=1)
+        parts.append(F.normalize(v, dim=-1, eps=1e-6))
+    return torch.cat(parts, dim=-1) if len(parts) > 1 else parts[0]
+
+
+def _node_activation(graph: Graph, params: dict[str, torch.Tensor], batch_xs: list[torch.Tensor],
+                     ref_kind: str, ref_id: int, generator: torch.Generator) -> torch.Tensor | None:
+    """Evaluate the live activation tensor of node `ref_id` (or absent input `ref_id`) on `batch_xs`."""
+    if ref_kind == "missing":
+        return batch_xs[ref_id].detach()
+    from substrate.graph import _Env, _apply
+    with torch.no_grad():
+        env = _Env(params, graph.bodies, generator, batch_xs[0].dtype)
+        vals = []
+        for n in graph.nodes[:ref_id + 1]:
+            vals.append(_apply(n, [vals[j] for j in n.inputs], batch_xs, env))
+        return vals[ref_id].detach()
+
+
 def express_motif(graph: Graph, params: dict[str, torch.Tensor],
                   edge: tuple[int | None, int], motif_key: str, motif_body: Body,
                   generator: torch.Generator, *,
                   max_nodes: int = 64, max_parameters: int = 20000,
-                  max_elements: int = 8192) -> tuple[Graph, dict[str, torch.Tensor], str] | None:
+                  max_elements: int = 8192,
+                  proto_route: bool = False,
+                  batch_xs: list[torch.Tensor] | None = None) -> tuple[Graph, dict[str, torch.Tensor], str] | None:
     """Universal Ribosome-in-DNA expression physics: instantiate genome-encoded `motif_body`
     at `edge` with fresh per-growth weights and bit-exact `0.00e+00` forward identity!
 
-    Tries:
-      1. Direct `s + alpha * call(inst_body, s[, ctx])` with scalar `alpha = 0.0` (4 main nodes!)
-      2. If output width `W != D`, `s + W_out(call(inst_body, s[, ctx]))` with `W_out = 0, b_out = 0`!
+    When `proto_route=True`, attaches a compact shared-`Body` stationary-input Hebbian cosine
+    prototype gate `tanh(relu(cos_sim(sensory_in, c_proto) - b_thresh) * g_gain)` where `c_proto`
+    is frozen to the birth-stage sensory batch mean and `(b_thresh, g_gain)` self-calibrate to the
+    birth distribution's lower 1.5-sigma edge with unit within-stage gain (`~0.76`) and exact `0.0`
+    cross-stage isolation — zero task IDs, zero magic thresholds, zero hidden-activation drift!
     """
     shapes = trace_shapes(graph)
     target_out = check(graph)
@@ -833,7 +935,6 @@ def express_motif(graph: Graph, params: dict[str, torch.Tensor],
     position = len(graph.nodes) if consumer is None else consumer
     arity = max(1, _body_arity(motif_body))
 
-    # Build fresh parameter-prefixed instance of `motif_body` so each growth gets its own plastic weights!
     p_prefix = _fresh(graph, "dgm") + "_"
     inst_nodes = []
     for n in motif_body.nodes:
@@ -846,13 +947,18 @@ def express_motif(graph: Graph, params: dict[str, torch.Tensor],
     inst_body = Body(inst_nodes, int(motif_body.output))
     body_name = _fresh(graph, "dm_i", set(graph.bodies))
     new_bodies = {**graph.bodies, body_name: inst_body}
+    if proto_route and "dg_proto_gate" not in new_bodies:
+        new_bodies["dg_proto_gate"] = _proto_gate_body()
 
-    # Candidate context bindings (uniformly shuffled — ZERO missing-input bias!).
+    present_in_map: dict[int, int] = {}
+    for idx_n, nd in enumerate(graph.nodes[:position]):
+        if nd.op == "input" and nd.attrs["index"] not in present_in_map:
+            present_in_map[int(nd.attrs["index"])] = idx_n
+
     if arity <= 1:
         ctx_trials: list[tuple[str, int] | None] = [None]
     else:
-        present_in = {n.attrs["index"] for n in graph.nodes[:position] if n.op == "input"}
-        missing_in = [idx for idx in range(len(graph.input_shapes)) if idx not in present_in]
+        missing_in = [idx for idx in range(len(graph.input_shapes)) if idx not in present_in_map]
         pool: list[tuple[str, int]] = [("missing", idx) for idx in missing_in] + [
             ("node", i) for i in range(position) if i != src and len(shapes[i]) >= 1
         ]
@@ -862,56 +968,122 @@ def express_motif(graph: Graph, params: dict[str, torch.Tensor],
         ctx_trials = [pool[k] for k in perm[:4]]
 
     for ctx_item in ctx_trials:
+        sens_indices = sorted(set(present_in_map.keys()) | (
+            {ctx_item[1]} if (ctx_item is not None and ctx_item[0] == "missing") else set()
+        ))
+        sens_bname = None
+        sens_dim = 0
+        trial_bodies = dict(new_bodies)
+        if proto_route and sens_indices:
+            sens_bname = "dg_sens_" + "_".join(str(i) for i in sens_indices)
+            sens_body, sens_dim = _sensory_summary_body([graph.input_shapes[i] for i in sens_indices])
+            if sens_bname not in trial_bodies:
+                trial_bodies[sens_bname] = sens_body
+
         for mode in ("scalar_gate", "zero_proj"):
             new_params_spec = dict(graph.params)
             zero_names: set[str] = set()
+            custom_inits: dict[str, torch.Tensor] = {}
             try:
+                p_name = b_name = g_name = None
+                use_pr = bool(proto_route and sens_bname is not None and sens_dim > 0)
+                if use_pr:
+                    p_name = _fresh(graph, "dg_proto", set(new_params_spec))
+                    b_name = _fresh(graph, "dg_pth", set(new_params_spec) | {p_name})
+                    g_name = _fresh(graph, "dg_pgn", set(new_params_spec) | {p_name, b_name})
+                    new_params_spec[p_name] = Param((sens_dim,), std=0.0, mean=0.0)
+                    new_params_spec[b_name] = Param((1,), std=0.0, mean=0.25)
+                    new_params_spec[g_name] = Param((1,), std=0.0, mean=4.0)
+                    c_init = None
+                    b_init = 0.25
+                    g_init = 4.0
+                    if batch_xs is not None:
+                        svec = _eval_sensory_vec(batch_xs, sens_indices)
+                        if svec.numel() > 0 and svec.shape[-1] == sens_dim:
+                            mv = svec.mean(dim=0)
+                            if float(mv.norm().item()) > 1e-6:
+                                c_init = F.normalize(mv, dim=0, eps=1e-6)
+                                sims = F.normalize(svec, dim=-1, eps=1e-6) @ c_init
+                                mu_s = float(sims.mean().item())
+                                sd_s = float(sims.std(unbiased=False).item()) if sims.numel() > 1 else 0.05
+                                b_init = max(0.0, min(0.98, mu_s - 1.5 * sd_s))
+                                g_init = min(100.0, 1.0 / max(mu_s - b_init, 0.01))
+                    if c_init is None:
+                        c_init = F.normalize(torch.randn(sens_dim, generator=generator), dim=0, eps=1e-6)
+                    custom_inits[p_name] = c_init
+                    custom_inits[b_name] = torch.tensor([b_init], dtype=torch.float32)
+                    custom_inits[g_name] = torch.tensor([g_init], dtype=torch.float32)
+
                 if mode == "scalar_gate":
-                    a_name = _fresh(graph, "dg_a")
+                    a_name = _fresh(graph, "dg_a", set(new_params_spec))
                     new_params_spec[a_name] = Param((1,), std=0.0, mean=0.0)
                     zero_names.add(a_name)
 
-                    def build_sg(s, base, ci=ctx_item, bn=body_name, an=a_name):
+                    def build_sg(s, base, ci=ctx_item, bn=body_name, an=a_name,
+                                 pr=use_pr, pn=p_name, thn=b_name, gn=g_name,
+                                 sbn=sens_bname, sidx=sens_indices, pmap=present_in_map):
                         out = []
                         def emit(nd):
                             out.append(nd); return base + len(out) - 1
+                        new_in_map = dict(pmap)
                         if ci is None:
                             c_ins = (s,)
                         elif ci[0] == "missing":
                             oid = emit(Node("input", (), {"index": ci[1]}))
+                            new_in_map[ci[1]] = oid
                             c_ins = (s, oid)
                         else:
                             c_ins = (s, ci[1])
                         cid = emit(Node("call", c_ins, {"body": bn}))
                         aid = emit(Node("param", (), {"name": an}))
-                        mid = emit(Node("mul", (cid, aid)))
-                        emit(Node("add", (s, mid)))
+                        branch = emit(Node("mul", (cid, aid)))
+                        if pr:
+                            s_ins = tuple(new_in_map[i] for i in sidx)
+                            avec = emit(Node("call", s_ins, {"body": sbn}))
+                            pid = emit(Node("param", (), {"name": pn}))
+                            tid = emit(Node("param", (), {"name": thn}))
+                            gnid = emit(Node("param", (), {"name": gn}))
+                            gid = emit(Node("call", (avec, pid, tid, gnid), {"body": "dg_proto_gate"}))
+                            branch = emit(Node("mul", (branch, gid)))
+                        emit(Node("add", (s, branch)))
                         return out
                     nodes, outputs = _insert(graph.nodes, graph.outputs, edge, build_sg)
                 else:
-                    wo_name = _fresh(graph, "dg_o")
+                    wo_name = _fresh(graph, "dg_o", set(new_params_spec))
                     zero_names.update({wo_name + ".w", wo_name + ".b"})
 
-                    def build_zp(s, base, ci=ctx_item, bn=body_name, wo=wo_name, d=D):
+                    def build_zp(s, base, ci=ctx_item, bn=body_name, wo=wo_name, d=D,
+                                 pr=use_pr, pn=p_name, thn=b_name, gn=g_name,
+                                 sbn=sens_bname, sidx=sens_indices, pmap=present_in_map):
                         out = []
                         def emit(nd):
                             out.append(nd); return base + len(out) - 1
+                        new_in_map = dict(pmap)
                         if ci is None:
                             c_ins = (s,)
                         elif ci[0] == "missing":
                             oid = emit(Node("input", (), {"index": ci[1]}))
+                            new_in_map[ci[1]] = oid
                             c_ins = (s, oid)
                         else:
                             c_ins = (s, ci[1])
                         cid = emit(Node("call", c_ins, {"body": bn}))
-                        pid = emit(Node("linear", (cid,), {"weight": wo + ".w", "bias": wo + ".b", "width": d}))
-                        emit(Node("add", (s, pid)))
+                        branch = emit(Node("linear", (cid,), {"weight": wo + ".w", "bias": wo + ".b", "width": d}))
+                        if pr:
+                            s_ins = tuple(new_in_map[i] for i in sidx)
+                            avec = emit(Node("call", s_ins, {"body": sbn}))
+                            pid = emit(Node("param", (), {"name": pn}))
+                            tid = emit(Node("param", (), {"name": thn}))
+                            gnid = emit(Node("param", (), {"name": gn}))
+                            gid = emit(Node("call", (avec, pid, tid, gnid), {"body": "dg_proto_gate"}))
+                            branch = emit(Node("mul", (branch, gid)))
+                        emit(Node("add", (s, branch)))
                         return out
                     nodes, outputs = _insert(graph.nodes, graph.outputs, edge, build_zp)
 
                 nodes, outputs = _prune(list(nodes), list(outputs))
                 cand = resolve(Graph(list(graph.input_shapes), nodes, outputs, new_params_spec,
-                                     new_bodies, inherit_scale=graph.inherit_scale,
+                                     trial_bodies, inherit_scale=graph.inherit_scale,
                                      rule=graph.rule, dev_rule=graph.dev_rule,
                                      dev_motifs=dict(graph.dev_motifs),
                                      op_weights=dict(graph.op_weights) if graph.op_weights else None))
@@ -920,8 +1092,9 @@ def express_motif(graph: Graph, params: dict[str, torch.Tensor],
                         or sz["parameters"] > max_parameters
                         or any(math.prod(s) > max_elements for s in trace_shapes(cand))):
                     continue
-                new_p = _build_preserved_params(cand, params, zero_names, generator)
-                return cand, new_p, f"motif:{motif_key}"
+                new_p = _build_preserved_params(cand, params, zero_names, generator, custom_inits=custom_inits)
+                tag = f"proto_motif:{motif_key}" if proto_route else f"motif:{motif_key}"
+                return cand, new_p, tag
             except (ValueError, IndexError, RuntimeError, KeyError):
                 continue
     return None
@@ -942,12 +1115,21 @@ def prune_unused_branch(graph: Graph, params: dict[str, torch.Tensor], *,
         if rhs_node.op == "linear" and str(rhs_node.attrs.get("weight", "")).startswith("dg_"):
             out_pnames = [k for k in (rhs_node.attrs.get("weight"), rhs_node.attrs.get("bias")) if k in params]
         elif rhs_node.op == "mul" and len(rhs_node.inputs) == 2:
-            for r_in in rhs_node.inputs:
-                rn = graph.nodes[r_in]
-                if rn.op == "param" and str(rn.attrs.get("name", "")).startswith("dg_"):
+            # Handle both direct `mul(branch, alpha)` and proto-gated `mul(mul(branch, alpha), gate)` / `mul(linear, gate)`.
+            check_nodes = [graph.nodes[r_in] for r_in in rhs_node.inputs]
+            for cn in list(check_nodes):
+                if cn.op == "mul":
+                    check_nodes.extend(graph.nodes[j] for j in cn.inputs)
+            for rn in check_nodes:
+                if rn.op == "param" and str(rn.attrs.get("name", "")).startswith("dg_a"):
                     out_pnames = [rn.attrs["name"]]
-                elif rn.op == "linear" and str(rn.attrs.get("weight", "")).startswith("dg_v"):
+                    break
+                if rn.op == "param" and str(rn.attrs.get("name", "")).startswith("dg_") and not str(rn.attrs.get("name", "")).startswith("dg_p"):
+                    out_pnames = [rn.attrs["name"]]
+                    break
+                if rn.op == "linear" and str(rn.attrs.get("weight", "")).startswith(("dg_v", "dg_o")):
                     out_pnames = [k for k in (rn.attrs.get("weight"), rn.attrs.get("bias")) if k in params]
+                    break
         if not out_pnames:
             continue
         rms = max(float((params[k].detach() ** 2).mean().sqrt().item()) for k in out_pnames)
@@ -1047,7 +1229,9 @@ def develop_and_train(genome: Graph, stages: list[tuple[list[torch.Tensor], torc
                       max_nodes: int = 64, max_parameters: int = 20000,
                       force_dev_mode: str = "rule",
                       discrete_reward: bool = False,
-                      full_batch: bool = False) -> tuple[Graph, dict[str, torch.Tensor], list[dict], float]:
+                      full_batch: bool = False,
+                      proto_route: bool = False,
+                      surprise_dev: bool = False) -> tuple[Graph, dict[str, torch.Tensor], list[dict], float]:
     """Run one Evo-Devo organism continuously across staged training environments!
 
     `force_dev_mode`:
@@ -1088,6 +1272,11 @@ def develop_and_train(genome: Graph, stages: list[tuple[list[torch.Tensor], torc
     growth_log: list[dict] = []
     global_step = 0
     ema_loss = math.nan
+    loss_fast = math.nan
+    loss_slow = math.nan
+    steps_since_dev = 0
+    min_dev_gap = max(60, total_steps // 12)
+    eff_max_nodes = max(max_nodes, 140) if proto_route else max_nodes
     prev_ckpt_loss = math.nan
     prev_step_loss = math.nan
     last_loss = math.nan
@@ -1096,6 +1285,7 @@ def develop_and_train(genome: Graph, stages: list[tuple[list[torch.Tensor], torc
         n_ex = len(sy)
         for _ in range(stage_steps):
             global_step += 1
+            steps_since_dev += 1
             if full_batch:
                 b_xs = sx
                 b_y = sy
@@ -1104,16 +1294,26 @@ def develop_and_train(genome: Graph, stages: list[tuple[list[torch.Tensor], torc
                 b_xs = [t[chosen] for t in sx]
                 b_y = sy[chosen]
 
-            # Developmental checkpoint: read local telemetry and optionally grow (+ consolidate)!
-            if (len(growth_log) < max_growths and dev_interval > 0
-                    and global_step > 1 and (global_step % dev_interval == 0)
+            # Developmental checkpoint: either fixed `dev_interval` OR autonomous fast-vs-slow surprise!
+            periodic_gap = max(80, total_steps // 10)
+            surprise_hit = (surprise_dev and steps_since_dev >= min_dev_gap
+                            and ((global_step % periodic_gap == 0)
+                                 or (math.isfinite(loss_fast) and math.isfinite(loss_slow)
+                                     and loss_fast > 1.20 * loss_slow + 0.08)))
+            fixed_hit = (not surprise_dev and dev_interval > 0
+                         and global_step > 1 and (global_step % dev_interval == 0))
+            if (len(growth_log) < max_growths and (surprise_hit or fixed_hit)
                     and (run_dev is not None or force_dev_mode == "random")):
                 shapes = trace_shapes(cur_graph)
                 cand_edges = _candidate_growth_edges(cur_graph, shapes)
                 if cand_edges:
-                    cur_l = ema_loss if math.isfinite(ema_loss) else 2.0
-                    d_loss = (cur_l - prev_ckpt_loss) if math.isfinite(prev_ckpt_loss) else 0.0
-                    prev_ckpt_loss = cur_l
+                    if surprise_dev and math.isfinite(loss_fast) and math.isfinite(loss_slow):
+                        cur_l = loss_fast
+                        d_loss = loss_fast - loss_slow
+                    else:
+                        cur_l = ema_loss if math.isfinite(ema_loss) else 2.0
+                        d_loss = (cur_l - prev_ckpt_loss) if math.isfinite(prev_ckpt_loss) else 0.0
+                        prev_ckpt_loss = cur_l
                     trigger, edge_pick, op_kind, op_logit_val, cons_logit = False, None, "atomic_linear", 0.0, -4.0
                     if force_dev_mode == "random":
                         if rng.random() < 0.5:
@@ -1129,7 +1329,7 @@ def develop_and_train(genome: Graph, stages: list[tuple[list[torch.Tensor], torc
                             cur_graph, params, b_xs, b_y, cand_edges,
                             progress=float(global_step) / float(max(total_steps, 1)),
                             loss_cur=cur_l, loss_delta=d_loss,
-                            max_nodes=max_nodes, generator=gen,
+                            max_nodes=eff_max_nodes, generator=gen,
                             use_grad=(use_grad and not discrete_reward),
                         )
                         with torch.no_grad():
@@ -1161,9 +1361,13 @@ def develop_and_train(genome: Graph, stages: list[tuple[list[torch.Tensor], torc
                             grown = None
                             for mk in try_keys:
                                 if mk in cur_graph.dev_motifs:
+                                    # Hybrid Ribosome: `dmp*` motifs are regime-isolated specialists (`proto_route=True`),
+                                    # while `dm*` motifs are shared organs so Stage-1 sensory cortices stay open!
+                                    use_pr_mk = bool(proto_route and mk.startswith("dmp"))
                                     grown = express_motif(cur_graph, params, edge_pick, mk,
                                                           cur_graph.dev_motifs[mk], gen,
-                                                          max_nodes=max_nodes, max_parameters=max_parameters)
+                                                          max_nodes=eff_max_nodes, max_parameters=max_parameters,
+                                                          proto_route=use_pr_mk, batch_xs=b_xs)
                                     if grown is not None:
                                         break
                         else:
@@ -1185,13 +1389,13 @@ def develop_and_train(genome: Graph, stages: list[tuple[list[torch.Tensor], torc
                             keep_p = 1.0 / (1.0 + math.exp(max(-10.0, min(10.0, cons_logit))))
                             for k in old_names:
                                 if k in new_p:
-                                    if k.startswith("dg_proto"):
+                                    if k.startswith(("dg_proto", "dg_pgn")):
                                         plasticity[k] = 0.0
                                     else:
                                         plasticity[k] = max(0.01, plasticity.get(k, 1.0) * keep_p)
                             for k in new_p:
                                 if k not in old_names:
-                                    plasticity[k] = 0.0 if k.startswith("dg_proto") else 1.0
+                                    plasticity[k] = 0.0 if k.startswith(("dg_proto", "dg_pgn")) else 1.0
                             growth_log.append({
                                 "step": global_step, "stage": stage_idx, "op": used_kind,
                                 "keep_plastic": round(keep_p, 4),
@@ -1201,6 +1405,8 @@ def develop_and_train(genome: Graph, stages: list[tuple[list[torch.Tensor], torc
                                 "params_after": new_g.complexity()["parameters"],
                             })
                             cur_graph, params = new_g, new_p
+                            steps_since_dev = 0
+                            loss_slow = math.nan
                             run = compile_graph_with_local_stats(cur_graph) if use_local else compile_graph(cur_graph)
                     elif run_dev is not None and len(growth_log) > 0:
                         # Explicit strong negative dev signal (`grow_score < -1.0`) triggers safe
@@ -1238,6 +1444,8 @@ def develop_and_train(genome: Graph, stages: list[tuple[list[torch.Tensor], torc
             step_delta = 0.0 if not math.isfinite(prev_step_loss) else (last_loss - prev_step_loss)
             prev_step_loss = last_loss
             ema_loss = last_loss if not math.isfinite(ema_loss) else (0.9 * ema_loss + 0.1 * last_loss)
+            loss_fast = last_loss if not math.isfinite(loss_fast) else (0.8 * loss_fast + 0.2 * last_loss)
+            loss_slow = last_loss if not math.isfinite(loss_slow) else (0.98 * loss_slow + 0.02 * last_loss)
             if not params or ((run_rule is None or use_grad) and not value.requires_grad):
                 continue
 
@@ -1649,11 +1857,16 @@ def eval_continual_transformer(task: str, seed: int = 0, *, steps: int = 1000, e
 
 
 def _evaluate_evodevo_job(job: tuple) -> dict:
+    proto_route = False
+    surprise_dev = False
     if len(job) == 8:
         genome_enc, data_seed, train_seed, steps, examples, task, dev_interval, force_mode = job
         discrete_reward = False
-    else:
+    elif len(job) == 9:
         genome_enc, data_seed, train_seed, steps, examples, task, dev_interval, force_mode, discrete_reward = job
+    else:
+        (genome_enc, data_seed, train_seed, steps, examples, task, dev_interval,
+         force_mode, discrete_reward, proto_route, surprise_dev) = job
     torch.set_num_threads(1)
     genome = decode(genome_enc)
     data = _get_data(task, data_seed, examples)
@@ -1661,6 +1874,7 @@ def _evaluate_evodevo_job(job: tuple) -> dict:
     adult_g, params, glog, tr_loss = develop_and_train(
         genome, stages, seed=train_seed, dev_interval=dev_interval, force_dev_mode=force_mode,
         discrete_reward=discrete_reward, full_batch=discrete_reward,
+        proto_route=proto_route, surprise_dev=surprise_dev,
     )
     if not math.isfinite(tr_loss):
         mr, jb = generic_descriptor(genome)
@@ -1834,7 +2048,8 @@ def _crossover_evodevo(rng: random.Random, a: Graph, b: Graph, pkeys: list[str],
 
 def confirm_evodevo(genome_enc: dict, data_seed: int, *, task: str, steps: int = 1000,
                     examples: int = 1024, trainings: int = 5, dev_interval: int = 125,
-                    discrete_reward: bool = False) -> dict:
+                    discrete_reward: bool = False,
+                    proto_route: bool = False, surprise_dev: bool = False) -> dict:
     """Confirm an evolved Evo-Devo genome from scratch + exact causal ablations:
       - `winner`       : full Evo-Devo (`Graph` + `Graph.rule` + `Graph.dev_rule`)
       - `no_dev`       : EXACT same birth `Graph` + `Graph.rule`, `dev_rule` disabled!
@@ -1854,7 +2069,8 @@ def confirm_evodevo(genome_enc: dict, data_seed: int, *, task: str, steps: int =
         for k in range(trainings):
             adult, p, glog, _ = develop_and_train(g, stages, seed=900_000 + k,
                                                   dev_interval=dev_interval, force_dev_mode=force_mode,
-                                                  discrete_reward=discrete_reward, full_batch=discrete_reward)
+                                                  discrete_reward=discrete_reward, full_batch=discrete_reward,
+                                                  proto_route=proto_route, surprise_dev=surprise_dev)
             v1s.append(accuracy(adult, p, *data["valid_s1"]))
             v2s.append(accuracy(adult, p, *data["valid_s2"]))
             h1 = accuracy(adult, p, *data["held_out_s1"])
@@ -1917,7 +2133,9 @@ def search_evodevo(seed: int, *, task: str = "continual_grounded_rel",
                    start_rule: str = "adam",
                    forbid_grad: bool = False,
                    discrete_reward: bool = False,
-                   use_ribosome: bool = False) -> dict:
+                   use_ribosome: bool = False,
+                   proto_route: bool = False,
+                   surprise_dev: bool = False) -> dict:
     """100% debt-free pure-atomic Evo-Devo archive search (`evolve_dev=False` gives exact static A/B).
 
     When `use_ribosome=True`, replaces hard-coded developmental growth templates with genome-encoded
@@ -1928,7 +2146,7 @@ def search_evodevo(seed: int, *, task: str = "continual_grounded_rel",
     init_g = start(data["input_shapes"], data["n_out"])
     init_g.rule = _init_evodevo_rule(start_rule)
     init_g.dev_rule = start_dev_rule() if evolve_dev else None
-    init_g.dev_motifs = start_dev_motifs() if (evolve_dev and use_ribosome) else {}
+    init_g.dev_motifs = start_dev_motifs(proto_route=proto_route) if (evolve_dev and use_ribosome) else {}
     pkeys = policy_names(allow_compound=False, evolve_rule=True)
     init_g.op_weights = default_op_weights(pkeys)
 
@@ -2053,11 +2271,13 @@ def search_evodevo(seed: int, *, task: str = "continual_grounded_rel",
             for k, (g, parent, _, _) in enumerate(new_items):
                 t_seed = seed * 1_000_003 + len(records) + k
                 jobs.append((encode(g), seed, t_seed, eff_screen, examples, task,
-                             dev_int_screen, "rule" if evolve_dev else "none", discrete_reward))
+                             dev_int_screen, "rule" if evolve_dev else "none", discrete_reward,
+                             proto_route, surprise_dev))
             for idx in reeval_ids:
                 t_seed = seed * 1_000_003 + 700_000 + idx * 97 + records[idx]["full_evals"] * 7919
                 jobs.append((encode(graphs[idx]), seed, t_seed, steps, examples, task,
-                             dev_int_full, "rule" if evolve_dev else "none", discrete_reward))
+                             dev_int_full, "rule" if evolve_dev else "none", discrete_reward,
+                             proto_route, surprise_dev))
             steps_used += len(new_items) * eff_screen + len(reeval_ids) * steps
             res = list(pool.map(_evaluate_evodevo_job, jobs)) if pool else [_evaluate_evodevo_job(j) for j in jobs]
             new_res, re_res = res[:len(new_items)], res[len(new_items):]
@@ -2178,6 +2398,7 @@ def search_evodevo(seed: int, *, task: str = "continual_grounded_rel",
         cur = records[cur["parent"]]
     return {
         "seed": seed, "task": task, "evolve_dev": evolve_dev, "selection": selection,
+        "use_ribosome": use_ribosome, "proto_route": proto_route, "surprise_dev": surprise_dev,
         "candidates": len(records), "steps_used": steps_used, "step_budget": step_budget,
         "screen_steps": eff_screen, "steps": steps, "examples": examples,
         "winner": best, "winner_genome": encode(graphs[best_id]),
@@ -2204,6 +2425,7 @@ def main():
     parser.add_argument("--forbid-grad", action="store_true", help="restrict Graph.rule to 0-backward() gradient-free plasticity")
     parser.add_argument("--discrete-reward", action="store_true", help="train strictly on non-differentiable hard-argmax 0/1 error")
     parser.add_argument("--ribosome", action="store_true", help="use Ribosome-in-DNA genome-encoded Graph.dev_motifs instead of fixed Python templates")
+    parser.add_argument("--proto-ribosome", action="store_true", help="Ribosome-in-DNA + shared-Body Hebbian prototype gating + autonomous surprise cadence")
     parser.add_argument("--no-static-ab", action="store_true", help="skip the static evolve_dev=False arm")
     parser.add_argument("--no-control", action="store_true", help="skip the random-walk control arm")
     parser.add_argument("--output", type=Path, default=None)
@@ -2242,21 +2464,28 @@ def main():
     runs = []
     for seed in args.seeds:
         for ev_dev, sel in arms:
+            use_ribo = bool(args.ribosome or args.proto_ribosome)
+            use_proto = bool(args.proto_ribosome)
+            use_surp = bool(args.proto_ribosome)
             run = search_evodevo(seed, task=args.task, evolve_dev=ev_dev, selection=sel,
                                  candidates=args.candidates, steps=args.steps,
                                  screen_steps=args.screen_steps, examples=args.examples,
                                  workers=args.workers, max_birth_nodes=args.max_birth_nodes,
                                  start_rule=args.start_rule, forbid_grad=args.forbid_grad,
                                  discrete_reward=args.discrete_reward,
-                                 use_ribosome=args.ribosome)
+                                 use_ribosome=use_ribo, proto_route=use_proto,
+                                 surprise_dev=use_surp)
             run["max_birth_nodes"] = args.max_birth_nodes
             run["start_rule"] = args.start_rule
             run["forbid_grad"] = args.forbid_grad
             run["discrete_reward"] = args.discrete_reward
-            run["use_ribosome"] = args.ribosome
+            run["use_ribosome"] = use_ribo
+            run["proto_route"] = use_proto
+            run["surprise_dev"] = use_surp
             run["confirmation"] = confirm_evodevo(run["winner_genome"], seed, task=args.task,
                                                   steps=args.steps, examples=args.examples, trainings=5,
-                                                  discrete_reward=args.discrete_reward)
+                                                  discrete_reward=args.discrete_reward,
+                                                  proto_route=use_proto, surprise_dev=use_surp)
             runs.append(run)
             cw = run["confirmation"]["winner"]
             nd = run["confirmation"]["no_dev"]

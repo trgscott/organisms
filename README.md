@@ -127,7 +127,12 @@ Active development lives in [substrate/](substrate/):
   Adam rule). Moving developmental blueprints into DNA (**Ribosome-in-DNA
   `Graph.dev_motifs`**) set a new continual-learning record of **`89.3%`**
   (`S1 78.6% / S2 100.0%`, `11p → 791p` born-deaf seed, **`+73.0 pp > no_dev`**,
-  `+52.8 pp > 40k Transformer`) with zero hard-coded Python growth templates.
+  `+52.8 pp > 40k Transformer`) with zero hard-coded Python growth templates;
+  adding a hybrid shared (`dm0/1`) + stationary prototype-routed specialist
+  (`dmp0`) ribosome (`--proto-ribosome`) verified exact `0.0000` cross-stage
+  isolation and `3/3` active 3-stage growth (`+4.9 pp > rand_grow`), while short
+  `500k`-step raw-RGB continual VLM evolution (`27.0%` vs `27.7%` Static) remains
+  an open search-budget frontier.
 
 Explore the full documentation:
 

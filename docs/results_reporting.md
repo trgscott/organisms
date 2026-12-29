@@ -1129,6 +1129,21 @@ snapshot**):
   - **Extreme genomic compression via Ribosome-in-DNA:** Born **literally deaf** in just **7 nodes and 11 parameters** (reading only `input(1)` scene, `no_dev = 16.3%` chance!), Seed 1232 mutated its own developmental gene `dm1` down to a crisp **3-node pure-ReLU cross-modal receptive field** (`relu(reduce(input(1), mean, axis=0))`, 0 internal params), then stamped out that exact evolved gene 6 times (`7 → 44` nodes, `11 → 791` params — **50× smaller** and **`+52.8 pp` higher** than the 40k Continual Transformer `36.5%`!), beating `no_dev` by **`+73.0 pp`**, `random_growth` (`38.3%`) by **`+51.0 pp`**, Static (`12.6%`) by **`+76.7 pp`**, and Control (`27.1%`) by **`+62.2 pp`**! *(Its `+13.7 pp` edge over `with_default_adam` [`75.6%`] came cleanly from global-step bias-correction warmup on newly expressed branches inside `Graph.rule` vs. `t=1` variance spikes in per-param Adam.)*
 - **3-stage continual balance (`m7-ribosome-3stage.json`):** Ribosome Evo-Devo beat Static (`27.1%` vs `26.5%`), Control (`20.6%`), and the 40k Continual Transformer (`22.9%`), preserving Stage 2 (`23.3%` vs `7.2%` Static and `0.9%` 40k Transformer) with Seed 1240 gaining `+11.2 pp` over `no_dev` (`26.7%` vs `15.5%`).
 
+### 18.1 Hybrid Shared + Specialist Proto-Ribosome & Autonomous Surprise Cadence (`--proto-ribosome`, `m7-*-proto-ribosome-*.json`)
+
+- **Mechanism ([evodevo.py](../substrate/evodevo.py)):** Extends `Graph.dev_motifs` with a shared-`Body` stationary-input unit-gain Hebbian prototype gate (`dg_proto_gate`: `tanh(relu(cos_sim(sensory_in, c_proto) - b_thresh) * g_gain)`, self-calibrated to `b_thresh = mu - 1.5*sd`, `g_gain = 1 / max(mu - b_thresh, 0.01)` from the birth batch — bit-exact `0.00e+00` birth identity, `0.718` within-stage activation vs `0.000000` Stage-2/3 cross-stage interference, zero task IDs) plus fast-vs-slow EMA surprise checkpoints (`loss_fast > 1.20 * loss_slow + 0.08`).
+- **Controlled ablation discovery — shared vs. specialist biology:**
+
+| Variant & Task (`3` fresh paired seeds, `max_birth = 16`) | **Proto-Ribosome (`dev=T, sel=T`)** | `no_dev` | `rand_grow` | Static (`dev=F, sel=T`) | Control (`dev=T, sel=F`) | Active Seeds |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| All-gated Proto-Ribosome, `continual_3stage_shift` (`m7-proto-ribosome-3stage.json`, `1250..1252`, `1M`/arm) | `27.1%` *(31.3, 26.4, 23.6%)* | `27.0%` | `26.2%` | `29.1%` | `20.2%` | `1/3` (`0.0, 0.0, 0.8`) |
+| **Hybrid Shared (`dm0/1`) + Specialist (`dmp0`)**, `continual_3stage_shift` (`m7-hybrid-proto-ribosome-3stage.json`, `1280..1282`, `1M`/arm) | **`22.8%`** *(20.5, 21.8, 26.0%)* | `20.5%` (**`+2.3 pp`**) | `17.9%` (**`+4.9 pp`**) | `23.1%` | `22.9%` | **`3/3` active (`6.0, 6.0, 5.2`)!** |
+| Hybrid Shared + Specialist, raw-RGB `continual_natural_vlm` (`m7-hybrid-proto-ribosome-vlm.json`, `1295..1297`, `500k`/arm) | `27.0%` *(27.0, 26.9, 27.0%)* | `27.0%` | `26.2%` | `27.7%` | `26.3%` | `0/3` (`dev_rule` dormant at `500k` 4-way split) |
+
+- **Two honest takeaways:**
+  1. **Locking every DNA motif behind a prototype gate blinded Stage-1 sensory organs at shift** (`1/3` active in `m7-proto-ribosome-3stage.json`). Separating **shared reusable motifs (`dm0/dm1`)** from a **proto-routed specialist motif (`dmp0`)** immediately flipped 3-stage developmental activation to **`3/3` seeds** (`6.0, 6.0, 5.2` growths; `+2.3 pp > no_dev`, `+4.9 pp > rand_grow`), with Seed 1280 mutating `dmp0` into a 1-op spatial `shift` specialist (`S2 = 28.6%, S3 = 20.0%`) and Seed 1281 evolving a 4-op `linear -> permute -> matmul` Gram-matrix specialist (`+3.4 pp > no_dev`, `+6.1 pp > rand_grow`).
+  2. **Per-stage convergence & search-budget frontier:** Both 3-stage (`333` steps/stage, `133` in screening) and `500k`-step raw-RGB `continual_natural_vlm` (splitting mutations 4 ways across `arch / rule / dev_rule / dev_motifs`) still tie Static (`22.8%` vs `23.1%`, `27.0%` vs `27.7%`), identifying longer per-stage lifetimes or wake-on-shift initial `dev_rule`s as the clear next lever for multi-stage continual scaling.
+
 
 
 

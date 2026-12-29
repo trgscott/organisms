@@ -758,6 +758,27 @@ physics of bit-exact `0.00e+00` residual expression (`s + alpha * call(motif)`):
   (`27.1%` vs `26.5%`), Control (`20.6%`), and 40k Continual Transformer
   (`22.9%`), preserving Stage 2 (`23.3%` vs `7.2%` Static / `0.9%` 40k TF).
 
+### Stage 29 — Hybrid Shared + Specialist Proto-Ribosome & Surprise Cadence (`--proto-ribosome`)
+
+Combined Ribosome-in-DNA (`Graph.dev_motifs`) with our CIFAR-10 continual
+breakthrough (`surprise_proto_evodevo`) inside [evodevo.py](../substrate/evodevo.py):
+a shared-`Body` stationary-input unit-gain Hebbian prototype gate
+(`dg_proto_gate`: `tanh(relu(cos_sim(sensory_in, c_proto) - b_thresh) * g_gain)`,
+self-calibrated from the birth batch for `0.00e+00` birth identity, `0.718`
+within-stage gain, and exact `0.0000` cross-stage isolation — zero task IDs)
+plus fast/slow EMA surprise checkpoints (`loss_fast > 1.20 * loss_slow + 0.08`):
+
+- **Key biological finding:** Prototype-gating *every* motif (`m7-proto-ribosome-3stage.json`)
+  blinded Stage-1 sensory organs when Stage 2 arrived (`1/3` active, `27.1%` vs
+  `29.1%` Static). Separating **shared motifs (`dm0/dm1`)** from a **proto-routed
+  specialist motif (`dmp0`)** immediately unlocked **`3/3` active 3-stage seeds**
+  (`m7-hybrid-proto-ribosome-3stage.json`: `6.0, 6.0, 5.2` growths; `22.8%` vs
+  `20.5%` `no_dev` and `17.9%` `rand_grow`, evolving spatial `shift` and
+  Gram-matrix `dmp0` specialists), while raw-RGB `continual_natural_vlm` at
+  `500k` steps (`m7-hybrid-proto-ribosome-vlm.json`: `27.0%` vs `27.7%` Static,
+  `0/3` active) showed 4-subsystem evolution stays dormant under short raw-RGB
+  screens.
+
 
 
 

@@ -1525,6 +1525,47 @@ class SubstrateTests(unittest.TestCase):
                                  steps=12, examples=32, trainings=2, dev_interval=6)
         self.assertIn("winner", r_conf)
 
+        # 3. Hybrid Shared + Specialist Proto-Ribosome (`proto_route=True`, `surprise_dev=True`):
+        #    bit-exact 0.00e+00 birth identity, unit-gain within-stage activation vs exact 0.0 cross-stage isolation,
+        #    clean pruning, and autonomous surprise-cadence lifetime + search smoke test.
+        from substrate.evodevo import continual_3stage_shift_task
+        d3 = continual_3stage_shift_task(0, train_examples=32, eval_examples=16)
+        g_pr = start([(4, 12), (6, 10)], 6)
+        g_pr.dev_rule = plateau_dev_rule()
+        g_pr.dev_motifs = start_dev_motifs(proto_route=True)
+        self.assertIn("dmp0", g_pr.dev_motifs)
+        p_pr0 = init_params(g_pr, torch.Generator().manual_seed(0))
+        xs_s1, xs_s2 = d3["train_s1"][0], d3["train_s2"][0]
+        with torch.no_grad():
+            y_pr0_s1 = forward(g_pr, p_pr0, xs_s1, torch.Generator().manual_seed(0))[0]
+            y_pr0_s2 = forward(g_pr, p_pr0, xs_s2, torch.Generator().manual_seed(0))[0]
+        edge_pr = _candidate_growth_edges(g_pr, trace_shapes(g_pr))[-1]
+        res_pr = express_motif(g_pr, p_pr0, edge_pr, "dmp0", g_pr.dev_motifs["dmp0"],
+                               torch.Generator().manual_seed(1), max_nodes=140,
+                               proto_route=True, batch_xs=xs_s1)
+        self.assertIsNotNone(res_pr)
+        g_pr1, p_pr1, lbl_pr = res_pr
+        self.assertEqual(lbl_pr, "proto_motif:dmp0")
+        with torch.no_grad():
+            y_pr1_s1 = forward(g_pr1, p_pr1, xs_s1, torch.Generator().manual_seed(0))[0]
+        torch.testing.assert_close(y_pr1_s1, y_pr0_s1, atol=1e-5, rtol=1e-5)
+        p_nudged = {k: v.detach().clone() for k, v in p_pr1.items()}
+        for k in p_nudged:
+            if k not in p_pr0 and (k.startswith("dg_a") or k.startswith("dg_o")):
+                p_nudged[k].add_(0.5)
+        with torch.no_grad():
+            d_s1 = float((forward(g_pr1, p_nudged, xs_s1, torch.Generator().manual_seed(0))[0] - y_pr0_s1).abs().mean())
+            d_s2 = float((forward(g_pr1, p_nudged, xs_s2, torch.Generator().manual_seed(0))[0] - y_pr0_s2).abs().mean())
+        self.assertGreater(d_s1, 0.05)
+        self.assertLess(d_s2, 1e-6)
+        pr_pruned = prune_unused_branch(g_pr1, p_pr1)
+        self.assertIsNotNone(pr_pruned)
+        pr_run = search_evodevo(0, task="continual_3stage_shift", evolve_dev=True, selection=True,
+                                candidates=16, steps=18, screen_steps=9, examples=32, workers=1,
+                                batch=4, verify_trainings=1, finalists=2, max_birth_nodes=16,
+                                use_ribosome=True, proto_route=True, surprise_dev=True)
+        self.assertTrue(pr_run["proto_route"] and pr_run["surprise_dev"])
+
 
 if __name__ == "__main__":
     unittest.main()
