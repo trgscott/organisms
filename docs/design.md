@@ -179,28 +179,46 @@ and the **developmental ribosome**:
   programs and coordinate-based **Hypernetworks** that unfold compact evolved
   DNA into large modular phenotypes.
 
+### Documentation roles (standing convention)
+
+To keep the repository readable as it grows, each document has a strict,
+non-overlapping role:
+
+- **[README.md](../README.md):** Plain-English front door — goals, conceptual
+  overview, headline status, and quick start. No walls of benchmark numbers.
+- **[docs/design.md](design.md):** Living blueprint — principles, roadmap,
+  freedom taxonomy, design decisions, open conceptual questions, and evidence
+  standards.
+- **[docs/design_progression.md](design_progression.md):** Plain-English
+  conceptual history of *what problems we hit, what design changes we made, and
+  why*. Avoids repeating raw percentages, seed IDs, or JSON logs.
+- **[docs/results_reporting.md](results_reporting.md):** Single source of truth
+  for all empirical numbers, tables, seeds, JSON archives, baseline
+  comparisons, ablations, negative runs, and retractions.
+- **[examples/noteworthy.html](../examples/noteworthy.html):** Visual gallery
+  explaining the most interesting evolved architectures and learning rules.
+
 ### Open design questions
 
-- **Multi-stage & natural-modality Evo-Devo (`M6-2` → `M7`):** Pure-atomic
-  Evo-Devo cleared **3/3 causal passes** on conflicting zero-replay
-  `continual_verb_shift` (`59.0%` template-free; **`89.3%` / `S2 100.0%`** with
-  Ribosome-in-DNA `Graph.dev_motifs`), and autonomous boundary-free
-  `surprise_proto_evodevo` beat `LwF`/`EWC`/`SI`/`AdamW` by `+10.6 pp` on
-  0%-replay Split-CIFAR-10 Class-IL (`28.4%`). Scaling evolved Ribosome-in-DNA
-  motifs to 3+ continual stages (`27.1%` vs `22.9%` 40k Transformer) and
-  conflicting raw-RGB shifts remains open.
+- **Multi-stage & natural-modality Evo-Devo (`M6-2` → `M7`):** Evo-Devo and
+  Ribosome-in-DNA (`Graph.dev_motifs`) now clearly beat static evolution and
+  continual Transformers on 2-stage conflicting symbolic shifts, and distilled
+  boundary-free prototype routing works strongly on 0%-replay continual
+  CIFAR-10. Scaling evolved developmental programs cleanly to 3+ continual
+  stages and conflicting raw-RGB shifts under practical search budgets remains
+  open.
 - **Persistent cross-turn raw-RGB memory & visual binding (`M6-1` / `M7`):**
-  Pure-atomic search beat the 54k `MultiTurnViTVLM` (`33.5%`) on 3/3 seeds of
-  2-turn raw-RGB `natural_dialogue` (`41.0%`, peak `47.9%` in `3,665p`), yet
-  both evolved models and the 54k ViT repaired reactively from Turn 2's cursor
-  without fusing persistent Turn-1 belief memory (`zero_state = 41.1%`). On flat
-  `natural_vision_lang`, pure-atomic search reached `39.7%` (`41.3%` Adam) vs
-  `46.0%` for the 54k `ViTVLM`.
+  Pure-atomic evolution already beats a multi-turn ViT baseline on two-turn
+  raw-RGB interactive repair, but ablations show both evolved models and the
+  ViT repair reactively from Turn 2's visual cursor rather than fusing Turn-1
+  memory. Designing and solving genuinely memory-required raw-RGB dialogue —
+  and closing the gap to ViT baselines on flat raw-RGB comprehension — remains
+  open.
 - **Gradient-free scaling, multi-head co-adaptation & IID generalization:**
-  Pure zero-`backward()` evolution beat tuned SPSA on 3 unseen discrete-reward
-  tasks (`43.3%` vs `40.8%`), while high-dimensional zero-backprop continual
-  learning (`17.6%`), 3-head `grounded_clarify` (`0/5` past 50%), and
-  IID-validated `pattern` (`0/5`) remain open frontiers.
+  Pure zero-`backward()` evolution already beats tuned SPSA on small
+  non-differentiable discrete-reward tasks, while high-dimensional
+  zero-backprop continual learning, 3-head bidirectional clarification, and
+  IID-validated sequence order generalization remain open frontiers.
 
 ### Active un-hardcoding debt (planned removals)
 
@@ -254,11 +272,8 @@ implements the **three-timescale** substrate:
 3. **Learning** (fast within-lifetime weight & working-memory updates, backprop,
    hybrid surprise/Hebbian, or pure zero-`backward()`).
 
-On conflicting zero-replay `continual_verb_shift`, pure-atomic Evo-Devo cleared
-**3/3 strict causal passes** (`59.0%` vs `20.0%` `no_dev`, `35.2%` Static,
-`36.5%` 40k Transformer), reaching **`80.1%`** with atomic ops + zero-memory
-SignSGD and **`89.3%`** (`S1 78.6% / S2 100.0%`, `11p → 791p` born-deaf seed,
-`+73.0 pp > no_dev`) under Ribosome-in-DNA (`Graph.dev_motifs`).
+For all Evo-Devo confirmation tables, ablations, and Ribosome-in-DNA results,
+see [Results reporting](results_reporting.md).
 
 ## Risks
 
