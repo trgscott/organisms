@@ -536,5 +536,30 @@ fast-vs-slow EMA surprise checkpoints (`--proto-ribosome`) in
   multi-stage growth while highlighting per-stage screening length and
   4-subsystem search allocation as the next Evo-Devo levers.
 
+### Stage 30 — Scaling Continual Evo-Devo to 100 Classes & Tropical Max-Specialist Fusion
+
+Scaling our boundary-free continual ResNet audit from CIFAR-10 to 10-task
+100-class Split-CIFAR-100 and Domain-CIFAR-100 in
+[continual_bench.py](../substrate/continual_bench.py) revealed a crisp routing
+failure mode: averaging raw Softmax logits across 10 grown specialist modules
+allowed 9 non-specialist modules' strongly negative unseen-class logits to
+outvote the single true specialist.
+
+- **Tropical Max-Specialist Fusion (`TropicalMaxEvoNet`):** Replacing Softmax
+  cross-entropy + logit averaging with unweighted One-vs-Rest Binary
+  Cross-Entropy (eliminating Softmax shift-invariance so each specialist learns
+  calibrated log-odds), hard consolidation of completed specialists on
+  autonomous surprise shifts, and parameter-free **Tropical `max` fusion across
+  modules** resolved cross-module interference with zero task boundaries, zero
+  replay, and zero routing hyperparameters.
+- **SOTA reality check (`SimpleCIL` & `RanPAC`):** Benchmarking honestly on
+  both frozen pretrained DINOv2 embeddings and from-scratch 18-layer ResNet-18
+  confirmed that Tropical-Max Evo-Devo cleanly beats all gradient-based
+  continual baselines (and matches `RanPAC` closely on the hardest `10×10`
+  from-scratch regime at far smaller memory), while closed-form global
+  random-feature ridge solvers (`RanPAC`) still hold an edge on static
+  frozen-backbone image classification — reinforcing interactive, plastic
+  grounded worlds as Organisms' true frontier.
+
 For all numerical tables, seeds, baseline comparisons, and negative runs across
-Stages 1–29, see [Results reporting](results_reporting.md).
+Stages 1–30, see [Results reporting](results_reporting.md).

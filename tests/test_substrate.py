@@ -1376,7 +1376,8 @@ class SubstrateTests(unittest.TestCase):
         #    and ContinualResNet bit-exact zero-init branch growth + ZeroMemSignSGD smoke check.
         from substrate.evodevo import _get_data, _init_evodevo_rule, _make_stages, develop_and_train, plateau_dev_rule
         from substrate.continual_bench import (
-            ContinualResNet, ProtoGatedContinualResNet, ZeroMemSignSGD,
+            ContinualResNet, ProtoGatedContinualResNet, TropicalMaxEvoNet,
+            ZeroMemSignSGD, run_continual_method,
         )
 
         orig_backward2 = torch.Tensor.backward
@@ -1417,6 +1418,34 @@ class SubstrateTests(unittest.TestCase):
         with torch.no_grad():
             yp = pnet(xb)
         self.assertEqual(tuple(yp.shape), (2, 10))
+        tnet = TropicalMaxEvoNet(width=8, branch_mid=8, num_classes=10)
+        tnet.train()
+        _ = tnet(xb, x_raw=xb)
+        self.assertGreater(tnet.batch_proto_similarity(xb), 0.9)
+        tnet.grow_branch(torch.device("cpu"))
+        _ = tnet(xb, x_raw=xb)
+        tnet.eval()
+        with torch.no_grad():
+            yt = tnet(xb)
+        self.assertEqual(tuple(yt.shape), (2, 10))
+        tiny_tasks = [
+            {
+                "classes": (0, 1),
+                "train": (torch.randn(16, 3, 32, 32, generator=torch.Generator().manual_seed(t)),
+                          torch.randint(2 * t, 2 * t + 2, (16,), generator=torch.Generator().manual_seed(t + 10))),
+                "valid": (torch.randn(8, 3, 32, 32, generator=torch.Generator().manual_seed(t + 20)),
+                          torch.randint(2 * t, 2 * t + 2, (8,), generator=torch.Generator().manual_seed(t + 30))),
+                "test": (torch.randn(8, 3, 32, 32, generator=torch.Generator().manual_seed(t + 40)),
+                         torch.randint(2 * t, 2 * t + 2, (8,), generator=torch.Generator().manual_seed(t + 50))),
+            }
+            for t in range(2)
+        ]
+        tiny_tasks[1]["classes"] = (2, 3)
+        for m_chk in ("ncm_frozen", "adamw_bce", "surprise_tropical_evodevo"):
+            r_chk = run_continual_method(tiny_tasks, m_chk, lr=1e-3, seed=0, device=torch.device("cpu"),
+                                         steps_per_task=2, batch=8, eval_class_il=True, num_classes=10)
+            self.assertIn("test_task_il", r_chk)
+            self.assertTrue(0.0 <= r_chk["test_mean"] <= 1.0)
         opt_zm = ZeroMemSignSGD(net.parameters(), lr=1e-3)
         net.train()
         net(xb).sum().backward()
