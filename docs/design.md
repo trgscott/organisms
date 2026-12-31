@@ -13,51 +13,69 @@ tables, ablations, negative runs, and retractions, see
 
 ### The goal
 
-Build a system that starts from as little as possible and, through evolution,
-can construct **any** artificial neural network structure by composing generic
-parts and operations. That range runs from simple feed-forward networks to
-convolutions, recurrent networks, transformers, and computational structures
-nobody has designed yet.
+Build a system that starts from as little as possible and, through evolution
+and within-lifetime development, can construct and adapt **any** artificial
+neural computation — its **morphology, topology, developmental program, and
+learning rules** — by composing generic parts and operations. That range runs
+from simple feed-forward networks to convolutions, recurrent networks,
+transformers, continually growing lifelong learners, and computational
+structures nobody has designed yet.
 
-Two outcomes would count as real success:
+Three connected outcomes would count as real success:
 
-- **A novel architecture that excites the field.** Rebuilding a transformer
-  from generic parts is interesting. Finding something genuinely better —
-  faster, more general, or capable of new behaviour — is the real prize.
-- **A network that learns natural language through grounded interaction**, in
-  as natural an environment as possible, rather than passive next-token
+- **A novel discovered building block.** Rebuilding a transformer from generic
+  parts is interesting. Discovering a genuinely better architecture,
+  sub-structure, or learning rule — faster, more general, or capable of new
+  behaviour at scale — is a major prize.
+- **A general system of network growth and lifelong adaptation.** Compact,
+  indirect DNA that unfolds its own morphology, topology, and plasticity over a
+  continuous lifetime with minimal researcher priors — valuable as a paradigm
+  and self-developing system in its own right, not merely as a factory for
+  static blueprints.
+- **Grounded interactive language.** An organism that learns natural language
+  through perception, memory, and interaction in a changing environment — as
+  natural an environment as possible — rather than passive next-token
   prediction over static text.
 
 Improvements must be genuinely useful, not merely unusual: better learning
 efficiency, stronger generalization, or new capabilities. Understanding *what*
-evolved and *why* it works is part of the research.
+evolved, *how* it develops, and *why* it works is part of the research.
 
 ### Principles
 
 - **Total freedom, with one fixed boundary.** In the long run, only compute
-  and size limits are fixed by the researcher. Topology, operations and their
-  composition, interfaces, memory, learning rules, mutation policies,
-  population structure, and eventually objectives are all meant to be
-  evolvable. Temporary fixed choices in a milestone experiment are declared
-  explicitly as limits of that experiment, never disguised as design principles.
-- **Efficient expressiveness.** Being able to express an architecture "in
-  principle" is not enough. The representation must express modern structures
-  efficiently, which requires multi-dimensional tensors, shared weights,
-  collections, reductions, sequential loops, and content-based routing built
-  from generic parts — never named modules such as a supplied attention layer.
-- **One base system.** Every capability is available and evolvable by default.
-  Controlled comparisons disable a capability explicitly rather than hiding
-  features behind opt-in flags.
+  and size limits are fixed by the researcher. Morphology (compute primitives,
+  temporal/state dynamics, and eventually spatial/embodied form), topology,
+  interfaces, memory, developmental growth programs, learning rules (both
+  gradient-based and gradient-free), mutation policies, population structure,
+  and eventually objectives are all meant to be evolvable. Temporary fixed
+  choices in a milestone experiment are declared explicitly as limits of that
+  experiment, never disguised as design principles.
+- **Efficient expressiveness & indirect encoding.** Being able to express an
+  architecture "in principle" is not enough. The representation must express
+  modern structures efficiently from generic parts — multi-dimensional tensors,
+  shared weights, collections, reductions, sequential and iterative loops,
+  reusable modules, and content-based routing, never named layers such as a
+  supplied attention block. To scale to large brains without searching over
+  millions of individual edges, developmental rules and blueprints belong
+  inside DNA while base tensor physics stays fixed outside it.
+- **One base system.** Every capability is available and evolvable by default
+  (including both backpropagation and gradient-free plasticity inside the same
+  learning-rule representation). Controlled comparisons disable a capability
+  explicitly rather than hiding features behind opt-in flags.
 - **No cheating and no scaffolding.** No task-specific structure, no hidden
   archive subsidies for target operations, no compound architecture macros
   masquerading as atomic rediscovery, and no curriculum or seeded solution that
   a claim cannot stand without.
 - **Three timescales: Evolution → Development → Learning.** Cross-generational
-  **Evolution** is pure Darwinian (fresh weights at birth, evolving compact
-  seeds, learning rules `Graph.rule`, and developmental rules `Graph.dev_rule`).
-  **Development** modifies topology and consolidates synaptic plasticity
-  *within* one continuous lifetime via function-preserving growth. **Learning**
-  updates weights and working memory rapidly via automatic differentiation.
+  **Evolution** is pure Darwinian (fresh weights at birth, co-evolving compact
+  seeds, learning rules `Graph.rule`, developmental controllers
+  `Graph.dev_rule`, and genome-encoded developmental blueprints
+  `Graph.dev_motifs`). **Development** grows, prunes, and specializes structure
+  while consolidating synaptic plasticity *within* one continuous lifetime via
+  function-preserving edits. **Learning** updates weights and working memory
+  rapidly via evolved plasticity rules (backpropagation, local Hebbian/surprise
+  signals, or purely gradient-free updates).
 - **Weight inheritance is opt-in, not default.** Our Milestone 5b v3 A/B proved
   that Lamarckian weight inheritance across generations hurts from-scratch
   architecture search (`-27.8 pp`, 0/5 paired wins) by letting poor topologies

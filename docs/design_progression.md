@@ -561,5 +561,25 @@ outvote the single true specialist.
   frozen-backbone image classification — reinforcing interactive, plastic
   grounded worlds as Organisms' true frontier.
 
+### Stage 31 — Cursor-Free Memory-Required Raw-RGB Dialogue (`natural_dialogue_mem`)
+
+To close the reactive Turn-2 cursor shortcut found in Stage 26, we built a
+cursor-free, strictly memory-required two-turn raw-RGB + raw-character world in
+[natural_world.py](../substrate/natural_world.py) using symmetric 8-object
+2-regular Latin-Ring scenes (every color and every shape appearing twice so
+reactive single-turn models face a strict Bayes ceiling).
+
+- **Design lessons:** Building the hand-built expressiveness witness exposed
+  both an area-vs-color confounding pitfall in naive mean-RGB pooling (cured by
+  peak-RGB + max-channel shape factorization) and a subtle validation-ring
+  familiarity trap (cured by exact 50/50 twin sampling on validation).
+- **The 3-cliff co-adaptation frontier:** While the compact 29-primitive
+  additive log-odds witness cleanly demonstrated persistent raw-RGB memory
+  (outperforming a much larger multi-turn ViT whose single CLS state token
+  barely used memory at all), from-scratch pure-atomic search at laptop budgets
+  was stopped by needing raw-character n-grams, factorized RGB perception, and
+  expanded per-patch belief memory to co-emerge at once — pinpointing modular
+  co-adaptation and developmental staging as the central Milestone 7 challenge.
+
 For all numerical tables, seeds, baseline comparisons, and negative runs across
-Stages 1–30, see [Results reporting](results_reporting.md).
+Stages 1–31, see [Results reporting](results_reporting.md).

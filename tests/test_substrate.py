@@ -1184,6 +1184,29 @@ class SubstrateTests(unittest.TestCase):
                   "control_no_feedback_mean", "control_shuffled_chars_mean", "control_world_only_mean"):
             self.assertIn(k, nd_conf["winner"])
 
+        # Milestone 7: Cursor-free, strictly memory-required `natural_dialogue_mem` (8-obj 2-regular Latin rings).
+        from substrate.natural_world import (
+            _MEM_RING_HO, _MEM_RING_TRAIN, _MEM_RING_VALID,
+            eval_multiturn_vit_vlm_mem, natural_dialogue_mem_task, natural_dialogue_mem_witness,
+        )
+        for ring in (_MEM_RING_TRAIN, _MEM_RING_VALID, _MEM_RING_HO):
+            self.assertEqual(len(ring), 8)
+            self.assertEqual(len(set(ring)), 8)
+            for v in range(4):
+                self.assertEqual(sum(c == v for c, _ in ring), 2)
+                self.assertEqual(sum(s == v for _, s in ring), 2)
+        ndm_data = natural_dialogue_mem_task(0, train_examples=32, eval_examples=16)
+        ndm_wit = natural_dialogue_mem_witness(width=12, state_dim=16)
+        self.assertEqual(check(ndm_wit), [(N_PATCHES,), (16,)])
+        mtm_res = eval_multiturn_vit_vlm_mem(ndm_data, d_model=16, n_layers=1, steps=4, batch=16, seeds=1)
+        self.assertIn("control_zero_state_repair", mtm_res)
+        ndm_run = search(0, candidates=12, workers=1, steps=6, examples=32, task="natural_dialogue_mem",
+                         ecological_fitness=True, verify_trainings=1, finalists=2)
+        ndm_conf = confirm(ndm_run["winner_genome"], 0, steps=6, examples=32, trainings=2, task="natural_dialogue_mem")
+        for k in ("held_out_repair_only_mean", "control_zero_state_mean", "control_zero_state_repair_mean",
+                  "control_no_feedback_mean", "control_shuffled_chars_mean", "control_world_only_mean"):
+            self.assertIn(k, ndm_conf["winner"])
+
     def test_milestone62_evodevo_function_preservation_dev_rules_and_search(self):
         import math
         from substrate.evodevo import (

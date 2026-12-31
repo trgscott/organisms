@@ -28,7 +28,9 @@ from substrate.tasks import (
     pattern_task, pattern_xor_task, unsegmented_lookup_task,
 )
 from substrate.training import accuracy, bounded_loss, example_losses, train
-from substrate.natural_world import natural_dialogue_task, natural_vision_lang_task
+from substrate.natural_world import (
+    natural_dialogue_mem_task, natural_dialogue_task, natural_vision_lang_task,
+)
 from substrate.world import (
     grounded_clarify_task, grounded_dialogue_task, grounded_prod_task,
     grounded_rel_task, grounded_vocab_task,
@@ -77,6 +79,8 @@ def _data(seed: int, examples: int, task: str = "pattern") -> dict:
             _DATA[key] = natural_vision_lang_task(seed, train_examples=examples)
         elif task == "natural_dialogue":
             _DATA[key] = natural_dialogue_task(seed, train_examples=examples)
+        elif task == "natural_dialogue_mem":
+            _DATA[key] = natural_dialogue_mem_task(seed, train_examples=examples)
         else:
             raise ValueError(f"unknown task {task!r}")
     return _DATA[key]
@@ -1189,7 +1193,7 @@ def confirm(genome: dict, data_seed: int, *, steps: int, examples: int, training
         extra_env_scores: dict[str, list[float]] = {}
         if with_extras and task == "grounded_prod":
             extra_env_scores["control_shuffled_utt"] = []
-        elif with_extras and task in ("grounded_dialogue", "natural_dialogue"):
+        elif with_extras and task in ("grounded_dialogue", "natural_dialogue", "natural_dialogue_mem"):
             extra_env_scores["held_out_repair_only"] = []
             extra_env_scores["control_zero_state"] = []
             extra_env_scores["control_zero_state_repair"] = []
@@ -1205,7 +1209,7 @@ def confirm(genome: dict, data_seed: int, *, steps: int, examples: int, training
             if with_extras and task == "grounded_prod":
                 extra_env_scores["control_shuffled_utt"].append(
                     accuracy(candidate, params, *data["held_out"], env=env, shuffle_tokens=True))
-            elif with_extras and task in ("grounded_dialogue", "natural_dialogue"):
+            elif with_extras and task in ("grounded_dialogue", "natural_dialogue", "natural_dialogue_mem"):
                 extra_env_scores["held_out_repair_only"].append(
                     accuracy(candidate, params, *data["held_out"], env=env, repair_only=True))
                 extra_env_scores["control_zero_state"].append(
@@ -1261,7 +1265,7 @@ def main():
                                            "grounded_rel", "grounded_vocab",
                                            "grounded_prod", "grounded_dialogue",
                                            "grounded_clarify", "natural_vision_lang",
-                                           "natural_dialogue"),
+                                           "natural_dialogue", "natural_dialogue_mem"),
                         default="pattern")
     parser.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2])
     parser.add_argument("--candidates", type=int, default=2000)

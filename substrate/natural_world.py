@@ -932,6 +932,269 @@ def eval_multiturn_vit_vlm(data: dict, *, d_model: int = 48, n_layers: int = 2,
     return {"parameters": n_params, **{k: sum(v) / len(v) for k, v in out.items()}}
 
 
+# Exact 8-object 2-regular Latin rings: every color appears TWICE and every shape appears TWICE!
+# `RING_VALID` keeps `HELD_OUT_COMBOS` 100% untouched while exact 50/50 target selection cancels
+# any seen-vs-unseen familiarity shortcut (`linear_start` = exact 12.5% chance on valid).
+_MEM_RING_TRAIN = sorted(TRAIN_COMBOS_DISJOINT)
+_MEM_RING_VALID = sorted(VALID_COMBOS) + [(0, 2), (1, 3), (2, 0), (3, 1)]
+_MEM_RING_HO = sorted(HELD_OUT_COMBOS) + sorted(VALID_COMBOS)
+
+_MEM_YES_TEMPLATES = {
+    "train": ("yes keep that one", "yes stay there", "yes that is right"),
+    "valid": ("yes hold that spot", "yes stick with it"),
+    "held_out": ("yes leave it there", "yes keep it now"),
+}
+_MEM_NO_ATTR_TEMPLATES = {
+    "train": ("no pick the {a} one", "no find the {a} shape", "no grab a {a} object"),
+    "valid": ("no select the {a} item", "no choose the {a} piece"),
+    "held_out": ("no touch the {a} form", "no point to the {a} mark"),
+}
+
+
+def _make_natural_dialogue_mem_split(seed: int, n_examples: int, *, split: str,
+                                     noise_std: float = 0.10,
+                                     zero_text: bool = False,
+                                     zero_feedback: bool = False,
+                                     shuffle_chars: bool = False) -> tuple[list[torch.Tensor], torch.Tensor]:
+    """Generate cursor-free, strictly memory-required 2-turn raw-RGB + raw-char episodes.
+
+    Uses 8-object 2-regular Latin-Ring scenes (every color appears twice, every shape appears
+    twice; 100% unseen `(color, shape)` objects on `held_out`):
+      - Turn 1 names ONE attribute (`"pick the crimson one"`, matching exact 2 twins -> 50% T1 ceiling).
+      - Turn 2 renders NO cursor on `patches2` (same objects + fresh sensor noise) and replies:
+          * `"yes keep that one"` if `a1 == target` (requires remembering `a1` -> `12.5%` if `zero_state`!),
+          * `"no pick the circle one"` (complementary attribute, never repeating Turn 1!) if `a1 != target`
+            (exact 2 matching objects -> `50.0%` repair ceiling if `zero_state`, `100.0%` with Turn-1 memory!).
+      - Overall Bayes-optimal ceilings: `full = 100%`, `no_feedback = 50%`, `zero_state <= 31.25%`, `world_only = 12.5%`.
+    """
+    gen = torch.Generator().manual_seed(seed)
+    t1 = torch.zeros(n_examples, MAX_TEXT_LEN, CHAR_VOCAB_SIZE)
+    t2_yes = torch.zeros(n_examples, MAX_TEXT_LEN, CHAR_VOCAB_SIZE)
+    t2_no = torch.zeros(n_examples, MAX_TEXT_LEN, CHAR_VOCAB_SIZE)
+    p1 = torch.zeros(n_examples, N_PATCHES, PATCH_DIM)
+    p2 = torch.zeros(n_examples, N_PATCHES, PATCH_DIM)
+    targets = torch.zeros(n_examples, dtype=torch.long)
+    ring = _MEM_RING_TRAIN if split == "train" else (_MEM_RING_VALID if split == "valid" else _MEM_RING_HO)
+
+    for done in range(n_examples):
+        ask_color = bool(int(torch.randint(2, (1,), generator=gen).item()) == 0)
+        val = int(torch.randint(4, (1,), generator=gen).item())
+        operm = torch.randperm(8, generator=gen).tolist()
+        pairs = [ring[k] for k in operm]
+        m_idx = [j for j, p in enumerate(pairs) if p[0 if ask_color else 1] == val]
+        if split == "held_out":
+            t_slot = next(j for j in m_idx if pairs[j] in HELD_OUT_COMBOS)
+        else:
+            # Exact 50/50 between the two twins on both `train` and `valid` (zero familiarity bias!).
+            t_slot = m_idx[int(torch.randint(2, (1,), generator=gen).item())]
+
+        cells = torch.randperm(N_PATCHES, generator=gen)[:8].tolist()
+        t_cell = cells[t_slot]
+        tc, ts = pairs[t_slot]
+        w_c = _COLOR_WORDS[tc][int(torch.randint(2, (1,), generator=gen).item())]
+        w_s = _SHAPE_WORDS[ts][int(torch.randint(2, (1,), generator=gen).item())]
+        a1_w, a2_w = (w_c, w_s) if ask_color else (w_s, w_c)
+        tm1 = _SINGLE_ATTR_TEMPLATES[split][int(torch.randint(len(_SINGLE_ATTR_TEMPLATES[split]), (1,), generator=gen).item())]
+        tmy = _MEM_YES_TEMPLATES[split][int(torch.randint(len(_MEM_YES_TEMPLATES[split]), (1,), generator=gen).item())]
+        tmn = _MEM_NO_ATTR_TEMPLATES[split][int(torch.randint(len(_MEM_NO_ATTR_TEMPLATES[split]), (1,), generator=gen).item())]
+        s1, sy, sn = tm1.format(a=a1_w), tmy, tmn.format(a=a2_w)
+        if shuffle_chars:
+            def _shuf(s: str) -> str:
+                cs = list(s)
+                cp = torch.randperm(len(cs), generator=gen).tolist()
+                return "".join(cs[k] for k in cp)
+            s1, sy, sn = _shuf(s1), _shuf(sy), _shuf(sn)
+        if not zero_text:
+            t1[done] = _encode_chars(s1)
+            if not zero_feedback:
+                t2_yes[done] = _encode_chars(sy)
+                t2_no[done] = _encode_chars(sn)
+        p1[done] = _render_scene_patches(cells, pairs, gen, noise_std=noise_std)
+        p2[done] = p1[done] + torch.randn(N_PATCHES, PATCH_DIM, generator=gen) * 0.05
+        targets[done] = t_cell
+
+    return [t1, p1, p2, t2_yes, t2_no, targets], targets
+
+
+def natural_dialogue_mem_rollout(run, params, xs: list[torch.Tensor], generator, *,
+                                 hard_only: bool = False,
+                                 zero_state: bool = False) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Cursor-free 2-turn rollout requiring genuine persistent Turn-1 visual-linguistic belief memory."""
+    t1, p1, p2, t2_yes, t2_no, tgt = xs[0], xs[1], xs[2], xs[3], xs[4], xs[5]
+    bsz = len(t1)
+    in_shapes = getattr(run, "input_shapes", None)
+    state_dim = in_shapes[2][0] if in_shapes else INITIAL_STATE_DIM
+    h0 = torch.zeros(bsz, state_dim, dtype=t1.dtype)
+
+    out1 = run(params, [t1, p1, h0], generator)
+    logits1 = out1[0].expand(bsz, N_PATCHES)
+    state1 = out1[1].expand(bsz, state_dim)
+    if zero_state:
+        state1 = torch.zeros_like(state1)
+
+    a1 = logits1.argmax(-1)
+    hard_a1 = F.one_hot(a1, num_classes=N_PATCHES).to(t1.dtype)
+    if hard_only:
+        a1_oh = hard_a1
+    else:
+        p_sm = F.softmax(logits1, dim=-1)
+        a1_oh = hard_a1 + p_sm - p_sm.detach()
+
+    t_oh = F.one_hot(tgt, num_classes=N_PATCHES).to(t1.dtype)
+    is_hit = (a1_oh * t_oh).sum(-1).view(bsz, 1, 1)
+    t2 = is_hit * t2_yes + (1.0 - is_hit) * t2_no
+
+    out2 = run(params, [t2, p2, state1], generator)
+    logits2 = out2[0].expand(bsz, N_PATCHES)
+    return logits1, logits2, a1
+
+
+def _make_natural_dialogue_mem_env() -> dict:
+    def train_loss(run, params, batch_xs, batch_y, generator) -> torch.Tensor:
+        logits1, logits2, _ = natural_dialogue_mem_rollout(run, params, batch_xs, generator, hard_only=False)
+        return 0.5 * F.cross_entropy(logits1, batch_y) + F.cross_entropy(logits2, batch_y)
+
+    def valid_brier(run, params, xs, y, generator) -> float:
+        with torch.no_grad():
+            _, logits2, _ = natural_dialogue_mem_rollout(run, params, xs, generator, hard_only=True)
+            if not torch.isfinite(logits2).all():
+                return 1e9
+            probs = F.softmax(logits2, dim=-1)
+            oh = F.one_hot(y, num_classes=N_PATCHES).float()
+            val = float(0.5 * ((probs - oh) ** 2).sum(-1).mean())
+        return val if math.isfinite(val) else 1e9
+
+    def eval_accuracy(run, params, xs, y, generator, *,
+                      zero_state: bool = False, repair_only: bool = False) -> float:
+        with torch.no_grad():
+            _, logits2, a1 = natural_dialogue_mem_rollout(run, params, xs, generator,
+                                                          hard_only=True, zero_state=zero_state)
+            if not torch.isfinite(logits2).all():
+                return 0.0
+            correct = (logits2.argmax(-1) == y).float()
+            if repair_only:
+                mask = (a1 != y)
+                if not bool(mask.any()):
+                    return 0.0
+                return float(correct[mask].mean())
+            return float(correct.mean())
+
+    def eval_cases(run, params, xs, y, generator, *, limit: int = 64) -> list[float]:
+        n = min(len(y), limit)
+        sub_xs = [t[:n] for t in xs]
+        sub_y = y[:n]
+        with torch.no_grad():
+            _, logits2, _ = natural_dialogue_mem_rollout(run, params, sub_xs, generator, hard_only=True)
+            if not torch.isfinite(logits2).all():
+                return [1e9] * n
+            per = F.cross_entropy(logits2, sub_y, reduction="none")
+            return [float(v) if math.isfinite(float(v)) else 1e9 for v in per.tolist()]
+
+    return {
+        "input_shapes": [(MAX_TEXT_LEN, CHAR_VOCAB_SIZE), (N_PATCHES, PATCH_DIM), (INITIAL_STATE_DIM,)],
+        "output_shapes": [(N_PATCHES,), (INITIAL_STATE_DIM,)],
+        "state_io": (2, 1),
+        "train_loss": train_loss,
+        "valid_brier": valid_brier,
+        "accuracy": eval_accuracy,
+        "example_losses": eval_cases,
+    }
+
+
+def natural_dialogue_mem_task(seed: int, *, train_examples: int = 2048, eval_examples: int = 600,
+                              noise_std: float = 0.10) -> dict:
+    """Milestone 7: Cursor-Free Memory-Required Raw-RGB + Raw-Char 2-Turn Interactive Repair."""
+    return {
+        "train": _make_natural_dialogue_mem_split(seed * 1000 + 1, train_examples, split="train", noise_std=noise_std),
+        "valid": _make_natural_dialogue_mem_split(seed * 1000 + 2, eval_examples, split="valid", noise_std=noise_std),
+        "held_out": _make_natural_dialogue_mem_split(seed * 1000 + 3, eval_examples, split="held_out", noise_std=noise_std),
+        "control_no_feedback": _make_natural_dialogue_mem_split(seed * 1000 + 4, eval_examples, split="held_out",
+                                                                noise_std=noise_std, zero_feedback=True),
+        "control_shuffled_chars": _make_natural_dialogue_mem_split(seed * 1000 + 5, eval_examples, split="held_out",
+                                                                   noise_std=noise_std, shuffle_chars=True),
+        "control_world_only": _make_natural_dialogue_mem_split(seed * 1000 + 6, eval_examples, split="held_out",
+                                                               noise_std=noise_std, zero_text=True),
+        "env": _make_natural_dialogue_mem_env(),
+    }
+
+
+def natural_dialogue_mem_witness(width: int = 24, state_dim: int = 16) -> Graph:
+    """Hand-built 29-primitive factorized Additive Log-Odds witness for `natural_dialogue_mem` (NEVER given to search)."""
+    b = Builder((MAX_TEXT_LEN, CHAR_VOCAB_SIZE), (N_PATCHES, PATCH_DIM), (state_dim,))
+    tx, im, st = b.input(0), b.input(1), b.input(2)
+    t3 = b.add("concat", b.add("shift", tx, axis=0, k=-1), tx, b.add("shift", tx, axis=0, k=1), axis=1)
+    q = b.add("reduce", b.add("relu", b.linear(t3, "c1", CHAR_VOCAB_SIZE * 3, width)), kind="max", axis=0)
+    im3 = b.add("reshape", im, shape=[N_PATCHES, 36, 3])
+    col = b.add("reduce", im3, kind="max", axis=1)   # area-invariant peak RGB (16, 3)
+    shp = b.add("reduce", im3, kind="max", axis=2)   # color-invariant shape silhouette (16, 36)
+    vc = b.add("relu", b.linear(col, "vc", 3, 16))
+    vs = b.add("relu", b.linear(shp, "vs", 36, 16))
+    match = b.add("add",
+                  b.add("reduce", b.add("mul", vc, b.linear(q, "qc", width, 16)), kind="sum", axis=1),
+                  b.add("reduce", b.add("mul", vs, b.linear(q, "qs", width, 16)), kind="sum", axis=1))
+    mem_prior = st if state_dim == N_PATCHES else b.linear(st, "mem", state_dim, N_PATCHES)
+    logits = b.add("add", match, mem_prior)
+    next_st = b.add("sub", logits, b.add("reduce", logits, kind="max", axis=0, keep=True))
+    if state_dim != N_PATCHES:
+        next_st = b.linear(next_st, "sout", N_PATCHES, state_dim)
+    return b.graph(logits, next_st)
+
+
+def eval_multiturn_vit_vlm_mem(data: dict, *, d_model: int = 48, n_layers: int = 2,
+                               lr: float = 3e-3, weight_decay: float = 0.02, dropout: float = 0.05,
+                               steps: int = 1000, batch: int = 64, seeds: int = 3) -> dict:
+    """Fair tuned `MultiTurnViTVLM` (~54k params) baseline on cursor-free `natural_dialogue_mem`."""
+    xs_tr, y_tr = data["train"]
+    n_params = 0
+    keys = ("valid", "held_out", "held_out_repair_only", "control_zero_state",
+            "control_zero_state_repair", "control_no_feedback",
+            "control_shuffled_chars", "control_world_only")
+    out = {k: [] for k in keys}
+
+    def rollout_mt(model: MultiTurnViTVLM, xs: list[torch.Tensor], *, hard_only: bool, zero_state: bool = False):
+        t1, p1, p2, t2y, t2n, tgt = xs[0], xs[1], xs[2], xs[3], xs[4], xs[5]
+        bsz = len(t1)
+        h0 = torch.zeros(bsz, model.state_dim, dtype=t1.dtype)
+        l1, s1 = model.step(t1, p1, h0)
+        if zero_state:
+            s1 = torch.zeros_like(s1)
+        a1 = l1.argmax(-1)
+        hard_a1 = F.one_hot(a1, num_classes=N_PATCHES).to(t1.dtype)
+        a1_oh = hard_a1 if hard_only else (hard_a1 + F.softmax(l1, dim=-1) - F.softmax(l1, dim=-1).detach())
+        is_hit = (a1_oh * F.one_hot(tgt, num_classes=N_PATCHES).to(t1.dtype)).sum(-1).view(bsz, 1, 1)
+        t2 = is_hit * t2y + (1.0 - is_hit) * t2n
+        l2, _ = model.step(t2, p2, s1)
+        return l1, l2, a1
+
+    for s in range(seeds):
+        torch.manual_seed(s)
+        gen = torch.Generator().manual_seed(s)
+        model = MultiTurnViTVLM(d_model=d_model, n_layers=n_layers, dropout=dropout)
+        n_params = sum(p.numel() for p in model.parameters())
+        opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
+        for _ in range(steps):
+            idx = torch.randint(len(y_tr), (batch,), generator=gen)
+            b_xs = [t[idx] for t in xs_tr]
+            l1, l2, _ = rollout_mt(model, b_xs, hard_only=False)
+            lv = 0.5 * F.cross_entropy(l1, y_tr[idx]) + F.cross_entropy(l2, y_tr[idx])
+            opt.zero_grad(set_to_none=True)
+            lv.backward()
+            opt.step()
+        model.eval()
+        with torch.no_grad():
+            for sp in ("valid", "held_out", "control_no_feedback", "control_shuffled_chars", "control_world_only"):
+                ex, ey = data[sp]
+                _, l2, a1 = rollout_mt(model, ex, hard_only=True)
+                out[sp].append(float((l2.argmax(-1) == ey).float().mean()))
+                if sp == "held_out":
+                    mask = (a1 != ey)
+                    out["held_out_repair_only"].append(float((l2.argmax(-1) == ey).float()[mask].mean()) if bool(mask.any()) else 0.0)
+                    _, l2z, _ = rollout_mt(model, ex, hard_only=True, zero_state=True)
+                    out["control_zero_state"].append(float((l2z.argmax(-1) == ey).float().mean()))
+                    out["control_zero_state_repair"].append(float((l2z.argmax(-1) == ey).float()[mask].mean()) if bool(mask.any()) else 0.0)
+    return {"parameters": n_params, **{k: sum(v) / len(v) for k, v in out.items()}}
+
+
 def run_benchmark(*, seeds: int = 3, steps: int = 1000, examples: int = 2048):
     torch.set_num_threads(1)
     from substrate.search import start as start_graph

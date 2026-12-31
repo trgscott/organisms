@@ -1,24 +1,29 @@
 # Organisms
 
-**Can evolution build any neural network architecture — and learn language through
-grounded interaction — starting from generic parts and no built-in
-priors?**
+**Can evolution and development build any neural computation — and learn
+language through grounded interaction — starting from generic parts and almost
+no built-in priors?**
 
-Organisms is an open-ended machine learning research project exploring two
-long-term ambitions:
+Organisms is an open-ended machine learning research project exploring three
+connected long-term ambitions:
 
-1. **Unconstrained architectural evolution and development.** Start from the smallest valid
-   network and evolve or develop *any* neural computation of any size — feed-forward nets,
-   convolutions, recurrent networks, transformers, and structures nobody has
-   designed yet — by composing generic tensor primitives rather than assembling
-   pre-built blocks like `Conv2d` or `MultiHeadAttention`.
-2. **Grounded interactive language.** Learn natural language in as natural an
-   environment as possible through grounded interaction with a teacher, rather
-   than passive next-token prediction over static text. A key question is whether this will result in scientifically interesting and new scalable architectures.
+1. **Unconstrained discovery of architectures and learning rules.** Start from
+   the smallest valid network and evolve *any* neural computation — feed-forward
+   nets, convolutions, recurrent networks, transformers, and novel structures or
+   optimizers nobody has designed yet — by composing generic tensor primitives
+   rather than assembling pre-built blocks like `Conv2d` or `MultiHeadAttention`.
+2. **Self-developing, continually adapting organisms.** Evolve compact indirect
+   DNA that unfolds its own morphology, topology, developmental growth program,
+   and plasticity (gradient-based or gradient-free) across a continuous lifetime
+   — treating the *system of growth and lifelong adaptation itself* as a
+   first-class goal alongside any individual structure it discovers.
+3. **Grounded interactive language.** Learn natural language in as natural an
+   environment as possible through perception, memory, and grounded interaction
+   over time, rather than passive next-token prediction over static text.
 
-**Neither ambition has been achieved yet.** This repository is an active,
-openly audited research workspace: negative runs, hidden-bias audits, and
-retracted claims are recorded alongside breakthroughs.
+**None of these ambitions has been achieved at full scale yet.** This repository
+is an active, openly audited research workspace: negative runs, hidden-bias
+audits, and retracted claims are recorded alongside breakthroughs.
 
 ---
 

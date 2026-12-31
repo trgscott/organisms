@@ -1209,6 +1209,55 @@ optional compact per-module **Empirical-Bayes QDA (`+ EB-QDA`)** fusion:
 
 - **Honest scientific synthesis:** `surprise_tropical_evodevo` dominates every gradient-based continual learner (`AdamW`, `AdamW-BCE`, `EWC`, `SI`, `LwF`, `LwF-BCE`) across all regimes with zero task boundaries, near-zero forgetting, and `#1` Task-IL (`94.0%` DINOv2, `57.0%` `10×10` ResNet-18), and matches `RanPAC` within `1.0 pp` on the hardest `10×10` from-scratch regime at `7×` less state — while **`RanPAC`** still holds the clear Class-IL lead whenever a rich frozen trunk (`DINOv2` or `50+5×10` base classes) allows closed-form global ridge regression over tens of millions of Gram-matrix floats.
 
+---
+
+## 20. Cursor-Free Memory-Required Raw-RGB + Raw-Char Dialogue (`natural_dialogue_mem`, `m7-natural-dialogue-mem-v2.json`)
+
+To close the reactive Turn-2 cursor shortcut exposed in Section 16 (`zero_state =
+41.1%` vs `41.0%` on `natural_dialogue`), we built **`natural_dialogue_mem`** in
+[natural_world.py](../substrate/natural_world.py):
+
+- **Shortcut-free 8-object 2-regular Latin-Ring scenes:** Every color appears
+  exact twice and every shape appears exact twice across `train`, `valid`
+  (50/50 twins, `HELD_OUT_COMBOS` untouched), and `held_out` (all 8 objects
+  100% unseen in training, target strictly in `HELD_OUT_COMBOS`).
+- **Cursor-free 2-turn split-attribute repair:** Turn 1 names one attribute
+  (`50%` ceiling). Turn 2 draws **no cursor** on `patches2` and replies `"yes"`
+  if `a1 == target` (exact `12.5%` ceiling if `zero_state`) or `"no"` + the
+  complementary attribute if `a1 != target` (never repeating Turn 1; exact
+  `50%` repair ceiling if `zero_state`). Overall Bayes-optimal ceilings:
+  **`full = 100%`**, `no_feedback = 50%`, **`zero_state <= 31.25%`**,
+  `world_only = 12.5%`.
+- **Pre-declared paired confirmation (`runs/m7-natural-dialogue-mem-v2.json`,
+  seeds `1320..1322`, `1,000,000` steps/arm, `examples = 2048`,
+  `--ecological-fitness`, pure-atomic defaults with `resize_state` & `loop`):**
+
+| Model / Arm (`3` seeds, `steps = 1000`, `2048` ex) | Params | `valid` | **`held_out`** *(per seed)* | **`ho_rep`** | `0_state` *(mem drop)* | `no_fb` | `shuf_c` | `world` | Status |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| `linear_start` (`D = 2`) | 903 | `12.2%` | `6.2%` | `1.6%` | `5.9%` *(+0.3 pp)* | `7.9%` | `6.4%` | `5.9%` | Exact chance valid (`12.2%`) |
+| Hand-built `witness_mem` *(29-prim, `D = 16`)* | **3,496** | **`54.7%`** | **`34.5%`** | **`24.3%`** | **`20.2%`** *(**`+14.3 pp`**)* | `26.7%` | `16.8%` | `9.2%` | Expressiveness witness (`+9.5 pp > ViT`) |
+| Tuned `MultiTurnViTVLM` *(54k, `lr = 3e-3`)* | 54,305 | `42.2%` | `25.0%` | `7.7%` | `24.3%` *(+0.7 pp)* | `21.6%` | `16.1%` | `12.9%` | Fair baseline (fails to use state!) |
+| **Pure-Atomic Selection (`1320..1322`, `1M`)** | 671–5,004 | **`19.0%`** | **`18.1%`** *(23.5, 15.7, 15.1%)* | `10.9%` | `17.2%` *(+0.9 pp)* | `17.0%` | `18.0%` | `17.8%` | **Open (`3/3 > ctrl`, `0/3` memory emergence)** |
+| Control (`selection=False`, `1320..1322`, `1M`) | 685–903 | `16.6%` | `13.1%` *(16.2, 14.5, 8.5%)* | `7.1%` | `12.2%` *(+0.9 pp)* | `11.5%` | `14.2%` | `11.9%` | No-selection control |
+
+- **Honest scientific findings:**
+  1. **Expressiveness verified & 54k ViT memory bottleneck exposed:** The 26-node,
+     3,496-param 29-primitive `witness_mem` (area-invariant peak RGB +
+     color-invariant shape + Additive Log-Odds `match + state`) hit **`54.7%`
+     valid / `34.5%` held-out** (`+14.3 pp` held-out memory drop, `24.3%`
+     repair), beating the 15.5× larger 54k `MultiTurnViTVLM` (`25.0%`, `7.7%`
+     repair, **`+0.7 pp` memory drop** — confirming that a single CLS memory
+     token fails to carry a 16-patch raw-RGB belief map).
+  2. **Clean diagnosis of the 3-cliff pure-atomic co-adaptation frontier:**
+     Selection beat paired controls 3/3 (`18.1%` vs `13.1%`, `+5.0 pp`; Seed
+     1322 crossed cross-modal binding on `valid` at `24.0%` via `scan + matmul
+     + mul`, and Seed 1320 expanded `D = 2 → 22` with `loop`), yet controls
+     honestly caught that Seed 1320 (`world = 23.5%`) relied on visual
+     familiarity while Seed 1322 (`D = 2`) had not yet widened state — showing
+     that simultaneously evolving raw-char n-grams, area-invariant raw-RGB
+     factorization, and `D = 2 → 16` per-patch belief memory from scratch inside
+     1M steps remains an open Milestone 7 frontier.
+
 
 
 
