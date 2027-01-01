@@ -737,14 +737,14 @@ def natural_dialogue_rollout(run, params, xs: list[torch.Tensor], generator, *,
     return logits1, logits2, a1
 
 
-def _make_natural_dialogue_env() -> dict:
+def _make_dialogue_env(rollout_fn) -> dict:
     def train_loss(run, params, batch_xs, batch_y, generator) -> torch.Tensor:
-        logits1, logits2, _ = natural_dialogue_rollout(run, params, batch_xs, generator, hard_only=False)
+        logits1, logits2, _ = rollout_fn(run, params, batch_xs, generator, hard_only=False)
         return 0.5 * F.cross_entropy(logits1, batch_y) + F.cross_entropy(logits2, batch_y)
 
     def valid_brier(run, params, xs, y, generator) -> float:
         with torch.no_grad():
-            _, logits2, _ = natural_dialogue_rollout(run, params, xs, generator, hard_only=True)
+            _, logits2, _ = rollout_fn(run, params, xs, generator, hard_only=True)
             if not torch.isfinite(logits2).all():
                 return 1e9
             probs = F.softmax(logits2, dim=-1)
@@ -755,8 +755,7 @@ def _make_natural_dialogue_env() -> dict:
     def eval_accuracy(run, params, xs, y, generator, *,
                       zero_state: bool = False, repair_only: bool = False) -> float:
         with torch.no_grad():
-            _, logits2, a1 = natural_dialogue_rollout(run, params, xs, generator,
-                                                      hard_only=True, zero_state=zero_state)
+            _, logits2, a1 = rollout_fn(run, params, xs, generator, hard_only=True, zero_state=zero_state)
             if not torch.isfinite(logits2).all():
                 return 0.0
             correct = (logits2.argmax(-1) == y).float()
@@ -772,7 +771,7 @@ def _make_natural_dialogue_env() -> dict:
         sub_xs = [t[:n] for t in xs]
         sub_y = y[:n]
         with torch.no_grad():
-            _, logits2, _ = natural_dialogue_rollout(run, params, sub_xs, generator, hard_only=True)
+            _, logits2, _ = rollout_fn(run, params, sub_xs, generator, hard_only=True)
             if not torch.isfinite(logits2).all():
                 return [1e9] * n
             per = F.cross_entropy(logits2, sub_y, reduction="none")
@@ -787,6 +786,10 @@ def _make_natural_dialogue_env() -> dict:
         "accuracy": eval_accuracy,
         "example_losses": eval_cases,
     }
+
+
+def _make_natural_dialogue_env() -> dict:
+    return _make_dialogue_env(natural_dialogue_rollout)
 
 
 def natural_dialogue_task(seed: int, *, train_examples: int = 2048, eval_examples: int = 600,
@@ -878,32 +881,15 @@ class MultiTurnViTVLM(nn.Module):
         return logits, next_st
 
 
-def eval_multiturn_vit_vlm(data: dict, *, d_model: int = 48, n_layers: int = 2,
-                           lr: float = 3e-3, weight_decay: float = 0.02, dropout: float = 0.05,
-                           steps: int = 1000, batch: int = 64, seeds: int = 3) -> dict:
+def _eval_multiturn_vit(data: dict, rollout_mt, *, d_model: int = 48, n_layers: int = 2,
+                        lr: float = 3e-3, weight_decay: float = 0.02, dropout: float = 0.05,
+                        steps: int = 1000, batch: int = 64, seeds: int = 3) -> dict:
     xs_tr, y_tr = data["train"]
     n_params = 0
     keys = ("valid", "held_out", "held_out_repair_only", "control_zero_state",
-            "control_no_feedback", "control_shuffled_chars", "control_world_only")
+            "control_zero_state_repair", "control_no_feedback",
+            "control_shuffled_chars", "control_world_only")
     out = {k: [] for k in keys}
-
-    def rollout_mt(model: MultiTurnViTVLM, xs: list[torch.Tensor], *, hard_only: bool, zero_state: bool = False):
-        text1, patches1, resp_code, bank_id = xs[0], xs[1], xs[2], xs[3]
-        bsz = len(text1)
-        h0 = torch.zeros(bsz, model.state_dim, dtype=text1.dtype)
-        l1, s1 = model.step(text1, patches1, h0)
-        if zero_state:
-            s1 = torch.zeros_like(s1)
-        a1 = l1.argmax(-1)
-        hard_a1 = F.one_hot(a1, num_classes=N_PATCHES).to(text1.dtype)
-        a1_oh = hard_a1 if hard_only else (hard_a1 + F.softmax(l1, dim=-1) - F.softmax(l1, dim=-1).detach())
-        patches2 = patches1 + 1.5 * a1_oh.unsqueeze(-1) * PATCH_BORDER_MASK.to(dtype=patches1.dtype)
-        resp_oh = F.one_hot(resp_code, num_classes=5).to(text1.dtype)
-        choice5 = torch.einsum("bi,bik->bk", a1_oh, resp_oh)
-        text2 = torch.einsum("bk,bklv->blv", choice5, DIALOGUE_FB_BANKS[bank_id].to(dtype=text1.dtype))
-        l2, _ = model.step(text2, patches2, s1)
-        return l1, l2, a1
-
     for s in range(seeds):
         torch.manual_seed(s)
         gen = torch.Generator().manual_seed(s)
@@ -929,7 +915,32 @@ def eval_multiturn_vit_vlm(data: dict, *, d_model: int = 48, n_layers: int = 2,
                     out["held_out_repair_only"].append(float((l2.argmax(-1) == ey).float()[mask].mean()) if bool(mask.any()) else 0.0)
                     _, l2z, _ = rollout_mt(model, ex, hard_only=True, zero_state=True)
                     out["control_zero_state"].append(float((l2z.argmax(-1) == ey).float().mean()))
+                    out["control_zero_state_repair"].append(float((l2z.argmax(-1) == ey).float()[mask].mean()) if bool(mask.any()) else 0.0)
     return {"parameters": n_params, **{k: sum(v) / len(v) for k, v in out.items()}}
+
+
+def eval_multiturn_vit_vlm(data: dict, *, d_model: int = 48, n_layers: int = 2,
+                           lr: float = 3e-3, weight_decay: float = 0.02, dropout: float = 0.05,
+                           steps: int = 1000, batch: int = 64, seeds: int = 3) -> dict:
+    def rollout_mt(model: MultiTurnViTVLM, xs: list[torch.Tensor], *, hard_only: bool, zero_state: bool = False):
+        text1, patches1, resp_code, bank_id = xs[0], xs[1], xs[2], xs[3]
+        bsz = len(text1)
+        h0 = torch.zeros(bsz, model.state_dim, dtype=text1.dtype)
+        l1, s1 = model.step(text1, patches1, h0)
+        if zero_state:
+            s1 = torch.zeros_like(s1)
+        a1 = l1.argmax(-1)
+        hard_a1 = F.one_hot(a1, num_classes=N_PATCHES).to(text1.dtype)
+        a1_oh = hard_a1 if hard_only else (hard_a1 + F.softmax(l1, dim=-1) - F.softmax(l1, dim=-1).detach())
+        patches2 = patches1 + 1.5 * a1_oh.unsqueeze(-1) * PATCH_BORDER_MASK.to(dtype=patches1.dtype)
+        resp_oh = F.one_hot(resp_code, num_classes=5).to(text1.dtype)
+        choice5 = torch.einsum("bi,bik->bk", a1_oh, resp_oh)
+        text2 = torch.einsum("bk,bklv->blv", choice5, DIALOGUE_FB_BANKS[bank_id].to(dtype=text1.dtype))
+        l2, _ = model.step(text2, patches2, s1)
+        return l1, l2, a1
+
+    return _eval_multiturn_vit(data, rollout_mt, d_model=d_model, n_layers=n_layers, lr=lr,
+                               weight_decay=weight_decay, dropout=dropout, steps=steps, batch=batch, seeds=seeds)
 
 
 # Exact 8-object 2-regular Latin rings: every color appears TWICE and every shape appears TWICE!
@@ -1050,55 +1061,7 @@ def natural_dialogue_mem_rollout(run, params, xs: list[torch.Tensor], generator,
 
 
 def _make_natural_dialogue_mem_env() -> dict:
-    def train_loss(run, params, batch_xs, batch_y, generator) -> torch.Tensor:
-        logits1, logits2, _ = natural_dialogue_mem_rollout(run, params, batch_xs, generator, hard_only=False)
-        return 0.5 * F.cross_entropy(logits1, batch_y) + F.cross_entropy(logits2, batch_y)
-
-    def valid_brier(run, params, xs, y, generator) -> float:
-        with torch.no_grad():
-            _, logits2, _ = natural_dialogue_mem_rollout(run, params, xs, generator, hard_only=True)
-            if not torch.isfinite(logits2).all():
-                return 1e9
-            probs = F.softmax(logits2, dim=-1)
-            oh = F.one_hot(y, num_classes=N_PATCHES).float()
-            val = float(0.5 * ((probs - oh) ** 2).sum(-1).mean())
-        return val if math.isfinite(val) else 1e9
-
-    def eval_accuracy(run, params, xs, y, generator, *,
-                      zero_state: bool = False, repair_only: bool = False) -> float:
-        with torch.no_grad():
-            _, logits2, a1 = natural_dialogue_mem_rollout(run, params, xs, generator,
-                                                          hard_only=True, zero_state=zero_state)
-            if not torch.isfinite(logits2).all():
-                return 0.0
-            correct = (logits2.argmax(-1) == y).float()
-            if repair_only:
-                mask = (a1 != y)
-                if not bool(mask.any()):
-                    return 0.0
-                return float(correct[mask].mean())
-            return float(correct.mean())
-
-    def eval_cases(run, params, xs, y, generator, *, limit: int = 64) -> list[float]:
-        n = min(len(y), limit)
-        sub_xs = [t[:n] for t in xs]
-        sub_y = y[:n]
-        with torch.no_grad():
-            _, logits2, _ = natural_dialogue_mem_rollout(run, params, sub_xs, generator, hard_only=True)
-            if not torch.isfinite(logits2).all():
-                return [1e9] * n
-            per = F.cross_entropy(logits2, sub_y, reduction="none")
-            return [float(v) if math.isfinite(float(v)) else 1e9 for v in per.tolist()]
-
-    return {
-        "input_shapes": [(MAX_TEXT_LEN, CHAR_VOCAB_SIZE), (N_PATCHES, PATCH_DIM), (INITIAL_STATE_DIM,)],
-        "output_shapes": [(N_PATCHES,), (INITIAL_STATE_DIM,)],
-        "state_io": (2, 1),
-        "train_loss": train_loss,
-        "valid_brier": valid_brier,
-        "accuracy": eval_accuracy,
-        "example_losses": eval_cases,
-    }
+    return _make_dialogue_env(natural_dialogue_mem_rollout)
 
 
 def natural_dialogue_mem_task(seed: int, *, train_examples: int = 2048, eval_examples: int = 600,
@@ -1144,13 +1107,6 @@ def eval_multiturn_vit_vlm_mem(data: dict, *, d_model: int = 48, n_layers: int =
                                lr: float = 3e-3, weight_decay: float = 0.02, dropout: float = 0.05,
                                steps: int = 1000, batch: int = 64, seeds: int = 3) -> dict:
     """Fair tuned `MultiTurnViTVLM` (~54k params) baseline on cursor-free `natural_dialogue_mem`."""
-    xs_tr, y_tr = data["train"]
-    n_params = 0
-    keys = ("valid", "held_out", "held_out_repair_only", "control_zero_state",
-            "control_zero_state_repair", "control_no_feedback",
-            "control_shuffled_chars", "control_world_only")
-    out = {k: [] for k in keys}
-
     def rollout_mt(model: MultiTurnViTVLM, xs: list[torch.Tensor], *, hard_only: bool, zero_state: bool = False):
         t1, p1, p2, t2y, t2n, tgt = xs[0], xs[1], xs[2], xs[3], xs[4], xs[5]
         bsz = len(t1)
@@ -1166,33 +1122,8 @@ def eval_multiturn_vit_vlm_mem(data: dict, *, d_model: int = 48, n_layers: int =
         l2, _ = model.step(t2, p2, s1)
         return l1, l2, a1
 
-    for s in range(seeds):
-        torch.manual_seed(s)
-        gen = torch.Generator().manual_seed(s)
-        model = MultiTurnViTVLM(d_model=d_model, n_layers=n_layers, dropout=dropout)
-        n_params = sum(p.numel() for p in model.parameters())
-        opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
-        for _ in range(steps):
-            idx = torch.randint(len(y_tr), (batch,), generator=gen)
-            b_xs = [t[idx] for t in xs_tr]
-            l1, l2, _ = rollout_mt(model, b_xs, hard_only=False)
-            lv = 0.5 * F.cross_entropy(l1, y_tr[idx]) + F.cross_entropy(l2, y_tr[idx])
-            opt.zero_grad(set_to_none=True)
-            lv.backward()
-            opt.step()
-        model.eval()
-        with torch.no_grad():
-            for sp in ("valid", "held_out", "control_no_feedback", "control_shuffled_chars", "control_world_only"):
-                ex, ey = data[sp]
-                _, l2, a1 = rollout_mt(model, ex, hard_only=True)
-                out[sp].append(float((l2.argmax(-1) == ey).float().mean()))
-                if sp == "held_out":
-                    mask = (a1 != ey)
-                    out["held_out_repair_only"].append(float((l2.argmax(-1) == ey).float()[mask].mean()) if bool(mask.any()) else 0.0)
-                    _, l2z, _ = rollout_mt(model, ex, hard_only=True, zero_state=True)
-                    out["control_zero_state"].append(float((l2z.argmax(-1) == ey).float().mean()))
-                    out["control_zero_state_repair"].append(float((l2z.argmax(-1) == ey).float()[mask].mean()) if bool(mask.any()) else 0.0)
-    return {"parameters": n_params, **{k: sum(v) / len(v) for k, v in out.items()}}
+    return _eval_multiturn_vit(data, rollout_mt, d_model=d_model, n_layers=n_layers, lr=lr,
+                               weight_decay=weight_decay, dropout=dropout, steps=steps, batch=batch, seeds=seeds)
 
 
 def run_benchmark(*, seeds: int = 3, steps: int = 1000, examples: int = 2048):

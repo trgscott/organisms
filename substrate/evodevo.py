@@ -42,9 +42,10 @@ from substrate.mutation import (
     _validate, blend_op_weights, crossover, default_op_weights, evolve_op_weights,
     mutate, policy_names,
 )
-from substrate.natural_world import (
-    CHAR_VOCAB_SIZE, MAX_TEXT_LEN, N_PATCHES, PATCH_DIM, ViTVLM,
-    _make_natural_partner_split, _make_natural_split,
+from substrate.continual_worlds import (
+    _get_data, _make_stages, _make_verb_shift_split, continual_3stage_shift_task,
+    continual_grounded_rel_task, continual_natural_vlm_task, continual_verb_shift_task,
+    continual_vlm_shift_task, eval_continual_transformer,
 )
 from substrate.rules import adam_rule, hebbian_start_rule, sgd_rule, spsa_perturbation_rule
 from substrate.search import (
@@ -53,14 +54,8 @@ from substrate.search import (
     behavior_hash, generic_descriptor, start, struct_bucket,
 )
 from substrate.training import (
-    _flatten_local_stats, _per_tensor_rms, _rule_input_flags, accuracy, bounded_loss, example_losses,
+    _rule_input_flags, accuracy, apply_rule_step, bounded_loss, example_losses,
 )
-from substrate.world import (
-    HELD_OUT_COMBOS, N_COLORS, N_OBJECTS, OBJECT_FEAT_DIM, REL_UTT_LEN, REL_VOCAB_SIZE,
-    TOK_LEFT, TOK_PAD, TOK_PICK, TOK_RIGHT, TRAIN_COMBOS_DISJOINT, VALID_COMBOS,
-    _encode_object, _make_grounded_rel_split, _sample_latin_scene,
-)
-from substrate.grounded import MultimodalTransformer
 
 
 # =============================================================================
@@ -894,20 +889,6 @@ def _eval_sensory_vec(xs: list[torch.Tensor], in_indices: list[int]) -> torch.Te
     return torch.cat(parts, dim=-1) if len(parts) > 1 else parts[0]
 
 
-def _node_activation(graph: Graph, params: dict[str, torch.Tensor], batch_xs: list[torch.Tensor],
-                     ref_kind: str, ref_id: int, generator: torch.Generator) -> torch.Tensor | None:
-    """Evaluate the live activation tensor of node `ref_id` (or absent input `ref_id`) on `batch_xs`."""
-    if ref_kind == "missing":
-        return batch_xs[ref_id].detach()
-    from substrate.graph import _Env, _apply
-    with torch.no_grad():
-        env = _Env(params, graph.bodies, generator, batch_xs[0].dtype)
-        vals = []
-        for n in graph.nodes[:ref_id + 1]:
-            vals.append(_apply(n, [vals[j] for j in n.inputs], batch_xs, env))
-        return vals[ref_id].detach()
-
-
 def express_motif(graph: Graph, params: dict[str, torch.Tensor],
                   edge: tuple[int | None, int], motif_key: str, motif_body: Body,
                   generator: torch.Generator, *,
@@ -1253,17 +1234,61 @@ def develop_and_train(genome: Graph, stages: list[tuple[list[torch.Tensor], torc
                    if active_rule is not None else {})
     rflags = (_rule_input_flags(active_rule) if active_rule is not None
               else {"n_base": 6, "n_states": 0, "use_grad": True, "use_w_rms": False, "use_g_rms": False, "use_local": False})
-    n_rule_base = rflags["n_base"]
     n_rule_states = rflags["n_states"]
     use_grad = rflags["use_grad"]
-    use_w_rms, use_g_rms, use_local = rflags["use_w_rms"], rflags["use_g_rms"], rflags["use_local"]
+    use_local = rflags["use_local"]
     zeros_rms = torch.zeros(1, 1)
 
-    opt_states: dict[str, list[torch.Tensor]] = {}  # param_name -> [s0, s1, ...]
     adam_m: dict[str, torch.Tensor] = {}
     adam_v: dict[str, torch.Tensor] = {}
     param_step: dict[str, int] = {}
     plasticity: dict[str, float] = {k: 1.0 for k in params}
+
+    # Keep contiguous flat `Graph.rule` buffers between growth/prune events (zero per-step cat/clone churn!)
+    p_names: list[str] = []
+    plist: list[torch.Tensor] = []
+    shapes_p: list[tuple[int, ...]] = []
+    sizes_p: list[int] = []
+    total_p = 0
+    plast_list: list[float] = []
+    s_bufs: list[torch.Tensor] = []
+    zeros_flat = torch.zeros(0, 1)
+
+    def _sync_param_buffers(cur_params: dict[str, torch.Tensor]) -> None:
+        nonlocal p_names, plist, shapes_p, sizes_p, total_p, plast_list, s_bufs, zeros_flat
+        old_slices: dict[str, tuple[int, int]] = {}
+        if p_names and s_bufs:
+            off = 0
+            for k, sz in zip(p_names, sizes_p):
+                old_slices[k] = (off, sz)
+                off += sz
+        new_names = list(cur_params.keys())
+        new_plist = [cur_params[k] for k in new_names]
+        new_shapes = [tuple(p.shape) for p in new_plist]
+        new_sizes = [p.numel() for p in new_plist]
+        new_total = sum(new_sizes)
+        dtype = new_plist[0].dtype if new_plist else torch.float32
+        if run_rule is not None and n_rule_states > 0 and new_total > 0:
+            new_s: list[torch.Tensor] = []
+            for si in range(n_rule_states):
+                buf = torch.zeros(new_total, 1, dtype=dtype)
+                if s_bufs:
+                    src = s_bufs[si]
+                    off = 0
+                    for k, sz in zip(new_names, new_sizes):
+                        prev = old_slices.get(k)
+                        if prev is not None and prev[1] == sz:
+                            buf[off:off + sz] = src[prev[0]:prev[0] + sz]
+                        off += sz
+                new_s.append(buf)
+            s_bufs = new_s
+        else:
+            s_bufs = []
+        p_names, plist, shapes_p, sizes_p, total_p = new_names, new_plist, new_shapes, new_sizes, new_total
+        plast_list = [plasticity.get(k, 1.0) for k in p_names]
+        zeros_flat = torch.zeros(total_p, 1, dtype=dtype)
+
+    _sync_param_buffers(params)
 
     run_dev = (compile_graph(genome.dev_rule)
                if (force_dev_mode == "rule" and genome.dev_rule is not None) else None)
@@ -1405,6 +1430,7 @@ def develop_and_train(genome: Graph, stages: list[tuple[list[torch.Tensor], torc
                                 "params_after": new_g.complexity()["parameters"],
                             })
                             cur_graph, params = new_g, new_p
+                            _sync_param_buffers(params)
                             steps_since_dev = 0
                             loss_slow = math.nan
                             run = compile_graph_with_local_stats(cur_graph) if use_local else compile_graph(cur_graph)
@@ -1424,6 +1450,7 @@ def develop_and_train(genome: Graph, stages: list[tuple[list[torch.Tensor], torc
                                     "params_after": new_g.complexity()["parameters"],
                                 })
                                 cur_graph, params = new_g, new_p
+                                _sync_param_buffers(params)
                                 run = compile_graph_with_local_stats(cur_graph) if use_local else compile_graph(cur_graph)
 
             if use_local:
@@ -1446,20 +1473,18 @@ def develop_and_train(genome: Graph, stages: list[tuple[list[torch.Tensor], torc
             ema_loss = last_loss if not math.isfinite(ema_loss) else (0.9 * ema_loss + 0.1 * last_loss)
             loss_fast = last_loss if not math.isfinite(loss_fast) else (0.8 * loss_fast + 0.2 * last_loss)
             loss_slow = last_loss if not math.isfinite(loss_slow) else (0.98 * loss_slow + 0.02 * last_loss)
-            if not params or ((run_rule is None or use_grad) and not value.requires_grad):
+            if not plist or ((run_rule is None or use_grad) and not value.requires_grad):
                 continue
 
-            p_names = list(params.keys())
-            plist = [params[k] for k in p_names]
             if run_rule is None or use_grad:
                 for p in plist:
                     p.grad = None
                 value.backward()
 
-            with torch.no_grad():
-                if run_rule is None:
+            if run_rule is None:
+                with torch.no_grad():
                     # Per-parameter-name Adam preserving momentum/variance across mid-lifetime growth!
-                    for k, p in zip(p_names, plist):
+                    for k, p, alpha in zip(p_names, plist, plast_list):
                         if p.grad is None:
                             continue
                         g = p.grad
@@ -1473,382 +1498,20 @@ def develop_and_train(genome: Graph, stages: list[tuple[list[torch.Tensor], torc
                         adam_v[k].mul_(0.999).addcmul_(g, g, value=0.001)
                         m_hat = adam_m[k] / (1.0 - 0.9 ** t)
                         v_hat = adam_v[k] / (1.0 - 0.999 ** t)
-                        p.addcdiv_(m_hat, v_hat.sqrt().add_(1e-8), value=-lr * plasticity.get(k, 1.0))
-                else:
-                    w_list = [p.detach() for p in plist]
-                    shapes_p = [tuple(p.shape) for p in plist]
-                    sizes_p = [p.numel() for p in plist]
-                    total_p = sum(sizes_p)
-                    flat_w = torch.cat([t.reshape(-1) for t in w_list]).unsqueeze(1)
-                    dtype = flat_w.dtype
-                    if use_grad:
-                        g_list = [p.grad if p.grad is not None else torch.zeros_like(p) for p in plist]
-                        flat_g = torch.cat([t.reshape(-1) for t in g_list]).unsqueeze(1)
-                        g_rms = _per_tensor_rms(g_list, sizes_p, dtype) if use_g_rms else zeros_rms
-                    else:
-                        flat_g = torch.zeros(total_p, 1, dtype=dtype)
-                        g_rms = zeros_rms
-                    # Assemble per-parameter persistent rule states cleanly across growth events!
-                    s_bufs = []
-                    for si in range(n_rule_states):
-                        parts = []
-                        for k, sz in zip(p_names, sizes_p):
-                            if k not in opt_states or len(opt_states[k]) != n_rule_states or opt_states[k][si].numel() != sz:
-                                opt_states[k] = [torch.zeros(sz, 1, dtype=dtype) for _ in range(n_rule_states)]
-                            parts.append(opt_states[k][si])
-                        s_bufs.append(torch.cat(parts, dim=0))
-                    t_t = torch.tensor([[float(global_step)]], dtype=dtype)
-                    prog_t = torch.tensor([[float(global_step) / float(max(total_steps, 1))]], dtype=dtype)
-                    w_rms = _per_tensor_rms(w_list, sizes_p, dtype) if use_w_rms else zeros_rms
-                    r_ins = [flat_w, flat_g, t_t, prog_t, w_rms, g_rms]
-                    if n_rule_base >= RULE_BASE_INPUTS_EXT:
-                        r_ins.extend([torch.tensor([[last_loss]], dtype=dtype),
-                                      torch.tensor([[step_delta]], dtype=dtype)])
-                        if use_local:
-                            fh, fps = _flatten_local_stats(p_names, plist, run.get_stats(), dtype)
-                            r_ins.extend([fh, fps])
-                        else:
-                            z_f = torch.zeros(total_p, 1, dtype=dtype)
-                            r_ins.extend([z_f, z_f])
-                    r_ins.extend(s_bufs)
-                    rule_outs = run_rule(rule_params, r_ins, gen)
-                    if any(not torch.isfinite(o).all() for o in rule_outs):
-                        return cur_graph, params, growth_log, math.nan
-                    dw_flat = rule_outs[0].expand(total_p, 1).squeeze(1)
-                    next_s = [o.expand(total_p, 1) for o in rule_outs[1:]]
-                    off = 0
-                    for k, p, sz, sh in zip(p_names, plist, sizes_p, shapes_p):
-                        p.add_(dw_flat[off:off + sz].reshape(sh), alpha=plasticity.get(k, 1.0))
-                        for si in range(n_rule_states):
-                            opt_states[k][si] = next_s[si][off:off + sz].clone()
-                        off += sz
+                        p.addcdiv_(m_hat, v_hat.sqrt().add_(1e-8), value=-lr * alpha)
+            else:
+                next_s = apply_rule_step(
+                    run_rule, rule_params, p_names, plist, shapes_p, sizes_p, total_p, s_bufs,
+                    step_num=global_step, total_steps=total_steps, last_loss=last_loss, loss_delta=step_delta,
+                    flags=rflags, zeros_rms=zeros_rms, zeros_flat=zeros_flat, generator=gen,
+                    local_stats=(run.get_stats() if use_local else None),
+                    plasticities=plast_list,
+                )
+                if next_s is None:
+                    return cur_graph, params, growth_log, math.nan
+                s_bufs = next_s
 
     return cur_graph, params, growth_log, last_loss
-
-
-# =============================================================================
-# Continual Multi-Stage Grounded Worlds
-# =============================================================================
-
-
-def continual_grounded_rel_task(seed: int, *, train_examples: int = 1024, eval_examples: int = 600,
-                                s2_rel_fraction: float = 0.75) -> dict:
-    """Continual 2-stage grounded language world (strict 3-way disjoint combinations):
-      - Stage 1 (`train_s1`): compositional attribute grounding (`[PICK, C, S, PAD]`, `rel=0.0`)
-      - Stage 2 (`train_s2`): order-sensitive relational (`rel=s2_rel_fraction`; `1.0` = zero replay!)
-      - Evaluated on BOTH Stage-1 retention (`held_out_s1`) AND Stage-2 relational (`held_out_s2`),
-        plus `control_shuffled_utt` and `control_world_only`!
-    """
-    all_c = TRAIN_COMBOS_DISJOINT | VALID_COMBOS | HELD_OUT_COMBOS
-    return {
-        "train_s1": _make_grounded_rel_split(seed * 1000 + 1, train_examples,
-                                             allowed_combos=TRAIN_COMBOS_DISJOINT, rel_fraction=0.0),
-        "train_s2": _make_grounded_rel_split(seed * 1000 + 2, train_examples,
-                                             allowed_combos=TRAIN_COMBOS_DISJOINT, rel_fraction=s2_rel_fraction),
-        "valid_s1": _make_grounded_rel_split(seed * 1000 + 3, eval_examples,
-                                             allowed_combos=TRAIN_COMBOS_DISJOINT | VALID_COMBOS,
-                                             required_combos=VALID_COMBOS, rel_fraction=0.0),
-        "valid_s2": _make_grounded_rel_split(seed * 1000 + 4, eval_examples,
-                                             allowed_combos=TRAIN_COMBOS_DISJOINT | VALID_COMBOS,
-                                             required_combos=VALID_COMBOS, rel_fraction=1.0),
-        "held_out_s1": _make_grounded_rel_split(seed * 1000 + 5, eval_examples,
-                                                allowed_combos=all_c, required_combos=HELD_OUT_COMBOS,
-                                                rel_fraction=0.0),
-        "held_out_s2": _make_grounded_rel_split(seed * 1000 + 6, eval_examples,
-                                                allowed_combos=all_c, required_combos=HELD_OUT_COMBOS,
-                                                rel_fraction=1.0),
-        "control_shuffled_utt": _make_grounded_rel_split(seed * 1000 + 7, eval_examples,
-                                                         allowed_combos=all_c, required_combos=HELD_OUT_COMBOS,
-                                                         rel_fraction=1.0, shuffle_utterance=True),
-        "control_world_only": _make_grounded_rel_split(seed * 1000 + 8, eval_examples,
-                                                       allowed_combos=all_c, required_combos=HELD_OUT_COMBOS,
-                                                       zero_utterance=True),
-        "input_shapes": [(REL_UTT_LEN, REL_VOCAB_SIZE), (N_OBJECTS, OBJECT_FEAT_DIM)],
-        "n_out": N_OBJECTS,
-    }
-
-
-def continual_natural_vlm_task(seed: int, *, train_examples: int = 2048, eval_examples: int = 600,
-                               noise_std: float = 0.10, s2_rel_fraction: float = 0.75) -> dict:
-    """Milestone 6-2 Flagship: Continual 2-stage raw-RGB (`[16,108]`) + raw-char English (`[48,28]`):
-      - Stage 1 (`train_s1`): visual object grounding (4 distinct rendered shapes, `rel=0.0`)
-      - Stage 2 (`train_s2`): 2D spatial relational (`rel=s2_rel_fraction`; `1.0` = zero replay!)
-      - Strict 3-way disjoint `(color, shape)` pools AND unseen English phrasings!
-    """
-    return {
-        "train_s1": _make_natural_split(seed * 1000 + 1, train_examples, split="train",
-                                        allowed=TRAIN_COMBOS_DISJOINT, rel_fraction=0.0, noise_std=noise_std),
-        "train_s2": _make_natural_split(seed * 1000 + 2, train_examples, split="train",
-                                        allowed=TRAIN_COMBOS_DISJOINT, rel_fraction=s2_rel_fraction, noise_std=noise_std),
-        "valid_s1": _make_natural_split(seed * 1000 + 3, eval_examples, split="valid",
-                                        allowed=VALID_COMBOS, rel_fraction=0.0, noise_std=noise_std),
-        "valid_s2": _make_natural_split(seed * 1000 + 4, eval_examples, split="valid",
-                                        allowed=VALID_COMBOS, rel_fraction=1.0, noise_std=noise_std),
-        "held_out_s1": _make_natural_split(seed * 1000 + 5, eval_examples, split="held_out",
-                                           allowed=HELD_OUT_COMBOS, rel_fraction=0.0, noise_std=noise_std),
-        "held_out_s2": _make_natural_split(seed * 1000 + 6, eval_examples, split="held_out",
-                                           allowed=HELD_OUT_COMBOS, rel_fraction=1.0, noise_std=noise_std),
-        "control_shuffled_words": _make_natural_split(seed * 1000 + 7, eval_examples, split="held_out",
-                                                      allowed=HELD_OUT_COMBOS, rel_fraction=1.0,
-                                                      noise_std=noise_std, shuffle_words=True),
-        "control_shuffled_chars": _make_natural_split(seed * 1000 + 8, eval_examples, split="held_out",
-                                                      allowed=HELD_OUT_COMBOS, rel_fraction=1.0,
-                                                      noise_std=noise_std, shuffle_chars=True),
-        "control_world_only": _make_natural_split(seed * 1000 + 9, eval_examples, split="held_out",
-                                                  allowed=HELD_OUT_COMBOS, noise_std=noise_std, zero_text=True),
-        "input_shapes": [(MAX_TEXT_LEN, CHAR_VOCAB_SIZE), (N_PATCHES, PATCH_DIM)],
-        "n_out": N_PATCHES,
-    }
-
-
-_EVO_DATA: dict = {}
-
-
-def _make_verb_shift_split(seed: int, examples: int, *, mode: str,
-                           allowed_combos: set[tuple[int, int]],
-                           required_combos: set[tuple[int, int]] | None = None,
-                           swap_verb: bool = False, zero_utterance: bool = False) -> tuple[list[torch.Tensor], torch.Tensor]:
-    """Generate direct-reference (`[PICK, C, S, PAD]` -> `+C + S`) vs conflicting Latin-ring
-    partner-reference (`[LEFT_OF, C, S, PAD]` -> unique same-color partner `+C - S`;
-    `[RIGHT_OF, C, S, PAD]` -> unique same-shape partner `-C + S`) episodes.
-
-    In `partner` mode the named object `(C, S)` is NEVER the target (0% direct-match accuracy)
-    and Stage 2 gradients actively invert Stage 1's attribute polarity, creating genuine
-    catastrophic forgetting under zero-replay continual shift.
-    """
-    gen = torch.Generator().manual_seed(seed)
-    utts = torch.zeros(examples, REL_UTT_LEN, REL_VOCAB_SIZE)
-    scenes = torch.zeros(examples, N_OBJECTS, OBJECT_FEAT_DIM)
-    targets = torch.zeros(examples, dtype=torch.long)
-    done = 0
-    while done < examples:
-        objs, xs, ys = _sample_latin_scene(gen)
-        cands: list[tuple[list[int], int]] = []
-        for idx, (c, s) in enumerate(objs):
-            if (c, s) not in allowed_combos:
-                continue
-            if required_combos is not None and (c, s) not in required_combos:
-                continue
-            if mode == "direct":
-                cands.append(([TOK_PICK, c, N_COLORS + s, TOK_PAD], idx))
-            elif mode == "color_partner":
-                same_c = [j for j, (cj, _) in enumerate(objs) if cj == c and j != idx][0]
-                cands.append(([TOK_RIGHT if swap_verb else TOK_LEFT, c, N_COLORS + s, TOK_PAD], same_c))
-            elif mode == "shape_partner":
-                same_s = [j for j, (_, sj) in enumerate(objs) if sj == s and j != idx][0]
-                cands.append(([TOK_LEFT if swap_verb else TOK_RIGHT, c, N_COLORS + s, TOK_PAD], same_s))
-            else:
-                same_c = [j for j, (cj, _) in enumerate(objs) if cj == c and j != idx][0]
-                same_s = [j for j, (_, sj) in enumerate(objs) if sj == s and j != idx][0]
-                cands.append(([TOK_RIGHT if swap_verb else TOK_LEFT, c, N_COLORS + s, TOK_PAD], same_c))
-                cands.append(([TOK_LEFT if swap_verb else TOK_RIGHT, c, N_COLORS + s, TOK_PAD], same_s))
-        if not cands:
-            continue
-        pick = int(torch.randint(len(cands), (1,), generator=gen).item())
-        toks, tgt = cands[pick]
-        if not zero_utterance:
-            for pos, tok in enumerate(toks):
-                utts[done, pos, tok] = 1.0
-        for i in range(N_OBJECTS):
-            scenes[done, i] = torch.tensor(_encode_object(objs[i][0], objs[i][1], xs[i], ys[i]))
-        targets[done] = tgt
-        done += 1
-    return [utts, scenes], targets
-
-
-def continual_verb_shift_task(seed: int, *, train_examples: int = 1024, eval_examples: int = 600) -> dict:
-    """True conflicting zero-replay continual grounded world:
-      - Stage 1 (`train_s1`): Direct reference `[PICK, C, S, PAD]` -> pick `(C, S)` (`+C + S`).
-      - Stage 2 (`train_s2`): Partner reference `[LEFT/RIGHT, C, S, PAD]` (0% replay!)
-        -> pick unique same-color (`+C - S`) or same-shape (`-C + S`) partner (`(C, S)` is 0% right!).
-      - Strict 3-way disjoint `(color, shape)` pools + `swap_verb` & `world_only` controls.
-    """
-    all_c = TRAIN_COMBOS_DISJOINT | VALID_COMBOS | HELD_OUT_COMBOS
-    return {
-        "train_s1": _make_verb_shift_split(seed * 1000 + 1, train_examples, mode="direct",
-                                           allowed_combos=TRAIN_COMBOS_DISJOINT),
-        "train_s2": _make_verb_shift_split(seed * 1000 + 2, train_examples, mode="partner",
-                                           allowed_combos=TRAIN_COMBOS_DISJOINT),
-        "valid_s1": _make_verb_shift_split(seed * 1000 + 3, eval_examples, mode="direct",
-                                           allowed_combos=TRAIN_COMBOS_DISJOINT | VALID_COMBOS,
-                                           required_combos=VALID_COMBOS),
-        "valid_s2": _make_verb_shift_split(seed * 1000 + 4, eval_examples, mode="partner",
-                                           allowed_combos=TRAIN_COMBOS_DISJOINT | VALID_COMBOS,
-                                           required_combos=VALID_COMBOS),
-        "held_out_s1": _make_verb_shift_split(seed * 1000 + 5, eval_examples, mode="direct",
-                                              allowed_combos=all_c, required_combos=HELD_OUT_COMBOS),
-        "held_out_s2": _make_verb_shift_split(seed * 1000 + 6, eval_examples, mode="partner",
-                                              allowed_combos=all_c, required_combos=HELD_OUT_COMBOS),
-        "control_shuffled_utt": _make_verb_shift_split(seed * 1000 + 7, eval_examples, mode="partner",
-                                                       allowed_combos=all_c, required_combos=HELD_OUT_COMBOS,
-                                                       swap_verb=True),
-        "control_world_only": _make_verb_shift_split(seed * 1000 + 8, eval_examples, mode="partner",
-                                                     allowed_combos=all_c, required_combos=HELD_OUT_COMBOS,
-                                                     zero_utterance=True),
-        "input_shapes": [(REL_UTT_LEN, REL_VOCAB_SIZE), (N_OBJECTS, OBJECT_FEAT_DIM)],
-        "n_out": N_OBJECTS,
-    }
-
-
-def continual_vlm_shift_task(seed: int, *, train_examples: int = 2048, eval_examples: int = 600,
-                             noise_std: float = 0.10) -> dict:
-    """Conflicting zero-replay continual raw-RGB (`[16,108]`) + raw-char English (`[48,28]`):
-      - Stage 1 (`train_s1`): Direct raw-RGB reference `"pick the red box"` -> pick `(C, S)`.
-      - Stage 2 (`train_s2`): Zero-replay conflicting partner shift (`"same color not red box"`
-        or `"same shape not red box"` -> unique same-color/same-shape partner; `(C, S)` is 0% right!).
-      - Strict 3-way disjoint `(color, shape)` pools AND unseen phrasing templates!
-    """
-    all_c = TRAIN_COMBOS_DISJOINT | VALID_COMBOS | HELD_OUT_COMBOS
-    return {
-        "train_s1": _make_natural_partner_split(seed * 1000 + 1, train_examples, split="train", mode="direct",
-                                                allowed=TRAIN_COMBOS_DISJOINT, noise_std=noise_std),
-        "train_s2": _make_natural_partner_split(seed * 1000 + 2, train_examples, split="train", mode="partner",
-                                                allowed=TRAIN_COMBOS_DISJOINT, noise_std=noise_std),
-        "valid_s1": _make_natural_partner_split(seed * 1000 + 3, eval_examples, split="valid", mode="direct",
-                                                allowed=TRAIN_COMBOS_DISJOINT | VALID_COMBOS,
-                                                required=VALID_COMBOS, noise_std=noise_std),
-        "valid_s2": _make_natural_partner_split(seed * 1000 + 4, eval_examples, split="valid", mode="partner",
-                                                allowed=TRAIN_COMBOS_DISJOINT | VALID_COMBOS,
-                                                required=VALID_COMBOS, noise_std=noise_std),
-        "held_out_s1": _make_natural_partner_split(seed * 1000 + 5, eval_examples, split="held_out", mode="direct",
-                                                   allowed=all_c, required=HELD_OUT_COMBOS, noise_std=noise_std),
-        "held_out_s2": _make_natural_partner_split(seed * 1000 + 6, eval_examples, split="held_out", mode="partner",
-                                                   allowed=all_c, required=HELD_OUT_COMBOS, noise_std=noise_std),
-        "control_shuffled_words": _make_natural_partner_split(seed * 1000 + 7, eval_examples, split="held_out",
-                                                              mode="partner", allowed=all_c,
-                                                              required=HELD_OUT_COMBOS, noise_std=noise_std,
-                                                              shuffle_words=True),
-        "control_shuffled_chars": _make_natural_partner_split(seed * 1000 + 8, eval_examples, split="held_out",
-                                                              mode="partner", allowed=all_c,
-                                                              required=HELD_OUT_COMBOS, noise_std=noise_std,
-                                                              shuffle_chars=True),
-        "control_world_only": _make_natural_partner_split(seed * 1000 + 9, eval_examples, split="held_out",
-                                                          mode="partner", allowed=all_c,
-                                                          required=HELD_OUT_COMBOS, noise_std=noise_std,
-                                                          zero_text=True),
-        "input_shapes": [(MAX_TEXT_LEN, CHAR_VOCAB_SIZE), (N_PATCHES, PATCH_DIM)],
-        "n_out": N_PATCHES,
-    }
-
-
-def continual_3stage_shift_task(seed: int, *, train_examples: int = 1024, eval_examples: int = 600) -> dict:
-    """True 3-stage conflicting zero-replay continual grounded world (ZERO task IDs):
-      - Stage 1: Direct reference `[PICK, C, S, PAD]` -> `+C + S`
-      - Stage 2: Same-color partner `[LEFT_OF, C, S, PAD]` -> `+C - S` (0% replay!)
-      - Stage 3: Same-shape partner `[RIGHT_OF, C, S, PAD]` -> `-C + S` (0% replay!)
-      Evaluated equally across ALL 3 stages `(S1 + S2 + S3) / 3` on unseen combos!
-    """
-    all_c = TRAIN_COMBOS_DISJOINT | VALID_COMBOS | HELD_OUT_COMBOS
-    return {
-        "train_s1": _make_verb_shift_split(seed * 1000 + 1, train_examples, mode="direct",
-                                           allowed_combos=TRAIN_COMBOS_DISJOINT),
-        "train_s2": _make_verb_shift_split(seed * 1000 + 2, train_examples, mode="color_partner",
-                                           allowed_combos=TRAIN_COMBOS_DISJOINT),
-        "train_s3": _make_verb_shift_split(seed * 1000 + 11, train_examples, mode="shape_partner",
-                                           allowed_combos=TRAIN_COMBOS_DISJOINT),
-        "valid_s1": _make_verb_shift_split(seed * 1000 + 3, eval_examples, mode="direct",
-                                           allowed_combos=TRAIN_COMBOS_DISJOINT | VALID_COMBOS,
-                                           required_combos=VALID_COMBOS),
-        "valid_s2": _make_verb_shift_split(seed * 1000 + 4, eval_examples, mode="color_partner",
-                                           allowed_combos=TRAIN_COMBOS_DISJOINT | VALID_COMBOS,
-                                           required_combos=VALID_COMBOS),
-        "valid_s3": _make_verb_shift_split(seed * 1000 + 12, eval_examples, mode="shape_partner",
-                                           allowed_combos=TRAIN_COMBOS_DISJOINT | VALID_COMBOS,
-                                           required_combos=VALID_COMBOS),
-        "held_out_s1": _make_verb_shift_split(seed * 1000 + 5, eval_examples, mode="direct",
-                                              allowed_combos=all_c, required_combos=HELD_OUT_COMBOS),
-        "held_out_s2": _make_verb_shift_split(seed * 1000 + 6, eval_examples, mode="color_partner",
-                                              allowed_combos=all_c, required_combos=HELD_OUT_COMBOS),
-        "held_out_s3": _make_verb_shift_split(seed * 1000 + 13, eval_examples, mode="shape_partner",
-                                              allowed_combos=all_c, required_combos=HELD_OUT_COMBOS),
-        "control_shuffled_utt": _make_verb_shift_split(seed * 1000 + 7, eval_examples, mode="partner",
-                                                       allowed_combos=all_c, required_combos=HELD_OUT_COMBOS,
-                                                       swap_verb=True),
-        "control_world_only": _make_verb_shift_split(seed * 1000 + 8, eval_examples, mode="partner",
-                                                     allowed_combos=all_c, required_combos=HELD_OUT_COMBOS,
-                                                     zero_utterance=True),
-        "input_shapes": [(REL_UTT_LEN, REL_VOCAB_SIZE), (N_OBJECTS, OBJECT_FEAT_DIM)],
-        "n_out": N_OBJECTS,
-    }
-
-
-def _get_data(task: str, seed: int, examples: int) -> dict:
-    key = (task, seed, examples)
-    if key not in _EVO_DATA:
-        if task == "continual_grounded_rel":
-            _EVO_DATA[key] = continual_grounded_rel_task(seed, train_examples=examples, s2_rel_fraction=0.75)
-        elif task == "continual_rel_noreplay":
-            _EVO_DATA[key] = continual_grounded_rel_task(seed, train_examples=examples, s2_rel_fraction=1.0)
-        elif task == "continual_verb_shift":
-            _EVO_DATA[key] = continual_verb_shift_task(seed, train_examples=examples)
-        elif task == "continual_3stage_shift":
-            _EVO_DATA[key] = continual_3stage_shift_task(seed, train_examples=examples)
-        elif task == "continual_natural_vlm":
-            _EVO_DATA[key] = continual_natural_vlm_task(seed, train_examples=examples, s2_rel_fraction=0.75)
-        elif task == "continual_vlm_noreplay":
-            _EVO_DATA[key] = continual_natural_vlm_task(seed, train_examples=examples, s2_rel_fraction=1.0)
-        elif task == "continual_vlm_shift":
-            _EVO_DATA[key] = continual_vlm_shift_task(seed, train_examples=examples)
-        else:
-            raise ValueError(f"unknown evodevo task {task!r}")
-    return _EVO_DATA[key]
-
-
-def _make_stages(data: dict, total_steps: int) -> list[tuple[list[torch.Tensor], torch.Tensor, int]]:
-    if "train_s3" in data:
-        s1 = max(1, total_steps // 3)
-        s2 = max(1, total_steps // 3)
-        s3 = max(1, total_steps - s1 - s2)
-        return [(*data["train_s1"], s1), (*data["train_s2"], s2), (*data["train_s3"], s3)]
-    s1_steps = max(1, (total_steps * 4) // 10)
-    s2_steps = max(1, total_steps - s1_steps)
-    return [(*data["train_s1"], s1_steps), (*data["train_s2"], s2_steps)]
-
-
-def eval_continual_transformer(task: str, seed: int = 0, *, steps: int = 1000, examples: int = 1024,
-                               seeds: int = 3) -> dict:
-    """Fair continual PyTorch Transformer baseline trained on the exact same multi-stage schedule."""
-    data = _get_data(task, seed, examples)
-    stages = _make_stages(data, steps)
-    is_rel = task in ("continual_grounded_rel", "continual_rel_noreplay",
-                      "continual_verb_shift", "continual_3stage_shift")
-    has_s3 = "valid_s3" in data
-    keys = ["valid_s1", "valid_s2", "held_out_s1", "held_out_s2", "control_world_only"]
-    if has_s3:
-        keys.extend(["valid_s3", "held_out_s3"])
-    if is_rel:
-        keys.append("control_shuffled_utt")
-    else:
-        keys.extend(["control_shuffled_words", "control_shuffled_chars"])
-    out = {k: [] for k in keys}
-    n_params = 0
-    for s in range(seeds):
-        torch.manual_seed(s)
-        gen = torch.Generator().manual_seed(s)
-        model = (MultimodalTransformer(d_model=48, n_layers=2, dropout=0.1)
-                 if is_rel else ViTVLM(d_model=48, n_layers=2, dropout=0.05))
-        n_params = sum(p.numel() for p in model.parameters())
-        opt = torch.optim.AdamW(model.parameters(), lr=3e-3, weight_decay=0.02)
-        for sx, sy, s_steps in stages:
-            for _ in range(s_steps):
-                idx = torch.randint(len(sy), (64,), generator=gen)
-                logits = model(sx[0][idx], sx[1][idx])[0]
-                lv = F.cross_entropy(logits, sy[idx])
-                opt.zero_grad(set_to_none=True)
-                lv.backward()
-                opt.step()
-        model.eval()
-        with torch.no_grad():
-            for sp in keys:
-                ex, ey = data[sp]
-                pred = model(ex[0], ex[1])[0].argmax(-1)
-                out[sp].append(float((pred == ey).float().mean()))
-    res = {"parameters": n_params, **{k: sum(v) / seeds for k, v in out.items()}}
-    if has_s3:
-        res["held_out_combined"] = (res["held_out_s1"] + res["held_out_s2"] + res["held_out_s3"]) / 3.0
-    else:
-        res["held_out_combined"] = 0.5 * res["held_out_s1"] + 0.5 * res["held_out_s2"]
-    return res
 
 
 # =============================================================================
@@ -2165,6 +1828,7 @@ def search_evodevo(seed: int, *, task: str = "continual_grounded_rel",
     novelty_ids: list[int] = []
     hall_of_fame: list[int] = []
     verified_hall: list[int] = []
+    sig_cache: dict[int, tuple] = {}
     operators: Counter = Counter()
     steps_used = 0
     generation = 0
@@ -2177,10 +1841,14 @@ def search_evodevo(seed: int, *, task: str = "continual_grounded_rel",
         return 0.5 * records[idx]["valid_loss"] + 0.5 * records[idx]["max_valid_loss"]
 
     def evodevo_sig(idx: int) -> tuple:
-        g = graphs[idx]
-        m_sig = (tuple((k, tuple(n.op for n in b.nodes)) for k, b in sorted(g.dev_motifs.items()))
-                 if g.dev_motifs else None)
-        return (_topo_sig(g), _topo_sig(g.dev_rule) if g.dev_rule is not None else None, m_sig)
+        sig = sig_cache.get(idx)
+        if sig is None:
+            g = graphs[idx]
+            m_sig = (tuple((k, tuple(n.op for n in b.nodes)) for k, b in sorted(g.dev_motifs.items()))
+                     if g.dev_motifs else None)
+            sig = (_topo_sig(g), _topo_sig(g.dev_rule) if g.dev_rule is not None else None, m_sig)
+            sig_cache[idx] = sig
+        return sig
 
     def select_distinct(pool_ids, fn, limit: int) -> list[int]:
         picked: list[int] = []

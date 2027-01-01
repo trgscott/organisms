@@ -372,14 +372,9 @@ def search_rules(seed: int, *, candidates: int = 800, selection: bool = True, ba
     pool = get_context("spawn").Pool(workers) if workers > 1 else None
     graphs, records, archive, operators = [], [], {}, Counter()
     op_names = policy_names(rule_mode=True)
-    op_trials = {name: 6.0 for name in op_names}
-    op_wins = {name: 1.2 for name in op_names}
     use_verification = verify_trainings > 1 and candidates >= 120
     evals_used = 0
     challengers: list[int] = []
-
-    def bandit_weights() -> dict[str, float]:
-        return {name: 0.05 + op_wins[name] / op_trials[name] for name in op_names}
 
     def score_of(idx: int) -> float:
         rec = records[idx]
@@ -429,15 +424,6 @@ def search_rules(seed: int, *, candidates: int = 800, selection: bool = True, ba
             records.append(rec)
             operators[op] += 1
             place(rec["id"])
-            if policy == "bandit" and parent is not None:
-                ref = records[parent]["valid_loss"]
-                if second_parent is not None:
-                    ref = min(ref, records[second_parent]["valid_loss"])
-                bucket = "crossover" if op.startswith("crossover") else op
-                if bucket in op_trials:
-                    op_trials[bucket] += 1.0
-                    if m["valid_loss"] < ref - max(0.01, 0.05 * ref):
-                        op_wins[bucket] += 1.0
 
         for idx, m in zip(reeval_ids, reev_res):
             rec = records[idx]
@@ -451,10 +437,9 @@ def search_rules(seed: int, *, candidates: int = 800, selection: bool = True, ba
     finalist_ids: list[int] = []
     try:
         start_rule = sgd_rule(1e-2, n_base=RULE_BASE_INPUTS_EXT)
-        if policy == "genome":
-            start_rule = Graph(start_rule.input_shapes, start_rule.nodes, start_rule.outputs,
-                               start_rule.params, start_rule.bodies,
-                               op_weights=default_op_weights(op_names))
+        start_rule = Graph(start_rule.input_shapes, start_rule.nodes, start_rule.outputs,
+                           start_rule.params, start_rule.bodies,
+                           op_weights=default_op_weights(op_names))
         eval_batch([(start_rule, None, None, "start")], [])
         start_loss = records[0]["valid_loss"]
         verify_threshold = start_loss
@@ -485,7 +470,6 @@ def search_rules(seed: int, *, candidates: int = 800, selection: bool = True, ba
             children, failures = [], 0
             best_loss = min(records[idx]["valid_loss"] for idx in archive.values())
             has_signal = selection and best_loss < verify_threshold
-            b_weights = bandit_weights() if (policy == "bandit" and has_signal) else None
             ids = list(archive.values())
             elite_k = max(2, int(round(math.sqrt(len(ids)))))
             top_ids = sorted(ids, key=score_of)[:min(elite_k, len(ids))]
@@ -497,23 +481,17 @@ def search_rules(seed: int, *, candidates: int = 800, selection: bool = True, ba
                 else:
                     parent = rng.randrange(len(records))
                 p_graph = graphs[parent]
-                if policy == "genome":
-                    gw = p_graph.op_weights or default_op_weights(op_names)
-                    c_prob = gw.get("crossover", 1.0) / max(sum(gw.values()), 1e-6)
-                else:
-                    c_prob = 0.20 if has_signal else 0.0
+                gw = p_graph.op_weights or default_op_weights(op_names)
+                c_prob = gw.get("crossover", 1.0) / max(sum(gw.values()), 1e-6)
                 if has_signal and c_prob > 0 and len(ids) >= 2 and rng.random() < c_prob:
                     other = rng.choice(ids) if rng.random() < 0.5 else rng.choice(top_ids)
                     if other == parent:
                         other = rng.choice([i for i in ids if i != parent])
-                    result = crossover_rule(rng, p_graph, graphs[other],
-                                            evolve_policy=(policy == "genome"))
+                    result = crossover_rule(rng, p_graph, graphs[other], evolve_policy=True)
                     if result is not None:
                         second_parent = other
                 if result is None:
-                    result = mutate_rule(rng, p_graph,
-                                         weights=b_weights if policy == "bandit" else None,
-                                         evolve_policy=(policy == "genome"))
+                    result = mutate_rule(rng, p_graph, evolve_policy=True)
                 if result is None:
                     failures += 1
                     if failures > 100:
@@ -543,7 +521,7 @@ def search_rules(seed: int, *, candidates: int = 800, selection: bool = True, ba
     while cur["parent"] is not None:
         lineage.append(cur["operator"])
         cur = records[cur["parent"]]
-    rep_weights = graphs[best_id].op_weights if policy == "genome" else bandit_weights()
+    rep_weights = graphs[best_id].op_weights
     return {"seed": seed, "selection": selection, "policy": policy, "candidates": len(records),
             "evals_used": evals_used, "steps": steps, "winner": best,
             "winner_genome": encode(graphs[best_id]), "winner_lineage": lineage[::-1],

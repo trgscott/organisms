@@ -278,21 +278,6 @@ def scaled_rel_s2_task(seed: int, *, train_examples: int = 8192, eval_examples: 
     }
 
 
-def _rel_holds_2d_band(rel_tok: int, x_a: float, y_a: float, x_b: float, y_b: float) -> bool:
-    """2D spatially-localized relation (same row for LEFT/RIGHT, same col for ABOVE/BELOW)
-    so 2-hop chains can have two 100% symmetric 1-hop matches (`t_good REL1 m_good` AND
-    `t_decoy REL1 m_decoy`) that only the 2nd hop (`m_good REL2 anchor`) disambiguates."""
-    if rel_tok == S_LEFT:
-        return x_a < x_b - 0.15 and abs(y_a - y_b) < 0.35
-    if rel_tok == S_RIGHT:
-        return x_a > x_b + 0.15 and abs(y_a - y_b) < 0.35
-    if rel_tok == S_BELOW:
-        return y_a < y_b - 0.15 and abs(x_a - x_b) < 0.35
-    if rel_tok == S_ABOVE:
-        return y_a > y_b + 0.15 and abs(x_a - x_b) < 0.35
-    return False
-
-
 def _make_scaled_rel_2hop_split(seed: int, n_examples: int, *, n_objects: int = 16,
                                 allowed: set[tuple[int, int]],
                                 required: set[tuple[int, int]] | None = None,

@@ -36,11 +36,6 @@ def _rule_input_flags(rule: Graph) -> dict:
     }
 
 
-def _rule_uses_rms(rule: Graph) -> tuple[bool, bool]:
-    flags = _rule_input_flags(rule)
-    return flags["use_w_rms"], flags["use_g_rms"]
-
-
 def _flatten_local_stats(p_names: list[str], plist: list[torch.Tensor],
                          stats: dict[str, tuple[torch.Tensor, torch.Tensor]],
                          dtype: torch.dtype) -> tuple[torch.Tensor, torch.Tensor]:
@@ -62,6 +57,73 @@ def _per_tensor_rms(tensors: list[torch.Tensor], sizes: list[int], dtype: torch.
     parts = [torch.full((sz,), math.sqrt(float((t * t).mean().item())), dtype=dtype)
              for t, sz in zip(tensors, sizes)]
     return torch.cat(parts).unsqueeze(1)
+
+
+def apply_rule_step(
+    run_rule,
+    rule_params: dict[str, torch.Tensor],
+    p_names: list[str],
+    plist: list[torch.Tensor],
+    shapes: list[tuple[int, ...]],
+    sizes: list[int],
+    total_p: int,
+    s_bufs: list[torch.Tensor],
+    *,
+    step_num: int,
+    total_steps: int,
+    last_loss: float,
+    loss_delta: float,
+    flags: dict,
+    zeros_rms: torch.Tensor,
+    zeros_flat: torch.Tensor,
+    generator: torch.Generator,
+    local_stats: dict | None = None,
+    plasticities: list[float] | None = None,
+) -> list[torch.Tensor] | None:
+    """Execute one vectorized 6-base or 10-base `Graph.rule` parameter update in place.
+
+    Shared by both `train()` and Evo-Devo's `develop_and_train()`. Returns updated flat
+    carried-state buffers, or `None` if any output tensor is non-finite.
+    """
+    with torch.no_grad():
+        w_list = [p.detach() for p in plist]
+        flat_w = torch.cat([t.reshape(-1) for t in w_list]).unsqueeze(1)
+        dtype = flat_w.dtype
+        if flags["use_grad"]:
+            g_list = [p.grad if p.grad is not None else torch.zeros_like(p) for p in plist]
+            flat_g = torch.cat([t.reshape(-1) for t in g_list]).unsqueeze(1)
+            g_rms = _per_tensor_rms(g_list, sizes, dtype) if flags["use_g_rms"] else zeros_rms
+        else:
+            flat_g = zeros_flat
+            g_rms = zeros_rms
+        t_t = torch.tensor([[float(step_num)]], dtype=dtype)
+        prog_t = torch.tensor([[float(step_num) / float(max(total_steps, 1))]], dtype=dtype)
+        w_rms = _per_tensor_rms(w_list, sizes, dtype) if flags["use_w_rms"] else zeros_rms
+        rule_inputs = [flat_w, flat_g, t_t, prog_t, w_rms, g_rms]
+        if flags["n_base"] >= RULE_BASE_INPUTS_EXT:
+            loss_t = torch.tensor([[last_loss]], dtype=dtype)
+            delta_t = torch.tensor([[loss_delta]], dtype=dtype)
+            if flags["use_local"] and local_stats is not None:
+                flat_hebb, flat_ps = _flatten_local_stats(p_names, plist, local_stats, dtype)
+            else:
+                flat_hebb, flat_ps = zeros_flat, zeros_flat
+            rule_inputs.extend([loss_t, delta_t, flat_hebb, flat_ps])
+        rule_inputs.extend(s_bufs)
+        rule_outs = run_rule(rule_params, rule_inputs, generator)
+        if any(not torch.isfinite(o).all() for o in rule_outs):
+            return None
+        dw_flat = rule_outs[0].expand(total_p, 1).squeeze(1)
+        next_s = [o.expand(total_p, 1) for o in rule_outs[1:]]
+        off = 0
+        if plasticities is None:
+            for p, sz, sh in zip(plist, sizes, shapes):
+                p.add_(dw_flat[off:off + sz].reshape(sh))
+                off += sz
+        else:
+            for p, sz, sh, alpha in zip(plist, sizes, shapes, plasticities):
+                p.add_(dw_flat[off:off + sz].reshape(sh), alpha=alpha)
+                off += sz
+        return next_s
 
 
 def train(graph: Graph, x: torch.Tensor | list[torch.Tensor] | tuple[torch.Tensor, ...],
@@ -99,9 +161,9 @@ def train(graph: Graph, x: torch.Tensor | list[torch.Tensor] | tuple[torch.Tenso
     sizes: list[int] = []
     total_p = 0
     s_bufs: list[torch.Tensor] = []
-    n_base = 6
+    flags: dict = {"n_base": 6, "n_states": 0, "use_grad": True, "use_w_rms": False, "use_g_rms": False, "use_local": False}
     use_grad = True
-    use_w_rms = use_g_rms = use_local = False
+    use_local = False
     zeros_rms: torch.Tensor | None = None
     zeros_flat: torch.Tensor | None = None
     if plist:
@@ -109,11 +171,7 @@ def train(graph: Graph, x: torch.Tensor | list[torch.Tensor] | tuple[torch.Tenso
             optimizer = torch.optim.Adam(plist, lr=lr)
         else:
             flags = _rule_input_flags(active_rule)
-            n_base = flags["n_base"]
-            n_states = flags["n_states"]
             use_grad = flags["use_grad"]
-            use_w_rms = flags["use_w_rms"]
-            use_g_rms = flags["use_g_rms"]
             use_local = flags["use_local"]
             run_rule = compile_graph(active_rule)
             dtype = plist[0].dtype
@@ -121,7 +179,7 @@ def train(graph: Graph, x: torch.Tensor | list[torch.Tensor] | tuple[torch.Tenso
             shapes = [tuple(p.shape) for p in plist]
             sizes = [p.numel() for p in plist]
             total_p = sum(sizes)
-            s_bufs = [torch.zeros(total_p, 1, dtype=dtype) for _ in range(n_states)]
+            s_bufs = [torch.zeros(total_p, 1, dtype=dtype) for _ in range(flags["n_states"])]
             zeros_rms = torch.zeros(1, 1, dtype=dtype)
             zeros_flat = torch.zeros(total_p, 1, dtype=dtype)
 
@@ -179,39 +237,15 @@ def train(graph: Graph, x: torch.Tensor | list[torch.Tensor] | tuple[torch.Tenso
                 for p in plist:
                     p.grad = None
                 value.backward()
-            with torch.no_grad():
-                w_list = [p.detach() for p in plist]
-                flat_w = torch.cat([t.reshape(-1) for t in w_list]).unsqueeze(1)
-                dtype = flat_w.dtype
-                if use_grad:
-                    g_list = [p.grad if p.grad is not None else torch.zeros_like(p) for p in plist]
-                    flat_g = torch.cat([t.reshape(-1) for t in g_list]).unsqueeze(1)
-                    g_rms = _per_tensor_rms(g_list, sizes, dtype) if use_g_rms else zeros_rms
-                else:
-                    flat_g = zeros_flat
-                    g_rms = zeros_rms
-                t_t = torch.tensor([[float(step + 1)]], dtype=dtype)
-                prog_t = torch.tensor([[float(step + 1) / float(max(steps, 1))]], dtype=dtype)
-                w_rms = _per_tensor_rms(w_list, sizes, dtype) if use_w_rms else zeros_rms
-                rule_inputs = [flat_w, flat_g, t_t, prog_t, w_rms, g_rms]
-                if n_base >= RULE_BASE_INPUTS_EXT:
-                    loss_t = torch.tensor([[last_loss]], dtype=dtype)
-                    delta_t = torch.tensor([[loss_delta]], dtype=dtype)
-                    if use_local:
-                        flat_hebb, flat_ps = _flatten_local_stats(p_names, plist, run.get_stats(), dtype)
-                    else:
-                        flat_hebb, flat_ps = zeros_flat, zeros_flat
-                    rule_inputs.extend([loss_t, delta_t, flat_hebb, flat_ps])
-                rule_inputs.extend(s_bufs)
-                rule_outs = run_rule(rule_params, rule_inputs, generator)
-                if any(not torch.isfinite(o).all() for o in rule_outs):
-                    return params, math.nan
-                dw_flat = rule_outs[0].expand(total_p, 1).squeeze(1)
-                s_bufs = [o.expand(total_p, 1) for o in rule_outs[1:]]
-                off = 0
-                for p, sz, sh in zip(plist, sizes, shapes):
-                    p.add_(dw_flat[off:off + sz].reshape(sh))
-                    off += sz
+            next_s = apply_rule_step(
+                run_rule, rule_params, p_names, plist, shapes, sizes, total_p, s_bufs,
+                step_num=step + 1, total_steps=steps, last_loss=last_loss, loss_delta=loss_delta,
+                flags=flags, zeros_rms=zeros_rms, zeros_flat=zeros_flat, generator=generator,
+                local_stats=(run.get_stats() if use_local else None),
+            )
+            if next_s is None:
+                return params, math.nan
+            s_bufs = next_s
         if check_step > 0 and outputs is not None:
             if last_loss < min_loss:
                 min_loss = last_loss

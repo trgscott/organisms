@@ -340,13 +340,16 @@ Active code lives in [substrate/](../substrate/):
   with boundary-free `surprise_proto_evodevo`, `EWC`, `SI`, and `LwF`).
 - [natural_world.py](../substrate/natural_world.py): Milestone 6-1/7 raw noisy
   `24×24×3` RGB visual patches (`[16, 108]`) + raw character-level English
-  (`[48, 28]`) grounded comprehension (`natural_vision_lang`) & 2-turn physical
-  repair (`natural_dialogue`), witnesses, and tuned `ViTVLM` / `MultiTurnViTVLM`
+  (`[48, 28]`) grounded comprehension (`natural_vision_lang`), 2-turn physical
+  repair (`natural_dialogue`), and cursor-free memory-required dialogue
+  (`natural_dialogue_mem`), witnesses, and tuned `ViTVLM` / `MultiTurnViTVLM`
   baselines.
-- [evodevo.py](../substrate/evodevo.py): three-timescale Evo-Devo engine
-  (`Graph.dev_rule`, Ribosome-in-DNA `Graph.dev_motifs`, 8 bit-exact atomic
-  growth ops incl. `atomic_widen` & `atomic_proto_branch`, `prune_unused_branch`,
-  critical-period consolidation, continual worlds, and causal ablations).
+- [evodevo.py](../substrate/evodevo.py) & [continual_worlds.py](../substrate/continual_worlds.py):
+  three-timescale Evo-Devo engine (`Graph.dev_rule`, Ribosome-in-DNA
+  `Graph.dev_motifs`, 8 bit-exact atomic growth ops incl. `atomic_widen` &
+  `atomic_proto_branch`, `prune_unused_branch`, critical-period consolidation,
+  and causal ablations) paired with staged continual worlds and Transformer
+  baselines.
 - [witnesses.py](../substrate/witnesses.py), [tasks.py](../substrate/tasks.py),
   [reachability.py](../substrate/reachability.py): hand-built architecture
   witnesses (including `looped_pointer_chasing`) and synthetic rediscovery /

@@ -137,6 +137,20 @@ class GatedZeroInitResBranch(nn.Module):
         return g * self.conv2(F.relu(self.gn1(self.conv1(x))))
 
 
+def _make_resnet_stem(width: int) -> nn.Sequential:
+    return nn.Sequential(
+        nn.Conv2d(3, width, 3, padding=1, bias=False),
+        nn.GroupNorm(8, width),
+        nn.ReLU(inplace=True),
+        nn.Conv2d(width, width * 2, 3, padding=1, stride=2, bias=False),
+        nn.GroupNorm(8, width * 2),
+        nn.ReLU(inplace=True),
+        nn.Conv2d(width * 2, width * 4, 3, padding=1, stride=2, bias=False),
+        nn.GroupNorm(8, width * 4),
+        nn.ReLU(inplace=True),
+    )
+
+
 class ProtoGatedContinualResNet(nn.Module):
     """Local Hebbian Prototype-Routed Modular Evo-Devo ResNet (0% replay, 0 task IDs at test!).
 
@@ -155,17 +169,7 @@ class ProtoGatedContinualResNet(nn.Module):
         self.branch_mid = branch_mid
         self.num_classes = num_classes
         self.proto_temp = proto_temp
-        self.stem = nn.Sequential(
-            nn.Conv2d(3, width, 3, padding=1, bias=False),
-            nn.GroupNorm(8, width),
-            nn.ReLU(inplace=True),
-            nn.Conv2d(width, width * 2, 3, padding=1, stride=2, bias=False),
-            nn.GroupNorm(8, width * 2),
-            nn.ReLU(inplace=True),
-            nn.Conv2d(width * 2, width * 4, 3, padding=1, stride=2, bias=False),
-            nn.GroupNorm(8, width * 4),
-            nn.ReLU(inplace=True),
-        )
+        self.stem = _make_resnet_stem(width)
         self.c_top = width * 4
         self.proto_dim = self.c_top * 4  # 2x2 spatial pooled stem descriptor (captures orientation + RGB!)
         self.branches = nn.ModuleList([ZeroInitResBranch(self.c_top, branch_mid)])
@@ -249,17 +253,7 @@ class TropicalMaxEvoNet(nn.Module):
         self.width = width
         self.branch_mid = branch_mid
         self.num_classes = num_classes
-        self.stem = nn.Sequential(
-            nn.Conv2d(3, width, 3, padding=1, bias=False),
-            nn.GroupNorm(8, width),
-            nn.ReLU(inplace=True),
-            nn.Conv2d(width, width * 2, 3, padding=1, stride=2, bias=False),
-            nn.GroupNorm(8, width * 2),
-            nn.ReLU(inplace=True),
-            nn.Conv2d(width * 2, width * 4, 3, padding=1, stride=2, bias=False),
-            nn.GroupNorm(8, width * 4),
-            nn.ReLU(inplace=True),
-        )
+        self.stem = _make_resnet_stem(width)
         self.c_top = width * 4
         self.pool = nn.AdaptiveAvgPool2d(1)
         self.proto_pool = nn.AdaptiveAvgPool2d(2)
@@ -333,17 +327,7 @@ class ContinualResNet(nn.Module):
         self.width = width
         self.branch_mid = branch_mid
         self.gated = gated
-        self.stem = nn.Sequential(
-            nn.Conv2d(3, width, 3, padding=1, bias=False),
-            nn.GroupNorm(8, width),
-            nn.ReLU(inplace=True),
-            nn.Conv2d(width, width * 2, 3, padding=1, stride=2, bias=False),
-            nn.GroupNorm(8, width * 2),
-            nn.ReLU(inplace=True),
-            nn.Conv2d(width * 2, width * 4, 3, padding=1, stride=2, bias=False),
-            nn.GroupNorm(8, width * 4),
-            nn.ReLU(inplace=True),
-        )
+        self.stem = _make_resnet_stem(width)
         self.c_top = width * 4
         br_cls = GatedZeroInitResBranch if gated else ZeroInitResBranch
         self.branches = nn.ModuleList(

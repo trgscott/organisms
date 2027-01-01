@@ -309,22 +309,16 @@ def start(length: int | list[tuple[int, ...]] | tuple[tuple[int, ...], ...] = 20
 
 
 def cell(metrics: dict, archive_mode: str = "generic") -> tuple[int, int, int]:
-    if archive_mode == "legacy":
-        return (int(math.log2(max(metrics["parameters"], 1))),
-                min(metrics["nodes"] // 10, 2),
-                int(metrics.get("struct", 0)))
     return (int(math.log2(max(metrics["parameters"], 1))) // 2,
             int(metrics.get("max_rank", 1)),
             int(metrics.get("join_bin", 0)))
 
 
-def _archive_key(rec: dict, graph: Graph, generation: int, archive_mode: str,
+def _archive_key(rec: dict, graph: Graph, generation: int, archive_mode: str = "generic",
                  age_gap: int = 25) -> tuple:
     """Single-cell True-ALPS MAP-Elites key: zero op names, zero multi-cell colonization,
     preserving generational age, parameter capacity (`log2(params)//2`), compact `node_band`,
     tensor rank, and multi-input sensory connectivity."""
-    if archive_mode == "legacy":
-        return ("geo", *cell(rec, "legacy"))
     age = max(0, generation - int(rec.get("origin_gen", 0)))
     layer = _alps_layer(age, age_gap=age_gap)
     p_band = min(int(math.log2(max(int(rec.get("parameters", 1)), 1))) // 2, 6)
@@ -367,11 +361,6 @@ def _pick_parent(rng: random.Random, archive: dict, records: list[dict], *,
     ids = list(set(archive.values()))
     if not focused or not ids:
         return rng.choice(ids) if ids else 0
-    if archive_mode == "legacy":
-        k_leg = top_k if top_k is not None else max(2, int(round(math.sqrt(len(ids)))))
-        if len(ids) <= k_leg or rng.random() < 0.65:
-            return rng.choice(ids)
-        return rng.choice(sorted(ids, key=score_fn)[:k_leg])
 
     # Equal 4-way symmetric role balance (zero hand-tuned mixture probabilities):
     #   0: young Layer-0 lineages, 1: behavioral novelty / lexicase, 2: uniform archive, 3: top-sqrt(N) elites.
@@ -563,10 +552,7 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
     state_io = env.get("state_io") if env is not None else None
     op_names = policy_names(allow_compound=allow_compound, evolve_rule=evolve_rule,
                             has_state=state_io is not None)
-    if policy == "genome":
-        init_graph.op_weights = default_op_weights(op_names)
-    op_trials = {name: 8.0 for name in op_names}
-    op_wins = {name: 1.6 for name in op_names}
+    init_graph.op_weights = default_op_weights(op_names)
 
     total_budget = candidates * trainings
     step_budget = total_budget * steps
@@ -585,6 +571,7 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
     novelty_ids: list[int] = []
     hall_of_fame: list[int] = []
     verified_hall: list[int] = []
+    sig_cache: dict[int, tuple] = {}
     generation = 0
     est_gens = max(step_budget // max(batch * eff_screen * trainings, 1), 1)
     age_gap = max(5, int(round(math.sqrt(est_gens))))
@@ -593,8 +580,12 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
     start_loss = math.inf
     seeded_bodies = list(seed_library or [])
 
-    def bandit_weights() -> dict[str, float]:
-        return {name: 0.05 + op_wins[name] / op_trials[name] for name in op_names}
+    def topo_sig_of(idx: int) -> tuple:
+        sig = sig_cache.get(idx)
+        if sig is None:
+            sig = _topo_sig(graphs[idx])
+            sig_cache[idx] = sig
+        return sig
 
     def screen_score(idx: int) -> float:
         rec = records[idx]
@@ -608,13 +599,13 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
         return set(archive.values())
 
     def _upsert_hall(target_hall: list[int], idx: int, score_fn) -> None:
-        sig = _topo_sig(graphs[idx])
+        sig = topo_sig_of(idx)
         replaced = False
         for pos, existing in enumerate(target_hall):
             if existing == idx:
                 replaced = True
                 break
-            if _topo_sig(graphs[existing]) == sig:
+            if topo_sig_of(existing) == sig:
                 if score_fn(idx) < score_fn(existing):
                     target_hall[pos] = idx
                 replaced = True
@@ -690,14 +681,14 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
 
     def advance_alps_layers() -> bool:
         """Age all ALPS incumbents upward; flush Layer 0 every `age_gap` generations."""
-        if archive_mode != "generic" or not selection:
+        if not selection:
             return False
         moved: list[int] = []
         for key in list(archive):
             if key[0] != "alps":
                 continue
             idx = archive[key]
-            new_key = _archive_key(records[idx], graphs[idx], generation, "generic", age_gap=age_gap)
+            new_key = _archive_key(records[idx], graphs[idx], generation, age_gap=age_gap)
             if new_key != key:
                 del archive[key]
                 moved.append(idx)
@@ -763,21 +754,10 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
             new_ids.append(record["id"])
             if cases:
                 case_losses[record["id"]] = cases
-            entered = place_in_archive(record["id"])
+            place_in_archive(record["id"])
             update_hall(record["id"])
             if cached is not None:
                 trained_params[record["id"]] = cached
-
-            if policy == "bandit" and adaptive_ops and parent is not None:
-                ref_loss = records[parent]["screen_loss"]
-                if second_parent is not None:
-                    ref_loss = min(ref_loss, records[second_parent]["screen_loss"])
-                margin = max(0.01, 0.08 * ref_loss)
-                bucket = "crossover" if operator.startswith("crossover") else operator
-                if bucket in op_trials:
-                    op_trials[bucket] += 1.0
-                    if metrics["valid_loss"] < ref_loss - margin:
-                        op_wins[bucket] += 1.0 + (0.5 if entered and metrics["valid_loss"] < median_loss else 0.0)
 
         for idx, metrics in zip(reeval_ids, reeval_results):
             was_screen_only = (records[idx]["full_evals"] == 0)
@@ -802,7 +782,7 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
                     screen_verified = 0
                     screen_confirmed = 0
 
-        if archive_mode == "generic" and selection and new_ids:
+        if selection and new_ids:
             # Viability-gated behavioral novelty: only non-broken stepping stones earn novelty slots.
             arch_vals = sorted(records[i]["screen_loss"] for i in set(archive.values()))
             med_val = arch_vals[len(arch_vals) // 2] if arch_vals else start_loss
@@ -858,7 +838,6 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
             active_ids = pop_ids | set(hall_of_fame)
             best_loss = min(records[idx]["screen_loss"] for idx in active_ids) if active_ids else start_loss
             has_signal = selection and best_loss < verify_threshold
-            b_weights = bandit_weights() if (policy == "bandit" and has_signal and adaptive_ops) else None
             # Intra-run population library + optional cross-task non-curated evolved `call` library.
             own_bodies = ([b for idx in (pop_ids | set(novelty_ids))
                            for b in graphs[idx].bodies.values()
@@ -867,9 +846,7 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
             body_library = (own_bodies + seeded_bodies) if (own_bodies or seeded_bodies) else None
 
             layer0_count = sum(1 for k in archive if k[0] == "alps" and k[1] == 0)
-            fresh_quota = (min(4, max(0, new_slots))
-                           if (archive_mode == "generic" and selection and (restarted or layer0_count < 3))
-                           else 0)
+            fresh_quota = min(4, max(0, new_slots)) if (selection and (restarted or layer0_count < 3)) else 0
 
             while len(children) < max(0, new_slots):
                 second_parent, result = None, None
@@ -882,21 +859,14 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
                                            score_fn=parent_score, case_losses=case_losses,
                                            novelty_ids=novelty_ids,
                                            hall_ids=list(set(hall_of_fame) | set(verified_hall)),
-                                           has_signal=has_signal, archive_mode=archive_mode)
+                                           has_signal=has_signal)
                               if selection else rng.randrange(len(records)))
                     p_graph = graphs[parent]
-                    child_origin = generation if (parent == 0 and archive_mode == "generic") else records[parent]["origin_gen"]
+                    child_origin = generation if parent == 0 else records[parent]["origin_gen"]
 
-                if policy == "genome":
-                    gw = p_graph.op_weights or default_op_weights(op_names)
-                    op_sum = sum(v for k, v in gw.items() if not k.startswith("_meta_"))
-                    c_prob = gw.get("crossover", 1.0) / max(op_sum, 1e-6)
-                elif has_signal and b_weights:
-                    c_prob = min(crossover_rate, b_weights["crossover"] / sum(b_weights.values()))
-                elif has_signal:
-                    c_prob = crossover_rate
-                else:
-                    c_prob = 0.0
+                gw = p_graph.op_weights or default_op_weights(op_names)
+                op_sum = sum(v for k, v in gw.items() if not k.startswith("_meta_"))
+                c_prob = gw.get("crossover", 1.0) / max(op_sum, 1e-6)
 
                 cx_pool = list(pop_ids | set(novelty_ids))
                 if (len(children) >= fresh_quota and has_signal and c_prob > 0
@@ -905,25 +875,24 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
                                          score_fn=parent_score, case_losses=case_losses,
                                          novelty_ids=novelty_ids,
                                          hall_ids=list(set(hall_of_fame) | set(verified_hall)),
-                                         has_signal=has_signal, archive_mode=archive_mode)
+                                         has_signal=has_signal)
                     if other == parent:
                         others = [idx for idx in cx_pool if idx != parent]
                         other = rng.choice(others) if others else parent
                     if other != parent:
                         result = crossover(rng, p_graph, graphs[other],
                                            evolve_inheritance=evolve_inheritance,
-                                           evolve_policy=(policy == "genome"),
+                                           evolve_policy=True,
                                            policy_keys=op_names)
                         if result is not None:
                             second_parent = other
                             child_origin = min(child_origin, records[other]["origin_gen"])
                 if result is None:
                     result = mutate(rng, p_graph,
-                                    weights=b_weights if policy == "bandit" else None,
                                     evolve_inheritance=evolve_inheritance,
                                     evolve_rule=evolve_rule,
                                     allow_compound=allow_compound,
-                                    evolve_policy=(policy == "genome"),
+                                    evolve_policy=True,
                                     body_library=body_library,
                                     state_io=state_io)
                 if result is None:
@@ -994,7 +963,7 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
     inherit_counts = Counter(str(rec.get("inherit_scale", 0.0)) for rec in records)
     unique_archived = active_population()
     struct_counts = Counter(str(records[idx].get("struct", 0)) for idx in unique_archived)
-    rep_weights = graphs[best["id"]].op_weights if policy == "genome" else bandit_weights()
+    rep_weights = graphs[best["id"]].op_weights
     return {"seed": seed, "task": task, "selection": selection, "trainings": trainings,
             "candidates": len(records), "trainings_used": trainings_used,
             "steps_used": steps_used, "step_budget": step_budget, "screen_steps": eff_screen,
