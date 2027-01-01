@@ -356,18 +356,18 @@ def evaluate_rule(job) -> dict:
 
 def search_rules(seed: int, *, candidates: int = 800, selection: bool = True, batch: int = 20,
                  workers: int = 8, steps: int = 250, verify_trainings: int = 5,
-                 finalists: int = 8, policy: str = "genome",
-                 parsimony: float = 0.0) -> dict:
+                 finalists: int = 8, parsimony: float = 0.0) -> dict:
     """Evolve a variable-state learning-rule Graph starting from stateless `sgd_rule(1e-2)`.
 
     Meta-trained strictly on `pattern_task` validation loss across `convolution` and
     `recurrent` architectures; held-out positions and unseen tasks/architectures never
-    influence selection. By default (`policy="genome"`), each rule genome carries and
-    mutates its own operator/crossover weights with no external bandit.
+    influence selection. Each rule genome carries and mutates its own operator/crossover
+    weights with no external bandit.
     """
     from substrate.mutation import (
         crossover_rule, default_op_weights, mutate_rule, policy_names,
     )
+    from substrate.training import run_metadata
     rng = random.Random(seed)
     pool = get_context("spawn").Pool(workers) if workers > 1 else None
     graphs, records, archive, operators = [], [], {}, Counter()
@@ -522,8 +522,9 @@ def search_rules(seed: int, *, candidates: int = 800, selection: bool = True, ba
         lineage.append(cur["operator"])
         cur = records[cur["parent"]]
     rep_weights = graphs[best_id].op_weights
-    return {"seed": seed, "selection": selection, "policy": policy, "candidates": len(records),
-            "evals_used": evals_used, "steps": steps, "winner": best,
+    return {"seed": seed, "selection": selection, "candidates": len(records),
+            "evals_used": evals_used, "steps": steps, "parsimony": parsimony,
+            "metadata": run_metadata(), "winner": best,
             "winner_genome": encode(graphs[best_id]), "winner_lineage": lineage[::-1],
             "archive_cells": len(archive), "operators": dict(operators),
             "operator_weights": {k: round(v, 4) for k, v in (rep_weights or {}).items()}}
@@ -551,16 +552,23 @@ def confirm_rule(rule_genome: dict, *, steps: int = 250, seeds: tuple[int, ...] 
     ]
     out = {}
     for name, net, task_fn in suites:
-        vls, hos = [], []
+        vls, hos, n_fail = [], [], 0
         for s in seeds:
             d = task_fn(s)
-            p, _ = train(net, *d["train"], steps=steps, seed=s, rule=rule)
+            p, tr_l = train(net, *d["train"], steps=steps, seed=s, rule=rule)
+            if not math.isfinite(tr_l):
+                n_fail += 1
+                vls.append(1e9)
+                hos.append(0.0)
+                continue
             vls.append(loss(net, p, *d["valid"]))
             hos.append(accuracy(net, p, *d["held_out"]))
         out[name] = {
             "valid_loss_mean": sum(vls) / len(seeds),
             "held_out_mean": sum(hos) / len(seeds),
             "held_out_min": min(hos),
+            "held_out_per_seed": [round(v, 4) for v in hos],
+            "numerical_failures": n_fail,
         }
     out["mean_all_4"] = sum(out[k]["held_out_mean"] for k, _, _ in suites) / 4.0
     out["mean_unseen_transfer"] = 0.5 * (out["attn_lookup_keys"]["held_out_mean"]
@@ -803,8 +811,10 @@ def search_rules_discrete_gf(seed: int, *, start_gf: str = "hebbian", candidates
     while cur["parent"] is not None:
         lineage.append(cur["operator"])
         cur = records[cur["parent"]]
+    from substrate.training import run_metadata
     return {"seed": seed, "mode": "discrete_gf", "start_gf": start_gf, "selection": selection,
             "candidates": len(records), "evals_used": evals_used, "steps": steps,
+            "metadata": run_metadata(),
             "winner": best, "winner_genome": encode(graphs[best_id]),
             "winner_lineage": lineage[::-1], "archive_cells": len(archive), "operators": dict(operators)}
 
@@ -825,30 +835,39 @@ def confirm_rule_discrete_gf(rule_genome: dict, *, steps: int = 600,
 
     res: dict = {}
     for name, net in (("grounded_unseen_combos", g_lin), ("unseen_nl_grounded", g_nl)):
-        vas, hos = [], []
+        vas, hos, n_fail = [], [], 0
         for s in seeds:
             tr = _make_grounded_rel_split(s * 100 + 1, 256, allowed_combos=TRAIN_COMBOS_DISJOINT, rel_fraction=0.0)
             va = _make_grounded_rel_split(s * 100 + 2, 256, allowed_combos=TRAIN_COMBOS_DISJOINT | VALID_COMBOS,
                                           required_combos=VALID_COMBOS, rel_fraction=0.0)
             ho = _make_grounded_rel_split(s * 100 + 3, 500, allowed_combos=all_c,
                                           required_combos=HELD_OUT_COMBOS, rel_fraction=0.0)
-            p, _ = train(net, *tr, steps=steps, batch=256, seed=s, loss_fn=_discrete_zero_one_loss,
-                         rule=rule, full_batch=True)
+            p, tr_l = train(net, *tr, steps=steps, batch=256, seed=s, loss_fn=_discrete_zero_one_loss,
+                            rule=rule, full_batch=True)
+            if not math.isfinite(tr_l):
+                n_fail += 1
+                vas.append(0.0); hos.append(0.0)
+                continue
             vas.append(accuracy(net, p, *va))
             hos.append(accuracy(net, p, *ho))
         res[name] = {"valid_mean": sum(vas) / len(seeds), "held_out_mean": sum(hos) / len(seeds),
-                     "held_out_min": min(hos)}
+                     "held_out_min": min(hos), "numerical_failures": n_fail}
 
-    mlp_vas, mlp_hos = [], []
+    mlp_vas, mlp_hos, mlp_fail = [], [], 0
     for s in seeds:
         net_m, d_m = _unseen_mlp_binary_task(s)
-        p, _ = train(net_m, *d_m["train"], steps=steps, batch=128, seed=s, loss_fn=_discrete_zero_one_loss,
-                     rule=rule, full_batch=True)
+        p, tr_l = train(net_m, *d_m["train"], steps=steps, batch=128, seed=s, loss_fn=_discrete_zero_one_loss,
+                        rule=rule, full_batch=True)
+        if not math.isfinite(tr_l):
+            mlp_fail += 1
+            mlp_vas.append(0.0); mlp_hos.append(0.0)
+            continue
         mlp_vas.append(accuracy(net_m, p, *d_m["valid"]))
         mlp_hos.append(accuracy(net_m, p, *d_m["held_out"]))
     res["unseen_mlp_binary"] = {"valid_mean": sum(mlp_vas) / len(seeds),
                                 "held_out_mean": sum(mlp_hos) / len(seeds),
-                                "held_out_min": min(mlp_hos)}
+                                "held_out_min": min(mlp_hos),
+                                "numerical_failures": mlp_fail}
     res["mean_all_3"] = sum(res[k]["held_out_mean"] for k in ("grounded_unseen_combos", "unseen_nl_grounded", "unseen_mlp_binary")) / 3.0
     return res
 

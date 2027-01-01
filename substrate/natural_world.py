@@ -960,6 +960,11 @@ _MEM_NO_ATTR_TEMPLATES = {
     "valid": ("no select the {a} item", "no choose the {a} piece"),
     "held_out": ("no touch the {a} form", "no point to the {a} mark"),
 }
+_MEM_MISS_TEMPLATES = {
+    "train": ("no try again", "no wrong one", "no not that"),
+    "valid": ("no pick again", "no miss there"),
+    "held_out": ("no look again", "no guess again"),
+}
 
 
 def _make_natural_dialogue_mem_split(seed: int, n_examples: int, *, split: str,
@@ -970,21 +975,27 @@ def _make_natural_dialogue_mem_split(seed: int, n_examples: int, *, split: str,
     """Generate cursor-free, strictly memory-required 2-turn raw-RGB + raw-char episodes.
 
     Uses 8-object 2-regular Latin-Ring scenes (every color appears twice, every shape appears
-    twice; 100% unseen `(color, shape)` objects on `held_out`):
+    twice; all 8 objects on `held_out` are 100% unseen in `train`, with exact 50/50 target
+    balance across the two matching unseen twins so set membership conveys 0 bits!):
       - Turn 1 names ONE attribute (`"pick the crimson one"`, matching exact 2 twins -> 50% T1 ceiling).
       - Turn 2 renders NO cursor on `patches2` (same objects + fresh sensor noise) and replies:
-          * `"yes keep that one"` if `a1 == target` (requires remembering `a1` -> `12.5%` if `zero_state`!),
-          * `"no pick the circle one"` (complementary attribute, never repeating Turn 1!) if `a1 != target`
-            (exact 2 matching objects -> `50.0%` repair ceiling if `zero_state`, `100.0%` with Turn-1 memory!).
-      - Overall Bayes-optimal ceilings: `full = 100%`, `no_feedback = 50%`, `zero_state <= 31.25%`, `world_only = 12.5%`.
+          * `"yes keep that one"` if `a1 == target` (`12.5%` zero-memory ceiling),
+          * `"no pick the circle one"` (complementary attribute, never repeating Turn 1!) ONLY if
+            `a1 == other_twin` (`50.0%` zero-memory ceiling; `100.0%` with Turn-1 memory),
+          * `"no try again"` (generic non-informative rejection, NO attribute revealed!) if `a1`
+            is neither Turn-1 twin (closing deliberate-miss Turn-1 gaming; `12.5%` zero-memory ceiling!).
+      - Proven universal Bayes ceilings across ALL policies (including adversarial zero-memory oracles):
+        `full = 100%`, `no_feedback = 50%`, `zero_state <= 31.25%`, `world_only = 12.5%`.
     """
     gen = torch.Generator().manual_seed(seed)
     t1 = torch.zeros(n_examples, MAX_TEXT_LEN, CHAR_VOCAB_SIZE)
     t2_yes = torch.zeros(n_examples, MAX_TEXT_LEN, CHAR_VOCAB_SIZE)
     t2_no = torch.zeros(n_examples, MAX_TEXT_LEN, CHAR_VOCAB_SIZE)
+    t2_miss = torch.zeros(n_examples, MAX_TEXT_LEN, CHAR_VOCAB_SIZE)
     p1 = torch.zeros(n_examples, N_PATCHES, PATCH_DIM)
     p2 = torch.zeros(n_examples, N_PATCHES, PATCH_DIM)
     targets = torch.zeros(n_examples, dtype=torch.long)
+    other_twins = torch.zeros(n_examples, dtype=torch.long)
     ring = _MEM_RING_TRAIN if split == "train" else (_MEM_RING_VALID if split == "valid" else _MEM_RING_HO)
 
     for done in range(n_examples):
@@ -993,14 +1004,15 @@ def _make_natural_dialogue_mem_split(seed: int, n_examples: int, *, split: str,
         operm = torch.randperm(8, generator=gen).tolist()
         pairs = [ring[k] for k in operm]
         m_idx = [j for j, p in enumerate(pairs) if p[0 if ask_color else 1] == val]
-        if split == "held_out":
-            t_slot = next(j for j in m_idx if pairs[j] in HELD_OUT_COMBOS)
-        else:
-            # Exact 50/50 between the two twins on both `train` and `valid` (zero familiarity bias!).
-            t_slot = m_idx[int(torch.randint(2, (1,), generator=gen).item())]
+        # Exact 50/50 target balance across the two matching twins on ALL splits (train, valid, held_out!)
+        # so neither familiarity nor held-out subset identity can ever break the 50% twin symmetry.
+        pick_bit = int(torch.randint(2, (1,), generator=gen).item())
+        t_slot = m_idx[pick_bit]
+        o_slot = m_idx[1 - pick_bit]
 
         cells = torch.randperm(N_PATCHES, generator=gen)[:8].tolist()
         t_cell = cells[t_slot]
+        o_cell = cells[o_slot]
         tc, ts = pairs[t_slot]
         w_c = _COLOR_WORDS[tc][int(torch.randint(2, (1,), generator=gen).item())]
         w_s = _SHAPE_WORDS[ts][int(torch.randint(2, (1,), generator=gen).item())]
@@ -1008,30 +1020,33 @@ def _make_natural_dialogue_mem_split(seed: int, n_examples: int, *, split: str,
         tm1 = _SINGLE_ATTR_TEMPLATES[split][int(torch.randint(len(_SINGLE_ATTR_TEMPLATES[split]), (1,), generator=gen).item())]
         tmy = _MEM_YES_TEMPLATES[split][int(torch.randint(len(_MEM_YES_TEMPLATES[split]), (1,), generator=gen).item())]
         tmn = _MEM_NO_ATTR_TEMPLATES[split][int(torch.randint(len(_MEM_NO_ATTR_TEMPLATES[split]), (1,), generator=gen).item())]
-        s1, sy, sn = tm1.format(a=a1_w), tmy, tmn.format(a=a2_w)
+        tmm = _MEM_MISS_TEMPLATES[split][int(torch.randint(len(_MEM_MISS_TEMPLATES[split]), (1,), generator=gen).item())]
+        s1, sy, sn, sm = tm1.format(a=a1_w), tmy, tmn.format(a=a2_w), tmm
         if shuffle_chars:
             def _shuf(s: str) -> str:
                 cs = list(s)
                 cp = torch.randperm(len(cs), generator=gen).tolist()
                 return "".join(cs[k] for k in cp)
-            s1, sy, sn = _shuf(s1), _shuf(sy), _shuf(sn)
+            s1, sy, sn, sm = _shuf(s1), _shuf(sy), _shuf(sn), _shuf(sm)
         if not zero_text:
             t1[done] = _encode_chars(s1)
             if not zero_feedback:
                 t2_yes[done] = _encode_chars(sy)
                 t2_no[done] = _encode_chars(sn)
+                t2_miss[done] = _encode_chars(sm)
         p1[done] = _render_scene_patches(cells, pairs, gen, noise_std=noise_std)
         p2[done] = p1[done] + torch.randn(N_PATCHES, PATCH_DIM, generator=gen) * 0.05
         targets[done] = t_cell
+        other_twins[done] = o_cell
 
-    return [t1, p1, p2, t2_yes, t2_no, targets], targets
+    return [t1, p1, p2, t2_yes, t2_no, t2_miss, targets, other_twins], targets
 
 
 def natural_dialogue_mem_rollout(run, params, xs: list[torch.Tensor], generator, *,
                                  hard_only: bool = False,
                                  zero_state: bool = False) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Cursor-free 2-turn rollout requiring genuine persistent Turn-1 visual-linguistic belief memory."""
-    t1, p1, p2, t2_yes, t2_no, tgt = xs[0], xs[1], xs[2], xs[3], xs[4], xs[5]
+    t1, p1, p2, t2_yes, t2_no, t2_miss, tgt, other = xs[0], xs[1], xs[2], xs[3], xs[4], xs[5], xs[6], xs[7]
     bsz = len(t1)
     in_shapes = getattr(run, "input_shapes", None)
     state_dim = in_shapes[2][0] if in_shapes else INITIAL_STATE_DIM
@@ -1052,8 +1067,11 @@ def natural_dialogue_mem_rollout(run, params, xs: list[torch.Tensor], generator,
         a1_oh = hard_a1 + p_sm - p_sm.detach()
 
     t_oh = F.one_hot(tgt, num_classes=N_PATCHES).to(t1.dtype)
+    o_oh = F.one_hot(other, num_classes=N_PATCHES).to(t1.dtype)
     is_hit = (a1_oh * t_oh).sum(-1).view(bsz, 1, 1)
-    t2 = is_hit * t2_yes + (1.0 - is_hit) * t2_no
+    is_twin = (a1_oh * o_oh).sum(-1).view(bsz, 1, 1)
+    is_miss = (1.0 - is_hit - is_twin).clamp(min=0.0)
+    t2 = is_hit * t2_yes + is_twin * t2_no + is_miss * t2_miss
 
     out2 = run(params, [t2, p2, state1], generator)
     logits2 = out2[0].expand(bsz, N_PATCHES)
@@ -1108,7 +1126,7 @@ def eval_multiturn_vit_vlm_mem(data: dict, *, d_model: int = 48, n_layers: int =
                                steps: int = 1000, batch: int = 64, seeds: int = 3) -> dict:
     """Fair tuned `MultiTurnViTVLM` (~54k params) baseline on cursor-free `natural_dialogue_mem`."""
     def rollout_mt(model: MultiTurnViTVLM, xs: list[torch.Tensor], *, hard_only: bool, zero_state: bool = False):
-        t1, p1, p2, t2y, t2n, tgt = xs[0], xs[1], xs[2], xs[3], xs[4], xs[5]
+        t1, p1, p2, t2y, t2n, t2m, tgt, other = xs[0], xs[1], xs[2], xs[3], xs[4], xs[5], xs[6], xs[7]
         bsz = len(t1)
         h0 = torch.zeros(bsz, model.state_dim, dtype=t1.dtype)
         l1, s1 = model.step(t1, p1, h0)
@@ -1118,7 +1136,9 @@ def eval_multiturn_vit_vlm_mem(data: dict, *, d_model: int = 48, n_layers: int =
         hard_a1 = F.one_hot(a1, num_classes=N_PATCHES).to(t1.dtype)
         a1_oh = hard_a1 if hard_only else (hard_a1 + F.softmax(l1, dim=-1) - F.softmax(l1, dim=-1).detach())
         is_hit = (a1_oh * F.one_hot(tgt, num_classes=N_PATCHES).to(t1.dtype)).sum(-1).view(bsz, 1, 1)
-        t2 = is_hit * t2y + (1.0 - is_hit) * t2n
+        is_twin = (a1_oh * F.one_hot(other, num_classes=N_PATCHES).to(t1.dtype)).sum(-1).view(bsz, 1, 1)
+        is_miss = (1.0 - is_hit - is_twin).clamp(min=0.0)
+        t2 = is_hit * t2y + is_twin * t2n + is_miss * t2m
         l2, _ = model.step(t2, p2, s1)
         return l1, l2, a1
 

@@ -640,7 +640,7 @@ class SubstrateTests(unittest.TestCase):
         self.assertEqual(decode(encode(g)).op_weights, w1)
         self.assertEqual(generic_descriptor(start(20, 2))[0], 1)
         self.assertGreaterEqual(generic_descriptor(convolution(20, 5, 8, 2))[0], 2)
-        self.assertEqual(len(cell({"parameters": 64, "nodes": 8, "max_rank": 2, "join_bin": 1}, "generic")), 3)
+        self.assertEqual(len(cell({"parameters": 64, "nodes": 8, "max_rank": 2, "join_bin": 1})), 3)
 
         # 5. True ALPS (generational age layers + compact node_band + behavioral k-NN novelty),
         # continuous inherit_scale, epsilon-lexicase, and one-base-system default evolve_rule=True.
@@ -662,10 +662,10 @@ class SubstrateTests(unittest.TestCase):
         self.assertEqual([_alps_layer(a, age_gap=10) for a in (0, 9, 10, 29, 30)], [0, 0, 1, 1, 2])
         self.assertEqual([_node_band(n) for n in (5, 16, 17, 32, 33, 48, 60)], [0, 0, 1, 1, 2, 2, 3])
         ak = _archive_key({"nodes": 8, "parameters": 64, "max_rank": 2, "origin_gen": 10}, p_conv,
-                          generation=12, archive_mode="generic")
+                          generation=12)
         self.assertEqual(ak, ("alps", 0, 3, 0, 2, 0))
         ak_aged = _archive_key({"nodes": 8, "parameters": 64, "max_rank": 2, "origin_gen": 10}, p_conv,
-                               generation=45, archive_mode="generic", age_gap=10)
+                               generation=45, age_gap=10)
         self.assertEqual(ak_aged[1], 2)
 
         # Behavioral novelty picks distinct error-profile outliers over near-duplicate clones.

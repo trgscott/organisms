@@ -581,5 +581,31 @@ reactive single-turn models face a strict Bayes ceiling).
   expanded per-patch belief memory to co-emerge at once — pinpointing modular
   co-adaptation and developmental staging as the central Milestone 7 challenge.
 
+### Stage 32 — Experimental Integrity Milestone (Ablation Isolation, `NaN` Hygiene & Scientific Regression Tests)
+
+Following an external methodology and code review, we paused capability work to
+harden experimental correctness and reproducibility across the substrate:
+
+- **Strict ablation isolation:** Fixed architectural transformations
+  (`inline_calls`, `_rewrite`, `without_routing`) in [search.py](../substrate/search.py)
+  to preserve `Graph.rule` and all other genome attributes so structural
+  ablations never silently swap an evolved learning rule for default Adam.
+- **Consistent numerical-failure scoring:** Updated all confirmation paths in
+  [search.py](../substrate/search.py), [evodevo.py](../substrate/evodevo.py),
+  and [rules.py](../substrate/rules.py) so non-finite training runs always
+  receive zero accuracy and explicit failure counts rather than scoring
+  pre-crash weights.
+- **Adversarially airtight memory dialogue:** Closed both the held-out
+  set-membership shortcut and deliberate Turn-1 miss gaming in
+  `natural_dialogue_mem` ([natural_world.py](../substrate/natural_world.py)) by
+  balancing unseen matching twins 50/50 and returning generic non-informative
+  feedback whenever Turn 1 does not select a matching twin.
+- **Truthful configuration & scientific regression tests:** Removed silent
+  no-op legacy search options, added standardized run metadata (git commit,
+  runtime versions, effective config), re-verified archived headline winners
+  (recording one retracted secondary ablation transparently in
+  [Results reporting](results_reporting.md)), and added a dedicated
+  [test_scientific_integrity.py](../tests/test_scientific_integrity.py) suite.
+
 For all numerical tables, seeds, baseline comparisons, and negative runs across
-Stages 1–31, see [Results reporting](results_reporting.md).
+Stages 1–32, see [Results reporting](results_reporting.md).

@@ -54,7 +54,7 @@ from substrate.search import (
     behavior_hash, generic_descriptor, start, struct_bucket,
 )
 from substrate.training import (
-    _rule_input_flags, accuracy, apply_rule_step, bounded_loss, example_losses,
+    _rule_input_flags, accuracy, apply_rule_step, bounded_loss, example_losses, run_metadata,
 )
 
 
@@ -1729,11 +1729,27 @@ def confirm_evodevo(genome_enc: dict, data_seed: int, *, task: str, steps: int =
         s1s, s2s, s3s, combs, v1s, v2s, growths, a_nodes, a_params = [], [], [], [], [], [], [], [], []
         extras = {k: [] for k in extra_splits}
         ops_hist: Counter = Counter()
+        numerical_failures = 0
         for k in range(trainings):
-            adult, p, glog, _ = develop_and_train(g, stages, seed=900_000 + k,
-                                                  dev_interval=dev_interval, force_dev_mode=force_mode,
-                                                  discrete_reward=discrete_reward, full_batch=discrete_reward,
-                                                  proto_route=proto_route, surprise_dev=surprise_dev)
+            adult, p, glog, tr_loss = develop_and_train(g, stages, seed=900_000 + k,
+                                                        dev_interval=dev_interval, force_dev_mode=force_mode,
+                                                        discrete_reward=discrete_reward, full_batch=discrete_reward,
+                                                        proto_route=proto_route, surprise_dev=surprise_dev)
+            growths.append(len(glog))
+            for e in glog:
+                ops_hist[e["op"]] += 1
+            a_nodes.append(adult.complexity()["nodes"])
+            a_params.append(adult.complexity()["parameters"])
+            if not math.isfinite(tr_loss):
+                numerical_failures += 1
+                v1s.append(0.0); v2s.append(0.0)
+                s1s.append(0.0); s2s.append(0.0)
+                if has_s3:
+                    s3s.append(0.0)
+                combs.append(0.0)
+                for sp in extra_splits:
+                    extras[sp].append(0.0)
+                continue
             v1s.append(accuracy(adult, p, *data["valid_s1"]))
             v2s.append(accuracy(adult, p, *data["valid_s2"]))
             h1 = accuracy(adult, p, *data["held_out_s1"])
@@ -1745,17 +1761,14 @@ def confirm_evodevo(genome_enc: dict, data_seed: int, *, task: str, steps: int =
                 combs.append((h1 + h2 + h3) / 3.0)
             else:
                 combs.append(0.5 * (h1 + h2))
-            growths.append(len(glog))
-            for e in glog:
-                ops_hist[e["op"]] += 1
-            a_nodes.append(adult.complexity()["nodes"])
-            a_params.append(adult.complexity()["parameters"])
             for sp in extra_splits:
                 extras[sp].append(accuracy(adult, p, *data[sp]))
         out_m = {
             "valid_s1_mean": sum(v1s) / trainings, "valid_s2_mean": sum(v2s) / trainings,
             "held_out_s1_mean": sum(s1s) / trainings, "held_out_s2_mean": sum(s2s) / trainings,
             "held_out_mean": sum(combs) / trainings, "held_out_min": min(combs),
+            "held_out_per_seed": [round(v, 4) for v in combs],
+            "numerical_failures": numerical_failures,
             "mean_growths": sum(growths) / trainings, "growth_ops": dict(ops_hist),
             "adult_nodes_mean": sum(a_nodes) / trainings, "adult_params_mean": sum(a_params) / trainings,
             **{f"{sp}_mean": sum(vals) / trainings for sp, vals in extras.items()},
@@ -1879,7 +1892,7 @@ def search_evodevo(seed: int, *, task: str = "continual_grounded_rel",
             del hall[max(finalists * 2, 16):]
 
     def evodevo_key(idx: int) -> tuple:
-        base = _archive_key(records[idx], graphs[idx], generation, "generic", age_gap=age_gap)
+        base = _archive_key(records[idx], graphs[idx], generation, age_gap=age_gap)
         if evolve_dev:
             g_cnt = records[idx].get("growths", 0)
             g_bin = 0 if g_cnt == 0 else (1 if g_cnt <= 2 else 2)
@@ -2010,7 +2023,7 @@ def search_evodevo(seed: int, *, task: str = "continual_grounded_rel",
                                            score_fn=s_score, case_losses=case_losses,
                                            novelty_ids=novelty_ids,
                                            hall_ids=list(set(hall_of_fame) | set(verified_hall)),
-                                           has_signal=has_sig, archive_mode="generic")
+                                           has_signal=has_sig)
                               if selection else rng.randrange(len(records)))
                     p_graph = graphs[parent]
                     orig = generation if parent == 0 else records[parent]["origin_gen"]
@@ -2066,9 +2079,12 @@ def search_evodevo(seed: int, *, task: str = "continual_grounded_rel",
         cur = records[cur["parent"]]
     return {
         "seed": seed, "task": task, "evolve_dev": evolve_dev, "selection": selection,
+        "max_birth_nodes": max_birth_nodes, "start_rule": start_rule,
+        "forbid_grad": forbid_grad, "discrete_reward": discrete_reward,
         "use_ribosome": use_ribosome, "proto_route": proto_route, "surprise_dev": surprise_dev,
         "candidates": len(records), "steps_used": steps_used, "step_budget": step_budget,
         "screen_steps": eff_screen, "steps": steps, "examples": examples,
+        "metadata": run_metadata(),
         "winner": best, "winner_genome": encode(graphs[best_id]),
         "winner_lineage": lineage[::-1], "operators": dict(operators),
     }

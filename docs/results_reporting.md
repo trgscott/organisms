@@ -1095,7 +1095,7 @@ snapshot**):
 | Task / Arm (`3` fresh paired seeds) | Params | `valid` | **`held_out`** *(per seed)* | Controls / Ablations | `loop` Usage |
 | --- | ---: | ---: | ---: | --- | --- |
 | `multihop` Witnesses (`fixed` / `ponder_halt`) | `3` / `6` | `100.0%` | **`100.0%`** *(OOD `k = 4`)* | `without_loop = 0.0%`, `zero_q = 47.2%`, `zero_A = 0.0%` | Expressiveness witness |
-| **`multihop` Pure-Atomic Sel (`1210..1212`, `1.2M`)** | `98–592` | **`96.9%`** | **`79.6%`** *(**95.9, 94.0**, 48.8%)* | `zero_q = 49.9%`, `zero_A = 9.5%`, Seed 1212 `wo_loop = -9.8 pp` | **`3/3` used `loop`** (`2/3` w/ PonderNet `halt`!) |
+| **`multihop` Pure-Atomic Sel (`1210..1212`, `1.2M`)** | `98–592` | **`96.9%`** | **`79.6%`** *(**95.9, 94.0**, 48.8%)* | `zero_q = 49.9%`, `zero_A = 9.5%` *(see §21 retraction on Seed 1212 `wo_loop`)* | **`3/3` used `loop`** (`2/3` w/ PonderNet `halt`!) |
 | `multihop` Control (`selection=False`, `1.2M`) | `13–116` | `62.0%` | `51.7%` *(54.3, 52.4, 48.3%)* | — | `1/3` |
 | `natural_dialogue` w/ `loop` Sel (`1220..1222`, `500k`) | `1.8k–4.1k` | `32.5%` | `29.0%` *(27.9, **34.2**, 25.0%)* | `repair = 27.1%`, `0_st = 28.8%`, `no_fb = 14.5%`, `shuf_c = 16.9%` | **`3/3` used `loop`** (`40–45` nodes vs `58–60` pre-`loop`!) |
 | `natural_dialogue` w/ `loop` Control (`500k`) | `1.0k–1.6k` | `30.8%` | `29.5%` *(26.7, 31.3, 30.6%)* | `repair = 27.0%`, `valid_loss = 0.7118` vs Sel `0.6858` | — |
@@ -1257,6 +1257,53 @@ To close the reactive Turn-2 cursor shortcut exposed in Section 16 (`zero_state 
      that simultaneously evolving raw-char n-grams, area-invariant raw-RGB
      factorization, and `D = 2 → 16` per-patch belief memory from scratch inside
      1M steps remains an open Milestone 7 frontier.
+
+---
+
+## 21. Experimental Integrity Audit, Retractions & Re-Verification
+
+An external code & methodology audit caught three genuine experimental-integrity
+bugs, all of which we fixed, guarded with dedicated regression tests in
+[test_scientific_integrity.py](../tests/test_scientific_integrity.py), and
+audited against our archived headline winners:
+
+1. **Ablation learning-rule preservation ([search.py](../substrate/search.py)):**
+   `inline_calls`, `_rewrite`, and `without_routing` previously reconstructed
+   ablated graphs without preserving `Graph.rule` (and `dev_rule`, `dev_motifs`,
+   `op_weights`, `inherit_scale`), silently falling back to default PyTorch Adam
+   during causal ablations.
+   - **Re-verification of archived headline winners (5 seeds each, rule preserved, strict `NaN` accounting):**
+     - `frozen-v5-attention` Seed `813` (`99.1%`, `nan = 0`): `without_routing = 35.7%`, `without_sharing = 35.6%` (**unchanged**).
+     - `frozen-v5-grounded` Seeds `820..824` (`76.9%–90.0%`, `nan = 0`): all causal ablations (**unchanged**).
+     - `m5b-v2-dialogue` Seed `932` (`94.6%`, `nan = 0`): `without_sharing` dropped further (`56.2% → 53.5%`).
+     - `m5b-v3-prod-darwinian` Seed `942` (`82.4%`, `nan = 0`): `without_sharing` dropped to pure chance (`30.7% → 16.7%`).
+     - `m7-ribosome-verb-shift` Seed `1232` (`89.3%`, `no_dev = 16.3%`, `random_growth = 38.3%`, `adam = 75.6%`, `nan = 0`): **100% unchanged**.
+     - **Explicit retraction (`m7-loop-multihop` Seed `1212` `wo_loop`):** Seed `1212`'s previously reported `without_loop = -9.8 pp` (`48.8% → 39.0%`) was **100% caused by the dropped-rule bug** (`adam = 39.0%`; with its evolved rule preserved, `without_loop = 48.8%`, `0.0 pp`). Meanwhile, on `m7-loop-multihop` Seed `1211` (`94.0%`, `nan = 0`), preserving its rule strengthened both `without_routing` (`50.9% → 7.3%`) and `without_sharing` (`95.6% → 37.3%`), and Seed `1210` (`95.9%`, `nan = 0`) stayed intact (`without_routing = 51.9%`, `without_sharing = 41.9%`).
+2. **Strict numerical-failure handling ([search.py](../substrate/search.py), [evodevo.py](../substrate/evodevo.py), [rules.py](../substrate/rules.py)):**
+   `confirm()`, `confirm_evodevo()`, `confirm_rule()`, and
+   `confirm_rule_discrete_gf()` previously ignored the returned training loss
+   and could evaluate finite pre-crash weights after a mid-training `NaN`. All
+   four now score non-finite runs as `0.0` accuracy (`1e9` loss) and report
+   `numerical_failures` and per-seed scores explicitly. Re-verification above
+   confirmed **`0` numerical failures** across all checked headline winners.
+3. **Closed `natural_dialogue_mem` held-out & adversarial Turn-1 shortcuts ([natural_world.py](../substrate/natural_world.py)):**
+   In Section 20's original generator, restricting `held_out` targets strictly
+   to `HELD_OUT_COMBOS` inside `HELD_OUT_COMBOS ∪ VALID_COMBOS` meant an oracle
+   knowing the held-out set could identify the target from Turn 2 alone (`96.5%`
+   under deliberate Turn-1 miss), and even a set-blind adversary could boost
+   zero-memory accuracy from `31.25%` to `50.0%` by deliberately missing Turn 1
+   to force `"no, pick the {a2}"`. Fixed both by (a) selecting targets **50/50**
+   across the two unseen matching twins on `held_out`, and (b) replying with a
+   non-informative generic rejection (`"no try again"`, zero attribute words)
+   whenever `a1` is neither Turn-1 twin — verified by an automated RGB+shape
+   set-aware zero-memory adversary test (`< 20%` under deliberate miss, `< 37%`
+   under honest Turn-1 oracle).
+4. **Removed dead no-op search options & standardized run metadata:**
+   Removed ineffective legacy CLI/function arguments (`policy`, `archive_mode`,
+   `crossover_rate`, `adaptive_ops`) and added standardized `run_metadata()`
+   (git commit, dirty flag, Python/PyTorch/NumPy versions, threads, and full
+   effective config including `ecological_fitness`) across `search()`,
+   `search_evodevo()`, and `search_rules()`.
 
 
 

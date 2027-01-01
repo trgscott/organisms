@@ -2,14 +2,46 @@
 from __future__ import annotations
 
 import math
+import platform
+import subprocess
+import sys
 from typing import Callable
 
+import numpy as np
 import torch
 
 from substrate.graph import (
     RULE_BASE_INPUTS_EXT, Graph, compile_graph, compile_graph_with_local_stats,
     inherit_params, init_params, rule_arity,
 )
+
+_META_CACHE: dict | None = None
+
+
+def run_metadata() -> dict:
+    """Capture reproducibility metadata (git commit, dirty state, runtime versions, threads)."""
+    global _META_CACHE
+    if _META_CACHE is None:
+        git_commit, git_dirty = "unknown", None
+        try:
+            sha = subprocess.check_output(
+                ["git", "rev-parse", "--short", "HEAD"], stderr=subprocess.DEVNULL, text=True
+            ).strip()
+            st = subprocess.check_output(
+                ["git", "status", "--porcelain"], stderr=subprocess.DEVNULL, text=True
+            ).strip()
+            git_commit, git_dirty = sha, bool(st)
+        except Exception:
+            pass
+        _META_CACHE = {
+            "git_commit": git_commit,
+            "git_dirty": git_dirty,
+            "python": sys.version.split()[0],
+            "torch": torch.__version__,
+            "numpy": np.__version__,
+            "platform": platform.platform(),
+        }
+    return {**_META_CACHE, "torch_threads": torch.get_num_threads()}
 
 
 def _as_inputs(x: torch.Tensor | list[torch.Tensor] | tuple[torch.Tensor, ...]) -> list[torch.Tensor]:

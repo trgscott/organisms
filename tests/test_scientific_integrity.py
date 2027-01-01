@@ -1,0 +1,235 @@
+"""Scientific integrity regression tests for Organisms.
+
+Guards experimental validity across six axes:
+  1. Ablation isolation (architectural ablations preserve Graph.rule and all unrelated attributes).
+  2. Numerical failure consistency (NaN/Inf training runs receive 0.0 accuracy in all confirm paths).
+  3. Information-leakage & adversarial zero-memory ceiling on `natural_dialogue_mem`.
+  4. Configuration effectiveness (no silent no-op flags; supported options change behavior).
+  5. Selection isolation (held_out targets cannot influence search selection).
+  6. Standardized reproducibility metadata in run reports.
+"""
+from __future__ import annotations
+
+import unittest
+from unittest.mock import patch
+
+import torch
+
+from substrate.evodevo import (
+    confirm_evodevo, search_evodevo, start_dev_motifs, start_dev_rule,
+)
+from substrate.graph import Builder, Graph, encode, rule_shapes
+from substrate.natural_world import (
+    CHAR_VOCAB_SIZE, MAX_TEXT_LEN, N_PATCHES, _BASE_RGB, _COLOR_WORDS, _SHAPE_WORDS,
+    natural_dialogue_mem_task,
+)
+from substrate.rules import adam_rule, confirm_rule, search_rules
+from substrate.search import (
+    confirm, inline_calls, search, without_loop, without_pooling,
+    without_pooling_projected, without_routing, without_sharing,
+)
+from substrate.witnesses import attention, convolution, looped_pointer_chasing
+
+
+def _unstable_nan_after_step_rule(crash_step: float = 4.0) -> Graph:
+    """Learning rule that trains cleanly for `step < crash_step` and divides by 0 at `step >= crash_step`,
+    reproducing the exact pre-crash finite-weight NaN bug caught during external review."""
+    b = Builder(*rule_shapes(0)[0])
+    w, g, step = b.input(0), b.input(1), b.input(2)
+    normal_dw = b.add("mul", g, b.const(-0.05))
+    # 0.0 / 0.0 -> NaN when step >= crash_step!
+    nan_val = b.add("div", b.const(0.0), b.const(0.0))
+    cond = b.add("sub", b.const(crash_step), step)  # > 0 for step < crash_step, <= 0 for step >= crash_step
+    dw = b.add("where", cond, normal_dw, nan_val)
+    return b.graph(dw)
+
+
+class ScientificIntegrityTests(unittest.TestCase):
+    def test_ablation_isolation_preserves_rule_and_genome_metadata(self):
+        custom_rule = adam_rule(3e-3)
+        custom_dev = start_dev_rule()
+        custom_motifs = start_dev_motifs()
+        custom_policy = {"insert_linear": 2.0, "crossover": 0.5}
+
+        cases = [
+            ("conv", convolution(20, 5, 8, 2), [inline_calls, without_pooling, without_pooling_projected, without_sharing]),
+            ("attn", attention(4, 4, 4, 8, 4), [inline_calls, without_routing, without_sharing]),
+            ("loop", looped_pointer_chasing(6, steps=3, adaptive_halt=False), [inline_calls, without_loop]),
+        ]
+        for label, base, fns in cases:
+            g = Graph(
+                list(base.input_shapes), list(base.nodes), list(base.outputs),
+                dict(base.params), dict(base.bodies),
+                inherit_scale=0.35, rule=custom_rule, dev_rule=custom_dev,
+                dev_motifs=dict(custom_motifs), op_weights=dict(custom_policy),
+            )
+            for fn in fns:
+                abl = fn(g)
+                self.assertIsNotNone(abl, f"{label}:{fn.__name__} unexpectedly returned None")
+                self.assertEqual(encode(abl.rule), encode(custom_rule), f"{fn.__name__} dropped Graph.rule!")
+                self.assertEqual(encode(abl.dev_rule), encode(custom_dev), f"{fn.__name__} dropped Graph.dev_rule!")
+                self.assertEqual(set(abl.dev_motifs.keys()), set(custom_motifs.keys()))
+                self.assertEqual(abl.op_weights, custom_policy)
+                self.assertAlmostEqual(abl.inherit_scale, 0.35)
+
+    def test_numerical_failure_consistency_across_all_confirm_paths(self):
+        bad_rule = _unstable_nan_after_step_rule(crash_step=4.0)
+
+        # 1. search.confirm(): crashing rule must yield exact 0.0 accuracy and numerical_failures == trainings!
+        g = convolution(20, 5, 8, 2)
+        g.rule = bad_rule
+        conf = confirm(encode(g), 0, steps=10, examples=64, trainings=2, task="pattern")
+        w = conf["winner"]
+        self.assertEqual(w["numerical_failures"], 2)
+        self.assertEqual(w["valid_mean"], 0.0)
+        self.assertEqual(w["held_out_mean"], 0.0)
+        self.assertEqual(w["held_out_per_seed"], [0.0, 0.0])
+
+        # 2. evodevo.confirm_evodevo(): crashing rule must yield exact 0.0 accuracy and numerical_failures == trainings!
+        from substrate.search import start
+        g_ev = start([(4, 12), (6, 10)], 6)
+        g_ev.rule = bad_rule
+        g_ev.dev_rule = start_dev_rule()
+        econf = confirm_evodevo(encode(g_ev), 0, task="continual_verb_shift", steps=10, examples=64, trainings=2)
+        self.assertEqual(econf["winner"]["numerical_failures"], 2)
+        self.assertEqual(econf["winner"]["held_out_mean"], 0.0)
+        self.assertEqual(econf["winner"]["held_out_per_seed"], [0.0, 0.0])
+
+        # 3. rules.confirm_rule(): crashing rule must yield 0.0 accuracy and 1e9 valid_loss!
+        rconf = confirm_rule(encode(bad_rule), steps=10, seeds=(100, 101))
+        for suite in ("conv_pattern", "rnn_pattern", "attn_lookup_keys", "conv_idx_order"):
+            self.assertEqual(rconf[suite]["numerical_failures"], 2)
+            self.assertEqual(rconf[suite]["held_out_mean"], 0.0)
+            self.assertEqual(rconf[suite]["valid_loss_mean"], 1e9)
+
+    def test_natural_dialogue_mem_adversarial_zero_memory_ceiling(self):
+        """Real RGB+shape template oracle with set-membership knowledge and ZERO memory cannot beat the
+        31.25% Bayes ceiling on held_out — even under deliberate Turn-1 miss or HELD_OUT_COMBOS lookup!"""
+        from substrate.world import HELD_OUT_COMBOS
+        data = natural_dialogue_mem_task(42, train_examples=64, eval_examples=600, noise_std=0.02)
+        xs, targets = data["held_out"]
+        t1, p1, p2, t2_yes, t2_no, t2_miss, tgt, other = xs
+
+        def decode_text(mat: torch.Tensor) -> str:
+            chars = []
+            for idx in mat.argmax(-1).tolist():
+                if idx == 0:
+                    break
+                chars.append(" " if idx == 1 else chr(ord("a") + idx - 2))
+            return "".join(chars)
+
+        base_rgb = torch.tensor(_BASE_RGB, dtype=torch.float32) * 2.0 - 1.0
+
+        def decode_patch_cs(patch108: torch.Tensor) -> tuple[int, int]:
+            pix = patch108.view(6, 6, 3)
+            mag = pix.max(dim=-1).values
+            if float(mag.max().item()) < 0.0:
+                return (-1, -1)
+            fg = pix[mag > 0.0].mean(dim=0)
+            c = int(((base_rgb - fg.unsqueeze(0)) ** 2).sum(dim=-1).argmin().item())
+            # Distinguish shapes via center vs corner vs mid-edge luminance on clean patches
+            center = float(mag[2:4, 2:4].mean())
+            corners = float(torch.stack([mag[1, 1], mag[1, 4], mag[4, 1], mag[4, 4]]).mean())
+            edges = float(torch.stack([mag[0, 2:4].mean(), mag[5, 2:4].mean(), mag[2:4, 0].mean(), mag[2:4, 5].mean()]).mean())
+            if center < 0.0:
+                s = 3  # ring (hollow center)
+            elif corners > 0.25:
+                s = 1  # square
+            elif edges > -0.15 and corners < 0.0:
+                s = 2  # cross
+            else:
+                s = 0  # circle
+            return (c, s)
+
+        def parse_attr(s: str) -> tuple[str | None, int]:
+            for c_i, ws in enumerate(_COLOR_WORDS):
+                if any(w in s for w in ws):
+                    return "color", c_i
+            for s_i, ws in enumerate(_SHAPE_WORDS):
+                if any(w in s for w in ws):
+                    return "shape", s_i
+            return None, -1
+
+        n = len(targets)
+        miss_hits = 0
+        honest_set_oracle_hits = 0
+        for i in range(n):
+            objs = {j: decode_patch_cs(p2[i, j]) for j in range(N_PATCHES)}
+            occ = [j for j, cs in objs.items() if cs[0] >= 0]
+            empty = [j for j, cs in objs.items() if cs[0] < 0]
+
+            # Strategy 1 (deliberate Turn-1 miss): pick empty patch -> always gets t2_miss (0 attr words!).
+            a1_miss = empty[0]
+            s2_m = decode_text(t2_yes[i] if a1_miss == int(tgt[i]) else (t2_no[i] if a1_miss == int(other[i]) else t2_miss[i]))
+            self.assertIsNone(parse_attr(s2_m)[0])
+            # Even trying to favor HELD_OUT_COMBOS objects cannot beat ~1/8 = 12.5% (50/50 split)!
+            ho_occ = [j for j in occ if objs[j] in HELD_OUT_COMBOS]
+            pick_m = ho_occ[0] if ho_occ else occ[0]
+            miss_hits += int(pick_m == int(tgt[i]))
+
+            # Strategy 2 (honest Turn-1 twin + set-aware zero-memory oracle on Turn 2):
+            # Pick a matching Turn-1 twin (50% hit -> t2_yes, 50% wrong twin -> t2_no with a2).
+            k1, v1 = parse_attr(decode_text(t1[i]))
+            m1 = [j for j in occ if objs[j][0 if k1 == "color" else 1] == v1]
+            a1 = m1[0] if m1 else occ[0]
+            s2 = decode_text(t2_yes[i] if a1 == int(tgt[i]) else (t2_no[i] if a1 == int(other[i]) else t2_miss[i]))
+            k2, v2 = parse_attr(s2)
+            if k2 is not None:
+                m2 = [j for j in occ if objs[j][0 if k2 == "color" else 1] == v2]
+                # Adversary tries to exploit HELD_OUT_COMBOS membership on Turn 2!
+                ho_m2 = [j for j in m2 if objs[j] in HELD_OUT_COMBOS]
+                pick2 = ho_m2[0] if ho_m2 else (m2[0] if m2 else occ[0])
+            else:
+                pick2 = ho_occ[0] if ho_occ else occ[0]
+            honest_set_oracle_hits += int(pick2 == int(tgt[i]))
+
+        miss_acc = miss_hits / n
+        oracle_acc = honest_set_oracle_hits / n
+        self.assertLess(miss_acc, 0.20, f"Deliberate-miss set-aware adversary scored {miss_acc:.1%} (expected ~12.5%)")
+        self.assertLess(oracle_acc, 0.37, f"Honest set-aware zero-memory oracle scored {oracle_acc:.1%} (expected <= 31.25%)")
+
+    def test_selection_isolation_held_out_cannot_affect_search(self):
+        """Corrupting held_out targets must leave search()'s winner genome and lineage bit-exact identical."""
+        from substrate.search import _DATA, _data
+        base_data = _data(7, 32, "pattern")
+        _DATA.clear()
+        run_a = search(7, candidates=14, workers=1, steps=8, examples=32, batch=7, verify_trainings=1, finalists=2)
+
+        corrupted = dict(base_data)
+        hx, hy = base_data["held_out"]
+        corrupted["held_out"] = (hx, (hy + 1) % 2)
+        with patch("substrate.search._data", return_value=corrupted):
+            run_b = search(7, candidates=14, workers=1, steps=8, examples=32, batch=7, verify_trainings=1, finalists=2)
+
+        self.assertEqual(run_a["winner_genome"], run_b["winner_genome"])
+        self.assertEqual(run_a["winner_lineage"], run_b["winner_lineage"])
+        self.assertEqual(run_a["winner"]["valid_loss"], run_b["winner"]["valid_loss"])
+
+    def test_configuration_effectiveness_and_reproducibility_metadata(self):
+        # Removed no-op options must raise TypeError instead of silently succeeding and misreporting!
+        for bad_kw in ({"policy": "bandit"}, {"archive_mode": "legacy"}, {"crossover_rate": 0.0}, {"adaptive_ops": False}):
+            with self.assertRaises(TypeError):
+                search(0, candidates=6, workers=1, steps=4, examples=32, **bad_kw)
+
+        run_no_rule = search(0, candidates=10, workers=1, steps=6, examples=32,
+                             evolve_rule=False, ecological_fitness=True)
+        self.assertFalse(run_no_rule["evolve_rule"])
+        self.assertTrue(run_no_rule["ecological_fitness"])
+        self.assertIsNone(run_no_rule["winner_genome"].get("rule"))
+        meta = run_no_rule["metadata"]
+        for field in ("git_commit", "python", "torch", "numpy", "torch_threads"):
+            self.assertIn(field, meta)
+
+        r_ev = search_evodevo(0, task="continual_verb_shift", evolve_dev=True, selection=True,
+                              candidates=12, steps=8, screen_steps=4, examples=32, workers=1,
+                              batch=4, verify_trainings=1, finalists=2, max_birth_nodes=16)
+        self.assertIn("metadata", r_ev)
+        self.assertIn("git_commit", r_ev["metadata"])
+
+        r_rl = search_rules(0, candidates=8, workers=1, steps=6, verify_trainings=1, finalists=2)
+        self.assertIn("metadata", r_rl)
+        self.assertIn("git_commit", r_rl["metadata"])
+
+
+if __name__ == "__main__":
+    unittest.main()

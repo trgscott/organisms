@@ -27,7 +27,7 @@ from substrate.tasks import (
     content_lookup_keys_task, content_lookup_task, lookup_task, multihop_task, pattern_order_task,
     pattern_task, pattern_xor_task, unsegmented_lookup_task,
 )
-from substrate.training import accuracy, bounded_loss, example_losses, train
+from substrate.training import accuracy, bounded_loss, example_losses, run_metadata, train
 from substrate.natural_world import (
     natural_dialogue_mem_task, natural_dialogue_task, natural_vision_lang_task,
 )
@@ -308,14 +308,13 @@ def start(length: int | list[tuple[int, ...]] | tuple[tuple[int, ...], ...] = 20
     return b.graph(*outs)
 
 
-def cell(metrics: dict, archive_mode: str = "generic") -> tuple[int, int, int]:
+def cell(metrics: dict) -> tuple[int, int, int]:
     return (int(math.log2(max(metrics["parameters"], 1))) // 2,
             int(metrics.get("max_rank", 1)),
             int(metrics.get("join_bin", 0)))
 
 
-def _archive_key(rec: dict, graph: Graph, generation: int, archive_mode: str = "generic",
-                 age_gap: int = 25) -> tuple:
+def _archive_key(rec: dict, graph: Graph, generation: int, age_gap: int = 25) -> tuple:
     """Single-cell True-ALPS MAP-Elites key: zero op names, zero multi-cell colonization,
     preserving generational age, parameter capacity (`log2(params)//2`), compact `node_band`,
     tensor rank, and multi-input sensory connectivity."""
@@ -356,8 +355,7 @@ def _pick_parent(rng: random.Random, archive: dict, records: list[dict], *,
                  case_losses: dict[int, list[float]] | None = None,
                  novelty_ids: list[int] | None = None,
                  hall_ids: list[int] | None = None,
-                 has_signal: bool = False,
-                 archive_mode: str = "generic") -> int:
+                 has_signal: bool = False) -> int:
     ids = list(set(archive.values()))
     if not focused or not ids:
         return rng.choice(ids) if ids else 0
@@ -511,8 +509,7 @@ def _merge_finalists(verified_ids: set[int] | list[int], candidate_pool: set[int
 def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: int = 20,
            workers: int = 8, steps: int = 1000, screen_steps: int | None = None,
            examples: int = 128, trainings: int = 1,
-           top_k: int | None = None, crossover_rate: float = 0.15, adaptive_ops: bool = True,
-           policy: str = "genome", archive_mode: str = "generic", allow_compound: bool = False,
+           top_k: int | None = None, allow_compound: bool = False,
            evolve_inheritance: bool = False, evolve_rule: bool = True, start_rule: str = "adam",
            early_stop: bool = True, verify_trainings: int = 5, finalists: int = 12,
            parsimony: float = 0.0, seed_library: list[Body] | None = None,
@@ -661,7 +658,7 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
 
     def place_in_archive(idx: int) -> bool:
         rec = records[idx]
-        key = _archive_key(rec, graphs[idx], generation, archive_mode, age_gap=age_gap)
+        key = _archive_key(rec, graphs[idx], generation, age_gap=age_gap)
         if key not in archive:
             archive[key] = idx
             return True
@@ -814,9 +811,9 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
                         if records[cid]["evals"] < 2
                         and records[cid]["valid_loss"] < verify_threshold
                         and (
-                            _archive_key(records[cid], graphs[cid], generation, archive_mode, age_gap=age_gap) not in archive
+                            _archive_key(records[cid], graphs[cid], generation, age_gap=age_gap) not in archive
                             or records[cid]["valid_loss"]
-                            < records[archive[_archive_key(records[cid], graphs[cid], generation, archive_mode, age_gap=age_gap)]]["valid_loss"]
+                            < records[archive[_archive_key(records[cid], graphs[cid], generation, age_gap=age_gap)]]["valid_loss"]
                         )
                     ]
                     challengers.sort(key=lambda cid: records[cid]["valid_loss"])
@@ -968,14 +965,14 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
             "candidates": len(records), "trainings_used": trainings_used,
             "steps_used": steps_used, "step_budget": step_budget, "screen_steps": eff_screen,
             "seed_library_size": len(seeded_bodies),
-            "top_k": top_k, "policy": policy, "archive_mode": archive_mode,
-            "allow_compound": allow_compound,
-            "crossover_rate": crossover_rate, "adaptive_ops": adaptive_ops,
+            "top_k": top_k, "allow_compound": allow_compound,
             "evolve_inheritance": evolve_inheritance, "evolve_rule": evolve_rule,
+            "start_rule": start_rule, "ecological_fitness": ecological_fitness,
             "early_stop": early_stop,
             "verify_trainings": verify_trainings if use_verification else 1,
             "finalists": len(finalist_results), "parsimony": parsimony,
             "steps": steps, "examples": examples,
+            "metadata": run_metadata(),
             "winner": best, "winner_genome": encode(graphs[best["id"]]),
             "winner_lineage": lineage[::-1], "curve": curve, "archive_cells": len(unique_archived),
             "archive_by_struct": dict(struct_counts),
@@ -985,8 +982,22 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
             "finalist_results": finalist_results}
 
 
+def _preserve_meta(src: Graph, nodes: list[Node], outputs: list[int],
+                   params: dict, bodies: dict) -> Graph:
+    """Rebuild an ablated/transformed Graph while strictly preserving unrelated genome attributes
+    (evolved learning rule, developmental rule/motifs, mutation policy, and inheritance scale)."""
+    return resolve(Graph(
+        list(src.input_shapes), nodes, outputs, params, bodies,
+        inherit_scale=src.inherit_scale,
+        rule=src.rule,
+        dev_rule=src.dev_rule,
+        dev_motifs=dict(src.dev_motifs),
+        op_weights=dict(src.op_weights) if src.op_weights is not None else None,
+    ))
+
+
 def inline_calls(graph: Graph) -> Graph:
-    """Expand `call` nodes into the main graph (preserving shared parameter names) for ablations."""
+    """Expand `call` nodes into the main graph (preserving shared parameters & genome metadata) for ablations."""
     cur = graph
     for _ in range(4):
         if not any(n.op == "call" for n in cur.nodes):
@@ -1007,8 +1018,8 @@ def inline_calls(graph: Graph) -> Graph:
             else:
                 remap[i] = len(nodes)
                 nodes.append(Node(node.op, inputs, node.attrs))
-        cur = resolve(Graph(list(cur.input_shapes), nodes, [remap[o] for o in cur.outputs],
-                            dict(cur.params), dict(cur.bodies), inherit_scale=cur.inherit_scale))
+        cur = _preserve_meta(cur, nodes, [remap[o] for o in cur.outputs],
+                             dict(cur.params), dict(cur.bodies))
     return cur
 
 
@@ -1025,8 +1036,8 @@ def _rewrite(graph: Graph, replace) -> Graph | None:
     if not changed:
         return None
     try:
-        result = resolve(Graph(list(graph.input_shapes), nodes, [remap[o] for o in graph.outputs],
-                               dict(graph.params), dict(graph.bodies)))
+        result = _preserve_meta(graph, nodes, [remap[o] for o in graph.outputs],
+                                dict(graph.params), dict(graph.bodies))
     except ValueError:
         return None
     # An ablation that changes the output shape is not a comparable network.
@@ -1136,8 +1147,8 @@ def without_routing(graph: Graph) -> Graph | None:
     if not changed:
         return None
     try:
-        result = resolve(Graph(list(graph.input_shapes), nodes, [remap[o] for o in graph.outputs],
-                               dict(graph.params), dict(graph.bodies)))
+        result = _preserve_meta(graph, nodes, [remap[o] for o in graph.outputs],
+                                dict(graph.params), dict(graph.bodies))
     except ValueError:
         return None
     return result if check(result) == check(graph) else None
@@ -1171,8 +1182,16 @@ def confirm(genome: dict, data_seed: int, *, steps: int, examples: int, training
             extra_env_scores["control_zero_reply"] = []
             extra_env_scores["control_shuffled_reply"] = []
             extra_env_scores["control_zero_state"] = []
+        numerical_failures = 0
         for k in range(trainings):
-            params, _ = train(candidate, *data["train"], steps=steps, seed=900_000 + k, env=env)
+            params, tr_loss = train(candidate, *data["train"], steps=steps, seed=900_000 + k, env=env)
+            if not math.isfinite(tr_loss):
+                numerical_failures += 1
+                for split in splits:
+                    scores[split].append(0.0)
+                for sp in extra_env_scores:
+                    extra_env_scores[sp].append(0.0)
+                continue
             for split in splits:
                 scores[split].append(accuracy(candidate, params, *data[split], env=env))
             if with_extras and task == "grounded_prod":
@@ -1196,7 +1215,11 @@ def confirm(genome: dict, data_seed: int, *, steps: int, examples: int, training
                     accuracy(candidate, params, *data["held_out"], env=env, zero_state=True))
         out = {"valid_mean": sum(scores["valid"]) / trainings,
                "held_out_mean": sum(scores["held_out"]) / trainings,
-               "held_out_min": min(scores["held_out"]), **candidate.complexity()}
+               "held_out_min": min(scores["held_out"]),
+               "valid_per_seed": [round(v, 4) for v in scores["valid"]],
+               "held_out_per_seed": [round(v, 4) for v in scores["held_out"]],
+               "numerical_failures": numerical_failures,
+               **candidate.complexity()}
         for sp in (extra_splits if with_extras else []):
             out[f"{sp}_mean"] = sum(scores[sp]) / trainings
         for sp, vals in extra_env_scores.items():
@@ -1248,12 +1271,8 @@ def main():
     parser.add_argument("--trainings", nargs="+", type=int, default=[1],
                         help="trainings averaged per candidate; several values run several arms")
     parser.add_argument("--top-k", type=int, default=None)
-    parser.add_argument("--crossover-rate", type=float, default=0.15)
-    parser.add_argument("--policy", choices=("genome", "bandit"), default="genome")
-    parser.add_argument("--archive-mode", choices=("generic", "legacy"), default="generic")
     parser.add_argument("--allow-compound-ops", action="store_true",
                         help="opt-in historical comparison: enable multi-op neighbourhood & bilinear macros")
-    parser.add_argument("--no-adaptive-ops", action="store_true")
     parser.add_argument("--evolve-inherit", action="store_true",
                         help="opt-in: enable evolvable Lamarckian weight inheritance (pure Darwinian by default)")
     parser.add_argument("--no-inherit", action="store_true",
@@ -1281,9 +1300,7 @@ def main():
             run = search(seed, candidates=args.candidates, selection=selection, workers=args.workers,
                          steps=args.steps, screen_steps=args.screen_steps,
                          examples=args.examples, trainings=trainings,
-                         top_k=args.top_k, crossover_rate=args.crossover_rate,
-                         adaptive_ops=not args.no_adaptive_ops,
-                         policy=args.policy, archive_mode=args.archive_mode,
+                         top_k=args.top_k,
                          allow_compound=args.allow_compound_ops,
                          evolve_inheritance=(args.evolve_inherit and not args.no_inherit),
                          evolve_rule=not args.no_evolve_rule, start_rule=args.start_rule,
