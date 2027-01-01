@@ -1286,24 +1286,62 @@ audited against our archived headline winners:
    four now score non-finite runs as `0.0` accuracy (`1e9` loss) and report
    `numerical_failures` and per-seed scores explicitly. Re-verification above
    confirmed **`0` numerical failures** across all checked headline winners.
-3. **Closed `natural_dialogue_mem` held-out & adversarial Turn-1 shortcuts ([natural_world.py](../substrate/natural_world.py)):**
-   In Section 20's original generator, restricting `held_out` targets strictly
-   to `HELD_OUT_COMBOS` inside `HELD_OUT_COMBOS ∪ VALID_COMBOS` meant an oracle
-   knowing the held-out set could identify the target from Turn 2 alone (`96.5%`
-   under deliberate Turn-1 miss), and even a set-blind adversary could boost
-   zero-memory accuracy from `31.25%` to `50.0%` by deliberately missing Turn 1
-   to force `"no, pick the {a2}"`. Fixed both by (a) selecting targets **50/50**
-   across the two unseen matching twins on `held_out`, and (b) replying with a
-   non-informative generic rejection (`"no try again"`, zero attribute words)
-   whenever `a1` is neither Turn-1 twin — verified by an automated RGB+shape
-   set-aware zero-memory adversary test (`< 20%` under deliberate miss, `< 37%`
-   under honest Turn-1 oracle).
-4. **Removed dead no-op search options & standardized run metadata:**
+3. **Separated pure memory (`natural_memory`) from interactive repair (`natural_dialogue_mem`) ([natural_world.py](../substrate/natural_world.py)):**
+   An external review identified two subtle leaks in Section 20's original
+   `natural_dialogue_mem` `31.25%` ceiling claim: (a) restricting `held_out`
+   targets to `HELD_OUT_COMBOS` inside `HELD_OUT_COMBOS ∪ VALID_COMBOS`, and
+   (b) even after 50/50 balancing, a deterministic stateless agent picking the
+   diagonal twin on Turn 1 can use action-dependent `"yes"`/`"no"` feedback as a
+   1-bit external memory (reaching `57.7%` empirically / `62.5%` idealized). We
+   therefore cleanly separated the two tasks:
+   - **`natural_memory` (pure action-independent memory):** Turn 1 gives
+     attribute 1 and Turn 2 gives attribute 2 *independently of `a1`* on
+     50/50-balanced 2-regular 8-object Latin rings, proving an airtight
+     universal **`50.0%`** zero-memory ceiling (even against a canonical RGB+shape
+     + set-membership diagonal oracle in `test_scientific_integrity.py`) vs.
+     `> 90%` with Turn-1 memory.
+   - **`natural_dialogue_mem` (interactive repair):** Retains action-dependent
+     feedback (`yes / no+attr2 / generic miss`), drops the invalid `31.25%`
+     ceiling claim, and measures memory strictly via causal `control_zero_state`
+     interventions.
+4. **Removed dead no-op search options, hardened checkpoint compatibility & standardized run metadata:**
    Removed ineffective legacy CLI/function arguments (`policy`, `archive_mode`,
-   `crossover_rate`, `adaptive_ops`) and added standardized `run_metadata()`
-   (git commit, dirty flag, Python/PyTorch/NumPy versions, threads, and full
-   effective config including `ecological_fitness`) across `search()`,
-   `search_evodevo()`, and `search_rules()`.
+   `crossover_rate`, `adaptive_ops`), added SHA-256 `config_fingerprint`
+   validation on checkpoint resume (rejecting changed objectives, control arms,
+   or schedules) plus atomic `.params.pt` cache preservation when
+   `evolve_inheritance=True`, and added standardized `run_metadata()` across
+   `search()`, `search_evodevo()`, and `search_rules()`.
+
+---
+
+## 22. Milestone 8 — Controlled 6-Arm Developmental Curriculum Factorial (`m8-curriculum-dialogue-6arm.json`)
+
+**Pre-declared before running (code frozen, zero edits between arms):**
+- **Multi-turn `env` Evo-Devo + compute efficiency tracking ([evodevo.py](../substrate/evodevo.py), [continual_worlds.py](../substrate/continual_worlds.py)):**
+  Extended `develop_and_train()`, `_compute_edge_telemetry()`, `search_evodevo()`,
+  and `confirm_evodevo()` to natively support multi-turn interactive `env`
+  stages (including `resize_state`) and log actual lifetime `wall_s`,
+  step-weighted `mean_params`, `peak_params`, and `approx_ops`.
+- **6-Arm Factorial Matrix (`runs/m8-curriculum-dialogue-6arm.json`, 3 fresh paired seeds `1400..1402`, exact matched `600,000` steps/arm, `steps = 1000`, `screen_steps = 400`, `max_birth_nodes = 28`, `--ribosome`, 5-seed fresh confirmation, `0` numerical failures across all `90` confirmation trainings):**
+  - **Final task (`final_dialogue_direct`, Arms A & B):** 1,000 steps from birth on 100% ambiguous-twin 2-turn physical repair (`grounded_dialogue`).
+  - **Progressive curriculum (`curriculum_dialogue_3stage`, Arms C, D, E, F):** 300 steps Stage 1 (unambiguous `[PICK, C, S, PAD]`) → 300 steps Stage 2 (50/50 bridge) → 400 steps Stage 3 (100% ambiguous-twin final task), evaluated identically on Final-task `held_out` (`ho`), `repair_only`, causal `zero_state` memory drop, and Stage-1 retention (`s1_ret`).
+
+| Arm (`3` paired seeds `1400..1402`, `600k`/arm) | `valid` | **`held_out`** *(final)* | `rep` | `0_state` *(mem)* | `s1_ret` | `no_dev` | `rand_grow` | Growths | `p_mean` | `wall` | `Mops` | `nan` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **A.** Final task from birth — Static | `41.6%` | `30.6%` | `18.2%` | `29.3%` *(+1.3 pp)* | `17.7%` | `30.6%` | `24.7%` | `0.0` | `213` | `0.44s` | `119.4` | `0` |
+| **B.** Final task from birth — Dev (`--ribosome`) | `42.7%` | `27.8%` *(peak **37.7%**)* | `15.9%` | `30.0%` *(-2.2 pp)* | `23.8%` | `20.3%` | `20.2%` | `2.0` | `220` | `0.48s` | `131.9` | `0` |
+| **C.** Progressive curriculum — Static | `41.2%` | `28.6%` | `18.1%` | **`24.6%`** *(**`+4.0 pp`**)* | `20.3%` | `28.6%` | `27.4%` | `0.0` | `355` | `0.47s` | `217.0` | `0` |
+| **D.** Progressive curriculum — Dev (`--ribosome`) | `42.8%` | `27.1%` *(peak 30.2%)* | `17.6%` | `29.9%` *(-2.8 pp)* | `21.0%` | `24.1%` | `21.7%` | `1.7` | `255` | `0.51s` | `118.9` | `0` |
+| **E.** Progressive curriculum — Random Growth | `47.2%` | `23.5%` | `18.2%` | `27.2%` *(-3.7 pp)* | `27.1%` | `24.5%` | `23.5%` | `4.1` | `273` | `0.58s` | `131.6` | `0` |
+| **F.** Progressive curriculum — Matched `selection_only` Ctrl | `34.3%` | **`32.8%`** | `19.9%` | `32.7%` *(+0.1 pp)* | `22.3%` | `32.8%` | `31.9%` | `0.0` | `161` | `0.39s` | `78.5` | `0` |
+
+- **Four honest scientific takeaways:**
+  1. **Interaction hypothesis `D > max(B, C)` was cleanly falsified at `600k` steps (`27.1%` vs `B 27.8%`, `C 28.6%`, `A 30.6%`):** The matched `selection_only` control (`F`, staying at 161p `start()`) revealed a crisp **validation-familiarity overfitting diagnostic** — all 5 fitness-selected arms beat `F` by `+6.9 to +12.9 pp` on `valid` (`41.2%–47.2%` vs `34.3%`) while scoring *below* `F` (`32.8%`) on 100%-unseen `held_out`, because at `600k` steps (~1,280 screened candidates vs. 4M steps in Section 9.3), search overfitted seen training-combo pairs present in `valid` before discovering the 60%+ compositional belief-filter basin.
+  2. **First causal multi-turn `env` Ribosome-in-DNA organisms emerged inside Arms B & D:**
+     - **Seed 1401 `B_final_dev` (`37.7%` / `43.7%` Adam, `s1_ret = 32.8%`):** Mutated its DNA motif `dm0` from `tanh → sin` and grew `5.6` times (`19 → 62` nodes), beating `no_dev` (`16.5%`) by **`+21.2 pp`** and `random_growth` (`17.1%`) by **`+20.6 pp`**.
+     - **Seed 1402 `D_curr_dev` (`51.7%` valid, `28.4%` held-out, `s1_ret = 30.6%`):** Mutated `dm0` into a 0-param spatial `['input', 'reduce', 'shift']` motif stamped 5 times (`25 → 60` nodes, `191` mean params), beating `no_dev` (`19.3%`) by **`+9.1 pp`** and `random_growth` (`12.9%`) by **`+15.5 pp`**.
+  3. **Compute-efficiency gain from growing vs. static (`Section 4C`):** `D_curr_dev` used **45% fewer forward ops (`118.9M` vs `217.0M`)** and **28% fewer step-weighted parameters (`255` vs `355`)** than `C_curr_static` over the same `1,000`-step lifetime.
+  4. **Clear next lever for Milestone 8:** Make `valid` scenes 100% unseen (`VALID_COMBOS ∪ unseen`, eliminating seen-combo `valid` overfitting!) and match Milestone 5b's higher search budget (`2M–4M` steps) or test on `continual_verb_shift`-style tasks where `valid` has zero seen-combo leakage.
 
 
 

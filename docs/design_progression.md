@@ -611,5 +611,34 @@ harden experimental correctness and reproducibility across the substrate:
   and added a dedicated [test_scientific_integrity.py](../tests/test_scientific_integrity.py)
   suite.
 
+- **Separated pure memory from interactive repair:** Following a clever
+  stateless symmetry-breaking counterexample on action-dependent Turn-2
+  feedback, we separated pure action-independent memory (`natural_memory`,
+  proving a universal 50% zero-memory ceiling on balanced 2-regular rings) from
+  interactive repair (`natural_dialogue_mem`, judged strictly via causal
+  `zero_state` interventions) and hardened checkpoint resume with full
+  `config_fingerprint` validation and inherited parameter-cache persistence.
+
+### Stage 33 — Milestone 8 Foundation: Multi-Turn Evo-Devo, Compute Tracking & First 6-Arm Curriculum Factorial
+
+Extended the three-timescale Evo-Devo engine ([evodevo.py](../substrate/evodevo.py),
+[continual_worlds.py](../substrate/continual_worlds.py)) to natively support
+multi-turn interactive `env` curricula (including `resize_state`), compute
+efficiency tracking (wall-clock time, step-weighted mean parameters, peak
+parameters, and approximate forward ops), and a reproducible 6-arm factorial
+protocol (`--factorial-6arm`: final task vs. progressive 3-stage curriculum
+crossed with static, Ribosome-in-DNA developmental, random-growth, and matched
+`selection_only` control arms):
+
+- **What we learned:** In the first 6-arm run on multi-turn grounded dialogue,
+  multi-turn Ribosome-in-DNA organisms successfully grew causal circuits mid-life
+  (evolving `sin` and spatial `shift` DNA motifs while using substantially fewer
+  step-weighted parameters and ops than static curriculum networks). At the same
+  time, the matched `selection_only` control cleanly exposed a validation-split
+  familiarity trap (selected models beat controls on validation by fitting
+  seen-combo pairs before reaching the true compositional belief-filter basin),
+  giving a clear null verdict on the development-plus-curriculum interaction at
+  short budgets and pinpointing 100%-unseen validation scenes as the next fix.
+
 For all numerical tables, seeds, baseline comparisons, and negative runs across
-Stages 1–32, see [Results reporting](results_reporting.md).
+Stages 1–33, see [Results reporting](results_reporting.md).

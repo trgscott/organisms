@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import json
 import os
 from pathlib import Path
 import random
 from typing import Any, Callable
+
+import torch
 
 
 @dataclass(frozen=True)
@@ -157,6 +160,55 @@ def encode_archive(archive: dict[tuple, int]) -> list[list]:
 
 def decode_archive(items: list[list]) -> dict[tuple, int]:
     return {tuple(k): int(v) for k, v in items}
+
+
+def config_fingerprint(config: dict) -> str:
+    """Stable SHA-256 fingerprint of an experimental configuration dictionary."""
+    canonical = json.dumps(config, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+
+
+def validate_checkpoint_config(ckpt: dict, expected_config: dict) -> None:
+    """Reject incompatible checkpoint resumes (changed objective, control arm, schedule, or settings)."""
+    saved_cfg = ckpt.get("config")
+    saved_fp = ckpt.get("config_fingerprint")
+    expected_fp = config_fingerprint(expected_config)
+    if saved_cfg is None or saved_fp != expected_fp:
+        diffs = []
+        if isinstance(saved_cfg, dict):
+            all_keys = sorted(set(saved_cfg.keys()) | set(expected_config.keys()))
+            for k in all_keys:
+                if saved_cfg.get(k) != expected_config.get(k):
+                    diffs.append(f"{k}: ckpt={saved_cfg.get(k)!r} != current={expected_config.get(k)!r}")
+        detail = "; ".join(diffs) if diffs else f"fingerprint {saved_fp!r} != {expected_fp!r}"
+        raise ValueError(f"incompatible checkpoint configuration ({detail})")
+
+
+def _param_cache_path(ckpt_path: Path) -> Path:
+    p = Path(ckpt_path)
+    return p.with_name(p.name + ".params.pt")
+
+
+def save_param_cache(ckpt_path: Path, trained_params: dict[int, dict[str, torch.Tensor]]) -> None:
+    """Atomically save cached inherited parameter tensors alongside a JSON checkpoint."""
+    p = _param_cache_path(ckpt_path)
+    if not trained_params:
+        if p.exists():
+            p.unlink()
+        return
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".pt.tmp")
+    payload = {int(k): {pk: pv.detach().cpu() for pk, pv in v.items()} for k, v in trained_params.items()}
+    torch.save(payload, tmp)
+    os.replace(tmp, p)
+
+
+def load_param_cache(ckpt_path: Path) -> dict[int, dict[str, torch.Tensor]]:
+    p = _param_cache_path(ckpt_path)
+    if not p.exists():
+        return {}
+    raw = torch.load(p, weights_only=True)
+    return {int(k): {pk: pv.detach().clone() for pk, pv in v.items()} for k, v in raw.items()}
 
 
 def save_checkpoint(path: Path, state: dict) -> None:

@@ -17,9 +17,10 @@ import random
 import torch
 
 from substrate.evo_common import (
-    EvalJob, advance_alps, decode_archive, encode_archive, encode_rng_state,
-    load_checkpoint, merge_finalists_by_sig, restore_rng_state, save_checkpoint,
-    select_distinct_by_sig, upsert_hall,
+    EvalJob, advance_alps, config_fingerprint, decode_archive, encode_archive,
+    encode_rng_state, load_checkpoint, load_param_cache, merge_finalists_by_sig,
+    restore_rng_state, save_checkpoint, save_param_cache, select_distinct_by_sig,
+    upsert_hall, validate_checkpoint_config,
 )
 from substrate.graph import (
     RULE_BASE_INPUTS_EXT, Body, Builder, Graph, Node, check, decode, encode, resolve, trace_shapes,
@@ -34,7 +35,8 @@ from substrate.tasks import (
 )
 from substrate.training import accuracy, bounded_loss, example_losses, run_metadata, train
 from substrate.natural_world import (
-    natural_dialogue_mem_task, natural_dialogue_task, natural_vision_lang_task,
+    natural_dialogue_mem_task, natural_dialogue_task, natural_memory_task,
+    natural_vision_lang_task,
 )
 from substrate.world import (
     grounded_clarify_task, grounded_dialogue_task, grounded_prod_task,
@@ -86,6 +88,8 @@ def _data(seed: int, examples: int, task: str = "pattern") -> dict:
             _DATA[key] = natural_dialogue_task(seed, train_examples=examples)
         elif task == "natural_dialogue_mem":
             _DATA[key] = natural_dialogue_mem_task(seed, train_examples=examples)
+        elif task == "natural_memory":
+            _DATA[key] = natural_memory_task(seed, train_examples=examples)
         else:
             raise ValueError(f"unknown task {task!r}")
     return _DATA[key]
@@ -652,12 +656,24 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
             place_in_archive, generation, age_gap,
         )
 
+    ckpt_config = {
+        "kind": "search", "seed": seed, "task": task, "candidates": candidates,
+        "selection": selection, "control_mode": control_mode, "batch": batch,
+        "steps": steps, "screen_steps": screen_steps, "examples": examples,
+        "trainings": trainings, "top_k": top_k, "allow_compound": allow_compound,
+        "evolve_inheritance": evolve_inheritance, "evolve_rule": evolve_rule,
+        "start_rule": start_rule, "early_stop": early_stop,
+        "verify_trainings": verify_trainings, "finalists": finalists,
+        "parsimony": parsimony, "ecological_fitness": ecological_fitness,
+        "seed_library_size": len(seeded_bodies),
+    }
+
     def _save_ckpt() -> None:
         if checkpoint_path is None:
             return
         save_checkpoint(checkpoint_path, {
-            "version": 1, "kind": "search", "seed": seed, "task": task,
-            "selection": selection, "control_mode": control_mode,
+            "version": 2, "kind": "search",
+            "config": ckpt_config, "config_fingerprint": config_fingerprint(ckpt_config),
             "generation": generation, "trainings_used": trainings_used,
             "steps_used": steps_used, "eff_screen": eff_screen,
             "multi_fidelity": multi_fidelity,
@@ -672,6 +688,8 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
             "operators": dict(operators),
             "rng_state": encode_rng_state(rng),
         })
+        if evolve_inheritance:
+            save_param_cache(checkpoint_path, trained_params)
 
     def eval_batch(new_items, reeval_ids):
         nonlocal trainings_used, steps_used, novelty_ids, eff_screen, multi_fidelity
@@ -779,8 +797,7 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
     try:
         if resume and checkpoint_path is not None and Path(checkpoint_path).exists():
             ckpt = load_checkpoint(checkpoint_path)
-            if ckpt.get("kind") != "search" or ckpt.get("seed") != seed or ckpt.get("task") != task:
-                raise ValueError("checkpoint metadata does not match search (seed/task)")
+            validate_checkpoint_config(ckpt, ckpt_config)
             generation = int(ckpt["generation"])
             trainings_used = int(ckpt["trainings_used"])
             steps_used = int(ckpt["steps_used"])
@@ -802,6 +819,9 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
             operators.clear()
             operators.update(ckpt["operators"])
             restore_rng_state(rng, ckpt["rng_state"])
+            if evolve_inheritance:
+                trained_params.clear()
+                trained_params.update(load_param_cache(checkpoint_path))
             resumed = True
         else:
             eval_batch([(init_graph, None, None, "start", 0)], [])
@@ -1221,7 +1241,7 @@ def confirm(genome: dict, data_seed: int, *, steps: int, examples: int, training
         extra_env_scores: dict[str, list[float]] = {}
         if with_extras and task == "grounded_prod":
             extra_env_scores["control_shuffled_utt"] = []
-        elif with_extras and task in ("grounded_dialogue", "natural_dialogue", "natural_dialogue_mem"):
+        elif with_extras and task in ("grounded_dialogue", "natural_dialogue", "natural_dialogue_mem", "natural_memory"):
             extra_env_scores["held_out_repair_only"] = []
             extra_env_scores["control_zero_state"] = []
             extra_env_scores["control_zero_state_repair"] = []
@@ -1245,7 +1265,7 @@ def confirm(genome: dict, data_seed: int, *, steps: int, examples: int, training
             if with_extras and task == "grounded_prod":
                 extra_env_scores["control_shuffled_utt"].append(
                     accuracy(candidate, params, *data["held_out"], env=env, shuffle_tokens=True))
-            elif with_extras and task in ("grounded_dialogue", "natural_dialogue", "natural_dialogue_mem"):
+            elif with_extras and task in ("grounded_dialogue", "natural_dialogue", "natural_dialogue_mem", "natural_memory"):
                 extra_env_scores["held_out_repair_only"].append(
                     accuracy(candidate, params, *data["held_out"], env=env, repair_only=True))
                 extra_env_scores["control_zero_state"].append(
@@ -1305,7 +1325,7 @@ def main():
                                            "grounded_rel", "grounded_vocab",
                                            "grounded_prod", "grounded_dialogue",
                                            "grounded_clarify", "natural_vision_lang",
-                                           "natural_dialogue", "natural_dialogue_mem"),
+                                           "natural_dialogue", "natural_dialogue_mem", "natural_memory"),
                         default="pattern")
     parser.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2])
     parser.add_argument("--candidates", type=int, default=2000)

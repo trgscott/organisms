@@ -967,25 +967,33 @@ _MEM_MISS_TEMPLATES = {
 }
 
 
+_MEM_AND_ATTR_TEMPLATES = {
+    "train": ("and it is {a}", "also pick the {a} one", "make it the {a} shape"),
+    "valid": ("and choose the {a} item", "also select the {a} piece"),
+    "held_out": ("and touch the {a} form", "also point to {a}"),
+}
+
+
 def _make_natural_dialogue_mem_split(seed: int, n_examples: int, *, split: str,
                                      noise_std: float = 0.10,
                                      zero_text: bool = False,
                                      zero_feedback: bool = False,
                                      shuffle_chars: bool = False) -> tuple[list[torch.Tensor], torch.Tensor]:
-    """Generate cursor-free, strictly memory-required 2-turn raw-RGB + raw-char episodes.
+    """Generate cursor-free 2-turn raw-RGB + raw-char interactive repair episodes.
 
     Uses 8-object 2-regular Latin-Ring scenes (every color appears twice, every shape appears
     twice; all 8 objects on `held_out` are 100% unseen in `train`, with exact 50/50 target
-    balance across the two matching unseen twins so set membership conveys 0 bits!):
+    balance across the two matching unseen twins):
       - Turn 1 names ONE attribute (`"pick the crimson one"`, matching exact 2 twins -> 50% T1 ceiling).
-      - Turn 2 renders NO cursor on `patches2` (same objects + fresh sensor noise) and replies:
-          * `"yes keep that one"` if `a1 == target` (`12.5%` zero-memory ceiling),
-          * `"no pick the circle one"` (complementary attribute, never repeating Turn 1!) ONLY if
-            `a1 == other_twin` (`50.0%` zero-memory ceiling; `100.0%` with Turn-1 memory),
-          * `"no try again"` (generic non-informative rejection, NO attribute revealed!) if `a1`
-            is neither Turn-1 twin (closing deliberate-miss Turn-1 gaming; `12.5%` zero-memory ceiling!).
-      - Proven universal Bayes ceilings across ALL policies (including adversarial zero-memory oracles):
-        `full = 100%`, `no_feedback = 50%`, `zero_state <= 31.25%`, `world_only = 12.5%`.
+      - Turn 2 renders NO cursor on `patches2` and replies conditionally on `a1`:
+          * `"yes keep that one"` if `a1 == target`,
+          * `"no pick the circle one"` (complementary attribute) if `a1 == other_twin`,
+          * `"no try again"` (generic rejection) if `a1` is neither Turn-1 twin.
+      - Because Turn-2 feedback depends on `a1`, a deterministic stateless symmetry-breaking policy
+        can use the `"yes"`/`"no"` bit as 1-bit external memory (up to 62.5% idealized); therefore
+        memory use on this interactive-repair task is measured strictly via causal `zero_state`
+        interventions (`full - control_zero_state`). For a pure action-independent memory benchmark
+        with a proven universal 50.0% zero-memory ceiling, use `natural_memory_task`.
     """
     gen = torch.Generator().manual_seed(seed)
     t1 = torch.zeros(n_examples, MAX_TEXT_LEN, CHAR_VOCAB_SIZE)
@@ -1141,6 +1149,118 @@ def eval_multiturn_vit_vlm_mem(data: dict, *, d_model: int = 48, n_layers: int =
         t2 = is_hit * t2y + is_twin * t2n + is_miss * t2m
         l2, _ = model.step(t2, p2, s1)
         return l1, l2, a1
+
+    return _eval_multiturn_vit(data, rollout_mt, d_model=d_model, n_layers=n_layers, lr=lr,
+                               weight_decay=weight_decay, dropout=dropout, steps=steps, batch=batch, seeds=seeds)
+
+
+def _make_natural_memory_split(seed: int, n_examples: int, *, split: str,
+                               noise_std: float = 0.10,
+                               zero_text: bool = False,
+                               zero_turn2: bool = False,
+                               shuffle_chars: bool = False) -> tuple[list[torch.Tensor], torch.Tensor]:
+    """Generate action-independent, pure-memory 2-turn raw-RGB + raw-char episodes.
+
+    Separates working memory cleanly from action-dependent interactive repair:
+      - Uses 8-object 2-regular Latin-Ring scenes (every color appears exact twice, every shape
+        appears exact twice; exact 50/50 target balance across matching twins on ALL splits,
+        including 100% unseen `(color, shape)` objects on `held_out`).
+      - Turn 1 names ONE attribute (`"pick the crimson one"` -> 2 matching twins -> 50% ceiling).
+      - Turn 2 names the COMPLEMENTARY attribute (`"and it is square"`) **completely independently
+        of Turn-1 action `a1`** (zero external-state signalling, zero cursor!).
+      - Proven universal Bayes ceilings across ALL policies (including omniscient RGB+shape+set
+        stateless oracles): `full = 100.0%`, `zero_state <= 50.0%`, `no_feedback <= 50.0%`, `world_only = 12.5%`.
+    """
+    gen = torch.Generator().manual_seed(seed)
+    t1 = torch.zeros(n_examples, MAX_TEXT_LEN, CHAR_VOCAB_SIZE)
+    t2 = torch.zeros(n_examples, MAX_TEXT_LEN, CHAR_VOCAB_SIZE)
+    p1 = torch.zeros(n_examples, N_PATCHES, PATCH_DIM)
+    p2 = torch.zeros(n_examples, N_PATCHES, PATCH_DIM)
+    targets = torch.zeros(n_examples, dtype=torch.long)
+    ring = _MEM_RING_TRAIN if split == "train" else (_MEM_RING_VALID if split == "valid" else _MEM_RING_HO)
+
+    for done in range(n_examples):
+        ask_color = bool(int(torch.randint(2, (1,), generator=gen).item()) == 0)
+        val = int(torch.randint(4, (1,), generator=gen).item())
+        operm = torch.randperm(8, generator=gen).tolist()
+        pairs = [ring[k] for k in operm]
+        m_idx = [j for j, p in enumerate(pairs) if p[0 if ask_color else 1] == val]
+        t_slot = m_idx[int(torch.randint(2, (1,), generator=gen).item())]
+        cells = torch.randperm(N_PATCHES, generator=gen)[:8].tolist()
+        t_cell = cells[t_slot]
+        tc, ts = pairs[t_slot]
+        w_c = _COLOR_WORDS[tc][int(torch.randint(2, (1,), generator=gen).item())]
+        w_s = _SHAPE_WORDS[ts][int(torch.randint(2, (1,), generator=gen).item())]
+        a1_w, a2_w = (w_c, w_s) if ask_color else (w_s, w_c)
+        tm1 = _SINGLE_ATTR_TEMPLATES[split][int(torch.randint(len(_SINGLE_ATTR_TEMPLATES[split]), (1,), generator=gen).item())]
+        tm2 = _MEM_AND_ATTR_TEMPLATES[split][int(torch.randint(len(_MEM_AND_ATTR_TEMPLATES[split]), (1,), generator=gen).item())]
+        s1, s2 = tm1.format(a=a1_w), tm2.format(a=a2_w)
+        if shuffle_chars:
+            def _shuf(s: str) -> str:
+                cs = list(s)
+                cp = torch.randperm(len(cs), generator=gen).tolist()
+                return "".join(cs[k] for k in cp)
+            s1, s2 = _shuf(s1), _shuf(s2)
+        if not zero_text:
+            t1[done] = _encode_chars(s1)
+            if not zero_turn2:
+                t2[done] = _encode_chars(s2)
+        p1[done] = _render_scene_patches(cells, pairs, gen, noise_std=noise_std)
+        p2[done] = p1[done] + torch.randn(N_PATCHES, PATCH_DIM, generator=gen) * 0.05
+        targets[done] = t_cell
+    return [t1, p1, p2, t2], targets
+
+
+def natural_memory_rollout(run, params, xs: list[torch.Tensor], generator, *,
+                           hard_only: bool = False,
+                           zero_state: bool = False) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Action-independent 2-turn rollout (`Turn 1: attr1`, `Turn 2: attr2`) with zero external-state leakage."""
+    t1, p1, p2, t2 = xs[0], xs[1], xs[2], xs[3]
+    bsz = len(t1)
+    in_shapes = getattr(run, "input_shapes", None)
+    state_dim = in_shapes[2][0] if in_shapes else INITIAL_STATE_DIM
+    h0 = torch.zeros(bsz, state_dim, dtype=t1.dtype)
+    out1 = run(params, [t1, p1, h0], generator)
+    logits1 = out1[0].expand(bsz, N_PATCHES)
+    state1 = out1[1].expand(bsz, state_dim)
+    if zero_state:
+        state1 = torch.zeros_like(state1)
+    a1 = logits1.argmax(-1)
+    out2 = run(params, [t2, p2, state1], generator)
+    logits2 = out2[0].expand(bsz, N_PATCHES)
+    return logits1, logits2, a1
+
+
+def natural_memory_task(seed: int, *, train_examples: int = 2048, eval_examples: int = 600,
+                        noise_std: float = 0.10) -> dict:
+    """Pure action-independent 2-turn raw-RGB + raw-char memory benchmark (universal 50% zero-memory ceiling)."""
+    return {
+        "train": _make_natural_memory_split(seed * 1000 + 1, train_examples, split="train", noise_std=noise_std),
+        "valid": _make_natural_memory_split(seed * 1000 + 2, eval_examples, split="valid", noise_std=noise_std),
+        "held_out": _make_natural_memory_split(seed * 1000 + 3, eval_examples, split="held_out", noise_std=noise_std),
+        "control_no_feedback": _make_natural_memory_split(seed * 1000 + 4, eval_examples, split="held_out",
+                                                          noise_std=noise_std, zero_turn2=True),
+        "control_shuffled_chars": _make_natural_memory_split(seed * 1000 + 5, eval_examples, split="held_out",
+                                                             noise_std=noise_std, shuffle_chars=True),
+        "control_world_only": _make_natural_memory_split(seed * 1000 + 6, eval_examples, split="held_out",
+                                                         noise_std=noise_std, zero_text=True),
+        "env": _make_dialogue_env(natural_memory_rollout),
+    }
+
+
+def eval_multiturn_vit_vlm_memory(data: dict, *, d_model: int = 48, n_layers: int = 2,
+                                  lr: float = 3e-3, weight_decay: float = 0.02, dropout: float = 0.05,
+                                  steps: int = 1000, batch: int = 64, seeds: int = 3) -> dict:
+    """Fair tuned `MultiTurnViTVLM` (~54k params) baseline on action-independent `natural_memory`."""
+    def rollout_mt(model: MultiTurnViTVLM, xs: list[torch.Tensor], *, hard_only: bool, zero_state: bool = False):
+        t1, p1, p2, t2 = xs[0], xs[1], xs[2], xs[3]
+        bsz = len(t1)
+        h0 = torch.zeros(bsz, model.state_dim, dtype=t1.dtype)
+        l1, s1 = model.step(t1, p1, h0)
+        if zero_state:
+            s1 = torch.zeros_like(s1)
+        l2, _ = model.step(t2, p2, s1)
+        return l1, l2, l1.argmax(-1)
 
     return _eval_multiturn_vit(data, rollout_mt, d_model=d_model, n_layers=n_layers, lr=lr,
                                weight_decay=weight_decay, dropout=dropout, steps=steps, batch=batch, seeds=seeds)

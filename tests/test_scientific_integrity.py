@@ -21,7 +21,7 @@ from substrate.evodevo import (
 from substrate.graph import Builder, Graph, encode, rule_shapes
 from substrate.natural_world import (
     CHAR_VOCAB_SIZE, MAX_TEXT_LEN, N_PATCHES, _BASE_RGB, _COLOR_WORDS, _SHAPE_WORDS,
-    natural_dialogue_mem_task,
+    natural_dialogue_mem_task, natural_memory_task,
 )
 from substrate.rules import adam_rule, confirm_rule, search_rules
 from substrate.search import (
@@ -102,13 +102,14 @@ class ScientificIntegrityTests(unittest.TestCase):
             self.assertEqual(rconf[suite]["held_out_mean"], 0.0)
             self.assertEqual(rconf[suite]["valid_loss_mean"], 1e9)
 
-    def test_natural_dialogue_mem_adversarial_zero_memory_ceiling(self):
-        """Real RGB+shape template oracle with set-membership knowledge and ZERO memory cannot beat the
-        31.25% Bayes ceiling on held_out — even under deliberate Turn-1 miss or HELD_OUT_COMBOS lookup!"""
+    def test_natural_memory_adversarial_zero_memory_ceiling(self):
+        """On action-independent `natural_memory`, even an omniscient RGB+shape+set-membership
+        stateless diagonal-group adversary CANNOT exceed the universal 50.0% zero-memory ceiling,
+        whereas a memory-capable oracle solves it cleanly (>90%)."""
         from substrate.world import HELD_OUT_COMBOS
-        data = natural_dialogue_mem_task(42, train_examples=64, eval_examples=600, noise_std=0.02)
+        data = natural_memory_task(42, train_examples=64, eval_examples=600, noise_std=0.02)
         xs, targets = data["held_out"]
-        t1, p1, p2, t2_yes, t2_no, t2_miss, tgt, other = xs
+        t1, p1, p2, t2 = xs
 
         def decode_text(mat: torch.Tensor) -> str:
             chars = []
@@ -118,28 +119,26 @@ class ScientificIntegrityTests(unittest.TestCase):
                 chars.append(" " if idx == 1 else chr(ord("a") + idx - 2))
             return "".join(chars)
 
-        base_rgb = torch.tensor(_BASE_RGB, dtype=torch.float32) * 2.0 - 1.0
+        from substrate.natural_world import _render_scene_patches
+        # Build exact zero-jitter, zero-noise canonical RGB patch templates for all 16 (color, shape) pairs!
+        tmpl_vecs = []
+        tmpl_cs = []
+        for c_i in range(4):
+            for s_i in range(4):
+                # Render single object at cell 0 using a deterministic center (approx mean of 9 jitters)
+                acc = torch.zeros(108)
+                for k_j in range(16):
+                    acc += _render_scene_patches([0], [(c_i, s_i)], torch.Generator().manual_seed(k_j), noise_std=0.0)[0]
+                tmpl_vecs.append(acc / 16.0)
+                tmpl_cs.append((c_i, s_i))
+        tmpl_mat = torch.stack(tmpl_vecs, dim=0)  # (16, 108)
 
         def decode_patch_cs(patch108: torch.Tensor) -> tuple[int, int]:
-            pix = patch108.view(6, 6, 3)
-            mag = pix.max(dim=-1).values
-            if float(mag.max().item()) < 0.0:
+            pix = patch108.view(36, 3)
+            if float(pix.max().item()) < 0.0:
                 return (-1, -1)
-            fg = pix[mag > 0.0].mean(dim=0)
-            c = int(((base_rgb - fg.unsqueeze(0)) ** 2).sum(dim=-1).argmin().item())
-            # Distinguish shapes via center vs corner vs mid-edge luminance on clean patches
-            center = float(mag[2:4, 2:4].mean())
-            corners = float(torch.stack([mag[1, 1], mag[1, 4], mag[4, 1], mag[4, 4]]).mean())
-            edges = float(torch.stack([mag[0, 2:4].mean(), mag[5, 2:4].mean(), mag[2:4, 0].mean(), mag[2:4, 5].mean()]).mean())
-            if center < 0.0:
-                s = 3  # ring (hollow center)
-            elif corners > 0.25:
-                s = 1  # square
-            elif edges > -0.15 and corners < 0.0:
-                s = 2  # cross
-            else:
-                s = 0  # circle
-            return (c, s)
+            idx = int(((tmpl_mat - patch108.unsqueeze(0)) ** 2).sum(dim=-1).argmin().item())
+            return tmpl_cs[idx]
 
         def parse_attr(s: str) -> tuple[str | None, int]:
             for c_i, ws in enumerate(_COLOR_WORDS):
@@ -151,42 +150,28 @@ class ScientificIntegrityTests(unittest.TestCase):
             return None, -1
 
         n = len(targets)
-        miss_hits = 0
-        honest_set_oracle_hits = 0
+        diag_stateless_hits = 0
+        mem_oracle_hits = 0
         for i in range(n):
             objs = {j: decode_patch_cs(p2[i, j]) for j in range(N_PATCHES)}
             occ = [j for j, cs in objs.items() if cs[0] >= 0]
-            empty = [j for j, cs in objs.items() if cs[0] < 0]
-
-            # Strategy 1 (deliberate Turn-1 miss): pick empty patch -> always gets t2_miss (0 attr words!).
-            a1_miss = empty[0]
-            s2_m = decode_text(t2_yes[i] if a1_miss == int(tgt[i]) else (t2_no[i] if a1_miss == int(other[i]) else t2_miss[i]))
-            self.assertIsNone(parse_attr(s2_m)[0])
-            # Even trying to favor HELD_OUT_COMBOS objects cannot beat ~1/8 = 12.5% (50/50 split)!
-            ho_occ = [j for j in occ if objs[j] in HELD_OUT_COMBOS]
-            pick_m = ho_occ[0] if ho_occ else occ[0]
-            miss_hits += int(pick_m == int(tgt[i]))
-
-            # Strategy 2 (honest Turn-1 twin + set-aware zero-memory oracle on Turn 2):
-            # Pick a matching Turn-1 twin (50% hit -> t2_yes, 50% wrong twin -> t2_no with a2).
             k1, v1 = parse_attr(decode_text(t1[i]))
+            k2, v2 = parse_attr(decode_text(t2[i]))
             m1 = [j for j in occ if objs[j][0 if k1 == "color" else 1] == v1]
-            a1 = m1[0] if m1 else occ[0]
-            s2 = decode_text(t2_yes[i] if a1 == int(tgt[i]) else (t2_no[i] if a1 == int(other[i]) else t2_miss[i]))
-            k2, v2 = parse_attr(s2)
-            if k2 is not None:
-                m2 = [j for j in occ if objs[j][0 if k2 == "color" else 1] == v2]
-                # Adversary tries to exploit HELD_OUT_COMBOS membership on Turn 2!
-                ho_m2 = [j for j in m2 if objs[j] in HELD_OUT_COMBOS]
-                pick2 = ho_m2[0] if ho_m2 else (m2[0] if m2 else occ[0])
-            else:
-                pick2 = ho_occ[0] if ho_occ else occ[0]
-            honest_set_oracle_hits += int(pick2 == int(tgt[i]))
+            m2 = [j for j in occ if objs[j][0 if k2 == "color" else 1] == v2]
+            # Stateless diagonal-group adversary on Turn 2: always prefers HELD_OUT_COMBOS twin!
+            ho_m2 = [j for j in m2 if objs[j] in HELD_OUT_COMBOS]
+            pick_zm = ho_m2[0] if ho_m2 else (m2[0] if m2 else occ[0])
+            diag_stateless_hits += int(pick_zm == int(targets[i]))
+            # Memory oracle intersects Turn-1 and Turn-2 candidates!
+            both = [j for j in m2 if j in m1]
+            pick_mem = both[0] if both else pick_zm
+            mem_oracle_hits += int(pick_mem == int(targets[i]))
 
-        miss_acc = miss_hits / n
-        oracle_acc = honest_set_oracle_hits / n
-        self.assertLess(miss_acc, 0.20, f"Deliberate-miss set-aware adversary scored {miss_acc:.1%} (expected ~12.5%)")
-        self.assertLess(oracle_acc, 0.37, f"Honest set-aware zero-memory oracle scored {oracle_acc:.1%} (expected <= 31.25%)")
+        zm_acc = diag_stateless_hits / n
+        mem_acc = mem_oracle_hits / n
+        self.assertLess(zm_acc, 0.56, f"Stateless diagonal oracle scored {zm_acc:.1%} (expected ~50.0%)")
+        self.assertGreater(mem_acc, 0.90, f"Memory oracle scored {mem_acc:.1%} (expected >90%)")
 
     def test_selection_isolation_held_out_cannot_affect_search(self):
         """Corrupting held_out targets must leave search()'s winner genome and lineage bit-exact identical."""
@@ -304,6 +289,55 @@ class ScientificIntegrityTests(unittest.TestCase):
             self.assertEqual(res_e["steps_used"], full_e["steps_used"])
             self.assertEqual(res_e["winner_genome"], full_e["winner_genome"])
             self.assertEqual(res_e["winner_lineage"], full_e["winner_lineage"])
+
+            # 5. Incompatible checkpoint resumes MUST raise ValueError (changed selection/objective/schedule)!
+            with self.assertRaises(ValueError):
+                search(5, candidates=36, batch=8, workers=1, steps=6, screen_steps=6,
+                       examples=32, verify_trainings=1, finalists=2, selection=False,
+                       checkpoint_path=ckpt_s, resume=True)
+            with self.assertRaises(ValueError):
+                search(5, candidates=36, batch=8, workers=1, steps=6, screen_steps=6,
+                       examples=32, verify_trainings=1, finalists=2, ecological_fitness=True,
+                       checkpoint_path=ckpt_s, resume=True)
+            with self.assertRaises(ValueError):
+                search(5, candidates=36, batch=8, workers=1, steps=12, screen_steps=6,
+                       examples=32, verify_trainings=1, finalists=2,
+                       checkpoint_path=ckpt_s, resume=True)
+            with self.assertRaises(ValueError):
+                search_evodevo(5, task="continual_verb_shift", evolve_dev=False, selection=True,
+                               candidates=24, batch=6, workers=1, steps=8, screen_steps=4,
+                               examples=32, verify_trainings=1, finalists=2, max_birth_nodes=16,
+                               checkpoint_path=ckpt_e, resume=True)
+
+            # 6. Inherited parameter cache is preserved bit-exactly across checkpoint/resume!
+            ckpt_inh = Path(td) / "search_inh.json"
+            full_inh = search(6, candidates=30, batch=8, workers=1, steps=6, screen_steps=6,
+                              examples=32, verify_trainings=1, finalists=2, evolve_inheritance=True)
+            _p_inh = search(6, candidates=30, batch=8, workers=1, steps=6, screen_steps=6,
+                            examples=32, verify_trainings=1, finalists=2, evolve_inheritance=True,
+                            checkpoint_path=ckpt_inh, checkpoint_every=1, max_generations=2)
+            res_inh = search(6, candidates=30, batch=8, workers=1, steps=6, screen_steps=6,
+                             examples=32, verify_trainings=1, finalists=2, evolve_inheritance=True,
+                             checkpoint_path=ckpt_inh, checkpoint_every=2, resume=True)
+            self.assertTrue(res_inh["resumed"])
+            self.assertEqual(res_inh["winner_genome"], full_inh["winner_genome"])
+            self.assertEqual(res_inh["winner"]["valid_loss"], full_inh["winner"]["valid_loss"])
+
+    def test_multiturn_evodevo_curriculum_and_compute_efficiency_metrics(self):
+        from substrate.training import estimate_graph_ops
+        for task in ("final_dialogue_direct", "curriculum_dialogue_3stage"):
+            r = search_evodevo(0, task=task, evolve_dev=True, selection=True,
+                               candidates=12, steps=12, screen_steps=6, examples=32,
+                               workers=1, batch=4, verify_trainings=1, finalists=2,
+                               max_birth_nodes=28, use_ribosome=True)
+            self.assertLessEqual(r["steps_used"], r["step_budget"])
+            c = confirm_evodevo(r["winner_genome"], 0, task=task, steps=12, examples=32, trainings=2)
+            w = c["winner"]
+            for k in ("held_out_repair_only_mean", "control_zero_state_mean",
+                      "wall_s_mean", "mean_params_mean", "peak_params_mean", "approx_ops_mean"):
+                self.assertIn(k, w)
+            self.assertGreater(w["approx_ops_mean"], 0)
+            self.assertGreater(estimate_graph_ops(convolution(20, 5, 8, 2)), 0)
 
 
 if __name__ == "__main__":

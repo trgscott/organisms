@@ -26,6 +26,7 @@ import json
 import math
 from pathlib import Path
 import random
+import time
 
 import torch
 import torch.nn as nn
@@ -45,12 +46,14 @@ from substrate.mutation import (
 from substrate.continual_worlds import (
     _get_data, _make_stages, _make_verb_shift_split, continual_3stage_shift_task,
     continual_grounded_rel_task, continual_natural_vlm_task, continual_verb_shift_task,
-    continual_vlm_shift_task, eval_continual_transformer,
+    continual_vlm_shift_task, curriculum_dialogue_3stage_task, eval_continual_transformer,
+    final_dialogue_direct_task,
 )
 from substrate.evo_common import (
-    EvoDevoJob, advance_alps as _advance_alps_common, decode_archive, encode_archive,
-    encode_rng_state, load_checkpoint, restore_rng_state, save_checkpoint,
-    select_distinct_by_sig, upsert_hall as _upsert_hall_common,
+    EvoDevoJob, advance_alps as _advance_alps_common, config_fingerprint,
+    decode_archive, encode_archive, encode_rng_state, load_checkpoint,
+    restore_rng_state, save_checkpoint, select_distinct_by_sig,
+    upsert_hall as _upsert_hall_common, validate_checkpoint_config,
 )
 from substrate.rules import adam_rule, hebbian_start_rule, sgd_rule, spsa_perturbation_rule
 from substrate.search import (
@@ -59,7 +62,8 @@ from substrate.search import (
     behavior_hash, generic_descriptor, start, struct_bucket,
 )
 from substrate.training import (
-    _rule_input_flags, accuracy, apply_rule_step, bounded_loss, example_losses, run_metadata,
+    _rule_input_flags, accuracy, apply_rule_step, bounded_loss, estimate_graph_ops,
+    example_losses, run_metadata,
 )
 
 
@@ -1149,22 +1153,39 @@ def prune_unused_branch(graph: Graph, params: dict[str, torch.Tensor], *,
 # =============================================================================
 
 
+def _graph_step_inputs(graph: Graph, batch_xs: list[torch.Tensor], env: dict | None) -> list[torch.Tensor]:
+    """Extract the Turn-1 input tensors matching `graph.input_shapes` (adding zero state for multi-turn `env`)."""
+    if env is None:
+        return batch_xs
+    state_io = env.get("state_io")
+    if state_io is not None:
+        st_in_idx = state_io[0]
+        bsz = len(batch_xs[0])
+        dtype = batch_xs[0].dtype
+        out = list(batch_xs[:st_in_idx])
+        out.append(torch.zeros(bsz, *graph.input_shapes[st_in_idx], dtype=dtype))
+        return out
+    return batch_xs[:len(graph.input_shapes)]
+
+
 def _compute_edge_telemetry(graph: Graph, params: dict[str, torch.Tensor],
                             batch_xs: list[torch.Tensor], batch_y: torch.Tensor,
                             edges: list[tuple[int | None, int]],
                             *, progress: float, loss_cur: float, loss_delta: float,
                             max_nodes: int, generator: torch.Generator,
-                            use_grad: bool = True) -> list[torch.Tensor]:
+                            use_grad: bool = True,
+                            env: dict | None = None) -> list[torch.Tensor]:
     """Compute exact 7 generic local telemetry tensors `(N_edges, 1)` on one minibatch.
 
     When `use_grad=False` (pure gradient-free mode), skips `backward()` completely (`grad_rms=0`).
     """
     from substrate.graph import _Env, _apply
-    env = _Env(params, graph.bodies, generator, batch_xs[0].dtype)
+    step_xs = _graph_step_inputs(graph, batch_xs, env)
+    g_env = _Env(params, graph.bodies, generator, step_xs[0].dtype)
     vals: list[torch.Tensor] = []
     if use_grad:
         for node in graph.nodes:
-            t = _apply(node, [vals[i] for i in node.inputs], batch_xs, env)
+            t = _apply(node, [vals[i] for i in node.inputs], step_xs, g_env)
             if t.requires_grad:
                 t.retain_grad()
             vals.append(t)
@@ -1177,7 +1198,7 @@ def _compute_edge_telemetry(graph: Graph, params: dict[str, torch.Tensor],
     else:
         with torch.no_grad():
             for node in graph.nodes:
-                vals.append(_apply(node, [vals[i] for i in node.inputs], batch_xs, env))
+                vals.append(_apply(node, [vals[i] for i in node.inputs], step_xs, g_env))
 
     n_nodes = max(len(graph.nodes), 1)
     n_edges = len(edges)
@@ -1217,7 +1238,9 @@ def develop_and_train(genome: Graph, stages: list[tuple[list[torch.Tensor], torc
                       discrete_reward: bool = False,
                       full_batch: bool = False,
                       proto_route: bool = False,
-                      surprise_dev: bool = False) -> tuple[Graph, dict[str, torch.Tensor], list[dict], float]:
+                      surprise_dev: bool = False,
+                      env: dict | None = None,
+                      compute_stats: dict | None = None) -> tuple[Graph, dict[str, torch.Tensor], list[dict], float]:
     """Run one Evo-Devo organism continuously across staged training environments!
 
     `force_dev_mode`:
@@ -1225,11 +1248,29 @@ def develop_and_train(genome: Graph, stages: list[tuple[list[torch.Tensor], torc
       - `"none"`   : disable within-lifetime growth (exact causal ablation!)
       - `"random"` : grow randomly on checkpoints at 50% probability (random-growth control!)
     """
+    t_wall0 = time.perf_counter()
     gen = torch.Generator().manual_seed(seed)
     rng = random.Random(seed * 31337 + 17)
     cur_graph = genome
     params = init_params(cur_graph, gen)
     total_steps = sum(s_steps for _, _, s_steps in stages)
+    birth_params = cur_graph.complexity()["parameters"]
+    cur_ops = estimate_graph_ops(cur_graph) * (2 if env is not None else 1)
+    peak_params = birth_params
+    param_step_sum = 0
+    total_ops = 0
+
+    def _finish_stats(steps_done: int) -> None:
+        if compute_stats is not None:
+            compute_stats.update({
+                "wall_s": round(time.perf_counter() - t_wall0, 4),
+                "birth_params": birth_params,
+                "adult_params": cur_graph.complexity()["parameters"],
+                "mean_params": round(param_step_sum / max(steps_done, 1), 1),
+                "peak_params": peak_params,
+                "approx_ops": int(total_ops),
+                "steps_done": steps_done,
+            })
 
     # Persistent optimizer state dictionary keyed by parameter NAME so surviving parameters
     # keep 100% of their Adam / Graph.rule momentum states across mid-lifetime growth!
@@ -1361,6 +1402,7 @@ def develop_and_train(genome: Graph, stages: list[tuple[list[torch.Tensor], torc
                             loss_cur=cur_l, loss_delta=d_loss,
                             max_nodes=eff_max_nodes, generator=gen,
                             use_grad=(use_grad and not discrete_reward),
+                            env=env,
                         )
                         with torch.no_grad():
                             d_outs = run_dev({}, telem, gen)
@@ -1389,6 +1431,7 @@ def develop_and_train(genome: Graph, stages: list[tuple[list[torch.Tensor], torc
                             mkeys = sorted(cur_graph.dev_motifs.keys())
                             try_keys = [op_kind] + [k for k in mkeys if k != op_kind]
                             grown = None
+                            step_bxs = _graph_step_inputs(cur_graph, b_xs, env)
                             for mk in try_keys:
                                 if mk in cur_graph.dev_motifs:
                                     # Hybrid Ribosome: `dmp*` motifs are regime-isolated specialists (`proto_route=True`),
@@ -1397,19 +1440,20 @@ def develop_and_train(genome: Graph, stages: list[tuple[list[torch.Tensor], torc
                                     grown = express_motif(cur_graph, params, edge_pick, mk,
                                                           cur_graph.dev_motifs[mk], gen,
                                                           max_nodes=eff_max_nodes, max_parameters=max_parameters,
-                                                          proto_route=use_pr_mk, batch_xs=b_xs)
+                                                          proto_route=use_pr_mk, batch_xs=step_bxs)
                                     if grown is not None:
                                         break
                         else:
                             edge_act = None
                             if op_kind == "atomic_proto_branch":
                                 from substrate.graph import _Env, _apply
+                                step_bxs = _graph_step_inputs(cur_graph, b_xs, env)
                                 src_id = _source(cur_graph.nodes, cur_graph.outputs, edge_pick)
                                 with torch.no_grad():
-                                    _env = _Env(params, cur_graph.bodies, gen, b_xs[0].dtype)
+                                    _env = _Env(params, cur_graph.bodies, gen, step_bxs[0].dtype)
                                     _vs = []
                                     for _n in cur_graph.nodes[:src_id + 1]:
-                                        _vs.append(_apply(_n, [_vs[j] for j in _n.inputs], b_xs, _env))
+                                        _vs.append(_apply(_n, [_vs[j] for j in _n.inputs], step_bxs, _env))
                                     edge_act = _vs[src_id].detach()
                             grown = grow_at_edge(cur_graph, params, edge_pick, op_kind, gen,
                                                  max_nodes=max_nodes, max_parameters=max_parameters,
@@ -1436,6 +1480,8 @@ def develop_and_train(genome: Graph, stages: list[tuple[list[torch.Tensor], torc
                             })
                             cur_graph, params = new_g, new_p
                             _sync_param_buffers(params)
+                            cur_ops = estimate_graph_ops(cur_graph) * (2 if env is not None else 1)
+                            peak_params = max(peak_params, total_p)
                             steps_since_dev = 0
                             loss_slow = math.nan
                             run = compile_graph_with_local_stats(cur_graph) if use_local else compile_graph(cur_graph)
@@ -1456,22 +1502,32 @@ def develop_and_train(genome: Graph, stages: list[tuple[list[torch.Tensor], torc
                                 })
                                 cur_graph, params = new_g, new_p
                                 _sync_param_buffers(params)
+                                cur_ops = estimate_graph_ops(cur_graph) * (2 if env is not None else 1)
                                 run = compile_graph_with_local_stats(cur_graph) if use_local else compile_graph(cur_graph)
 
+            param_step_sum += total_p
+            total_ops += len(b_y) * cur_ops
             if use_local:
                 run.reset_stats()
             if (run_rule is not None and not use_grad) or discrete_reward:
                 with torch.no_grad():
+                    if env is not None:
+                        value = env["train_loss"](run, params, b_xs, b_y, gen)
+                    else:
+                        outputs = run(params, b_xs, gen)
+                        logits = outputs[0].expand(len(b_y), -1)
+                        value = ((logits.argmax(dim=-1) != b_y).float().mean()
+                                 if discrete_reward else F.cross_entropy(logits, b_y))
+            else:
+                if env is not None:
+                    value = env["train_loss"](run, params, b_xs, b_y, gen)
+                else:
                     outputs = run(params, b_xs, gen)
                     logits = outputs[0].expand(len(b_y), -1)
-                    value = ((logits.argmax(dim=-1) != b_y).float().mean()
-                             if discrete_reward else F.cross_entropy(logits, b_y))
-            else:
-                outputs = run(params, b_xs, gen)
-                logits = outputs[0].expand(len(b_y), -1)
-                value = F.cross_entropy(logits, b_y)
+                    value = F.cross_entropy(logits, b_y)
             last_loss = float(value.detach())
             if not math.isfinite(last_loss):
+                _finish_stats(global_step)
                 return cur_graph, params, growth_log, math.nan
             step_delta = 0.0 if not math.isfinite(prev_step_loss) else (last_loss - prev_step_loss)
             prev_step_loss = last_loss
@@ -1513,9 +1569,11 @@ def develop_and_train(genome: Graph, stages: list[tuple[list[torch.Tensor], torc
                     plasticities=plast_list,
                 )
                 if next_s is None:
+                    _finish_stats(global_step)
                     return cur_graph, params, growth_log, math.nan
                 s_bufs = next_s
 
+    _finish_stats(global_step)
     return cur_graph, params, growth_log, last_loss
 
 
@@ -1544,11 +1602,14 @@ def _evaluate_evodevo_job(job) -> dict:
     torch.set_num_threads(1)
     genome = decode(genome_enc)
     data = _get_data(task, data_seed, examples)
+    env = data.get("env")
+    eval_final_only = bool(data.get("eval_final_only", False))
     stages = _make_stages(data, steps)
+    cstats: dict = {}
     adult_g, params, glog, tr_loss = develop_and_train(
         genome, stages, seed=train_seed, dev_interval=dev_interval, force_dev_mode=force_mode,
         discrete_reward=discrete_reward, full_batch=discrete_reward,
-        proto_route=proto_route, surprise_dev=surprise_dev,
+        proto_route=proto_route, surprise_dev=surprise_dev, env=env, compute_stats=cstats,
     )
     if not math.isfinite(tr_loss):
         mr, jb = generic_descriptor(genome)
@@ -1556,32 +1617,40 @@ def _evaluate_evodevo_job(job) -> dict:
                 "held_out_s1": 0.0, "held_out_s2": 0.0, "held_out_accuracy": 0.0,
                 "growths": len(glog), "adult_nodes": adult_g.complexity()["nodes"],
                 "adult_params": adult_g.complexity()["parameters"],
+                "wall_s": cstats.get("wall_s", 0.0), "mean_params": cstats.get("mean_params", 0.0),
+                "approx_ops": cstats.get("approx_ops", 0),
                 **genome.complexity(), "struct": struct_bucket(genome),
                 "max_rank": mr, "join_bin": jb, "behavior": 0, "_cases": []}
 
     has_s3 = "valid_s3" in data
-    vl_s1 = bounded_loss(adult_g, params, *data["valid_s1"])
-    vl_s2 = bounded_loss(adult_g, params, *data["valid_s2"])
-    va_s1 = accuracy(adult_g, params, *data["valid_s1"])
-    va_s2 = accuracy(adult_g, params, *data["valid_s2"])
-    ho_s1 = accuracy(adult_g, params, *data["held_out_s1"])
-    ho_s2 = accuracy(adult_g, params, *data["held_out_s2"])
-    if has_s3:
-        vl_s3 = bounded_loss(adult_g, params, *data["valid_s3"])
-        va_s3 = accuracy(adult_g, params, *data["valid_s3"])
-        ho_s3 = accuracy(adult_g, params, *data["held_out_s3"])
+    vl_s1 = bounded_loss(adult_g, params, *data["valid_s1"], env=env)
+    vl_s2 = bounded_loss(adult_g, params, *data["valid_s2"], env=env)
+    va_s1 = accuracy(adult_g, params, *data["valid_s1"], env=env)
+    va_s2 = accuracy(adult_g, params, *data["valid_s2"], env=env)
+    ho_s1 = accuracy(adult_g, params, *data["held_out_s1"], env=env)
+    ho_s2 = accuracy(adult_g, params, *data["held_out_s2"], env=env)
+    if eval_final_only:
+        # Final-task objective (`valid_s2` / `held_out_s2`), while logging Stage-1 retention (`s1`).
+        raw_v_loss = vl_s2
+        va_mean = va_s2
+        ho_mean = ho_s2
+        cases = example_losses(adult_g, params, *data["valid_s2"], limit=64, env=env)
+    elif has_s3:
+        vl_s3 = bounded_loss(adult_g, params, *data["valid_s3"], env=env)
+        va_s3 = accuracy(adult_g, params, *data["valid_s3"], env=env)
+        ho_s3 = accuracy(adult_g, params, *data["held_out_s3"], env=env)
         raw_v_loss = (vl_s1 + vl_s2 + vl_s3) / 3.0
         va_mean = (va_s1 + va_s2 + va_s3) / 3.0
         ho_mean = (ho_s1 + ho_s2 + ho_s3) / 3.0
-        cases = (example_losses(adult_g, params, *data["valid_s1"], limit=24)
-                 + example_losses(adult_g, params, *data["valid_s2"], limit=24)
-                 + example_losses(adult_g, params, *data["valid_s3"], limit=24))
+        cases = (example_losses(adult_g, params, *data["valid_s1"], limit=24, env=env)
+                 + example_losses(adult_g, params, *data["valid_s2"], limit=24, env=env)
+                 + example_losses(adult_g, params, *data["valid_s3"], limit=24, env=env))
     else:
         raw_v_loss = 0.5 * vl_s1 + 0.5 * vl_s2
         va_mean = 0.5 * (va_s1 + va_s2)
         ho_mean = 0.5 * (ho_s1 + ho_s2)
-        cases = example_losses(adult_g, params, *data["valid_s1"], limit=32) + example_losses(
-            adult_g, params, *data["valid_s2"], limit=32)
+        cases = example_losses(adult_g, params, *data["valid_s1"], limit=32, env=env) + example_losses(
+            adult_g, params, *data["valid_s2"], limit=32, env=env)
     # Ecological fitness: grounded action error + smooth bounded cross-entropy tie-breaker,
     # preventing uncalibrated logit sharpness from penalizing higher-accuracy developing adults.
     v_loss = (1.0 - va_mean) + 0.1 * raw_v_loss
@@ -1593,6 +1662,10 @@ def _evaluate_evodevo_job(job) -> dict:
         "growths": len(glog), "growth_ops": [e["op"] for e in glog],
         "adult_nodes": adult_g.complexity()["nodes"],
         "adult_params": adult_g.complexity()["parameters"],
+        "wall_s": cstats.get("wall_s", 0.0),
+        "mean_params": cstats.get("mean_params", 0.0),
+        "peak_params": cstats.get("peak_params", 0),
+        "approx_ops": cstats.get("approx_ops", 0),
         **genome.complexity(), "struct": struct_bucket(adult_g),
         "max_rank": mr, "join_bin": jb, "behavior": behavior_hash(cases), "_cases": cases,
     }
@@ -1601,7 +1674,8 @@ def _evaluate_evodevo_job(job) -> dict:
 def _mutate_evodevo(rng: random.Random, graph: Graph, *, evolve_dev: bool, evolve_rule: bool,
                     max_birth_nodes: int = 64,
                     forbid_grad: bool = False,
-                    body_library: list[Body] | None = None) -> tuple[Graph, str] | None:
+                    body_library: list[Body] | None = None,
+                    state_io: tuple[int, int] | None = None) -> tuple[Graph, str] | None:
     """Peer-subsystem self-adaptive mutation across (birth arch, Graph.rule, Graph.dev_rule, Graph.dev_motifs).
 
     All active genetic subsystems start at symmetric weight `1.0` inside `Graph.op_weights`
@@ -1649,7 +1723,7 @@ def _mutate_evodevo(rng: random.Random, graph: Graph, *, evolve_dev: bool, evolv
         # Fall through to architecture mutation and self-adapt `_sub_arch`.
         res = mutate(rng, graph, max_nodes=max_birth_nodes, evolve_inheritance=False,
                      evolve_rule=False, allow_compound=False, evolve_policy=True,
-                     body_library=body_library)
+                     body_library=body_library, state_io=state_io)
         if res is None:
             return None
         child, op_name = res
@@ -1676,7 +1750,8 @@ def _mutate_evodevo(rng: random.Random, graph: Graph, *, evolve_dev: bool, evolv
             return child, "mutate_rule"
     res = mutate(rng, graph, max_nodes=max_birth_nodes, evolve_inheritance=False,
                  evolve_rule=(evolve_rule and not forbid_grad),
-                 allow_compound=False, evolve_policy=True, body_library=body_library)
+                 allow_compound=False, evolve_policy=True, body_library=body_library,
+                 state_io=state_io)
     if res is None:
         return None
     child, op_name = res
@@ -1732,25 +1807,35 @@ def confirm_evodevo(genome_enc: dict, data_seed: int, *, task: str, steps: int =
     """
     genome = decode(genome_enc)
     data = _get_data(task, data_seed, examples)
+    env = data.get("env")
+    eval_final_only = bool(data.get("eval_final_only", False))
     stages = _make_stages(data, steps)
     extra_splits = [k for k in data if k.startswith("control_")]
 
     def measure(g: Graph, force_mode: str) -> dict:
         has_s3 = "valid_s3" in data
         s1s, s2s, s3s, combs, v1s, v2s, growths, a_nodes, a_params = [], [], [], [], [], [], [], [], []
+        wall_ts, mean_ps, peak_ps, ops_list = [], [], [], []
+        rep_onlys, zs_accs, zs_reps = [], [], []
         extras = {k: [] for k in extra_splits}
         ops_hist: Counter = Counter()
         numerical_failures = 0
         for k in range(trainings):
+            cstats: dict = {}
             adult, p, glog, tr_loss = develop_and_train(g, stages, seed=900_000 + k,
                                                         dev_interval=dev_interval, force_dev_mode=force_mode,
                                                         discrete_reward=discrete_reward, full_batch=discrete_reward,
-                                                        proto_route=proto_route, surprise_dev=surprise_dev)
+                                                        proto_route=proto_route, surprise_dev=surprise_dev,
+                                                        env=env, compute_stats=cstats)
             growths.append(len(glog))
             for e in glog:
                 ops_hist[e["op"]] += 1
             a_nodes.append(adult.complexity()["nodes"])
             a_params.append(adult.complexity()["parameters"])
+            wall_ts.append(cstats.get("wall_s", 0.0))
+            mean_ps.append(cstats.get("mean_params", 0.0))
+            peak_ps.append(cstats.get("peak_params", 0))
+            ops_list.append(cstats.get("approx_ops", 0))
             if not math.isfinite(tr_loss):
                 numerical_failures += 1
                 v1s.append(0.0); v2s.append(0.0)
@@ -1758,22 +1843,30 @@ def confirm_evodevo(genome_enc: dict, data_seed: int, *, task: str, steps: int =
                 if has_s3:
                     s3s.append(0.0)
                 combs.append(0.0)
+                if env is not None:
+                    rep_onlys.append(0.0); zs_accs.append(0.0); zs_reps.append(0.0)
                 for sp in extra_splits:
                     extras[sp].append(0.0)
                 continue
-            v1s.append(accuracy(adult, p, *data["valid_s1"]))
-            v2s.append(accuracy(adult, p, *data["valid_s2"]))
-            h1 = accuracy(adult, p, *data["held_out_s1"])
-            h2 = accuracy(adult, p, *data["held_out_s2"])
+            v1s.append(accuracy(adult, p, *data["valid_s1"], env=env))
+            v2s.append(accuracy(adult, p, *data["valid_s2"], env=env))
+            h1 = accuracy(adult, p, *data["held_out_s1"], env=env)
+            h2 = accuracy(adult, p, *data["held_out_s2"], env=env)
             s1s.append(h1); s2s.append(h2)
-            if has_s3:
-                h3 = accuracy(adult, p, *data["held_out_s3"])
+            if eval_final_only:
+                combs.append(h2)
+            elif has_s3:
+                h3 = accuracy(adult, p, *data["held_out_s3"], env=env)
                 s3s.append(h3)
                 combs.append((h1 + h2 + h3) / 3.0)
             else:
                 combs.append(0.5 * (h1 + h2))
+            if env is not None:
+                rep_onlys.append(accuracy(adult, p, *data["held_out_s2"], env=env, repair_only=True))
+                zs_accs.append(accuracy(adult, p, *data["held_out_s2"], env=env, zero_state=True))
+                zs_reps.append(accuracy(adult, p, *data["held_out_s2"], env=env, zero_state=True, repair_only=True))
             for sp in extra_splits:
-                extras[sp].append(accuracy(adult, p, *data[sp]))
+                extras[sp].append(accuracy(adult, p, *data[sp], env=env))
         out_m = {
             "valid_s1_mean": sum(v1s) / trainings, "valid_s2_mean": sum(v2s) / trainings,
             "held_out_s1_mean": sum(s1s) / trainings, "held_out_s2_mean": sum(s2s) / trainings,
@@ -1782,8 +1875,16 @@ def confirm_evodevo(genome_enc: dict, data_seed: int, *, task: str, steps: int =
             "numerical_failures": numerical_failures,
             "mean_growths": sum(growths) / trainings, "growth_ops": dict(ops_hist),
             "adult_nodes_mean": sum(a_nodes) / trainings, "adult_params_mean": sum(a_params) / trainings,
+            "wall_s_mean": round(sum(wall_ts) / trainings, 4),
+            "mean_params_mean": round(sum(mean_ps) / trainings, 1),
+            "peak_params_mean": round(sum(peak_ps) / trainings, 1),
+            "approx_ops_mean": int(sum(ops_list) / trainings),
             **{f"{sp}_mean": sum(vals) / trainings for sp, vals in extras.items()},
         }
+        if env is not None:
+            out_m["held_out_repair_only_mean"] = sum(rep_onlys) / trainings
+            out_m["control_zero_state_mean"] = sum(zs_accs) / trainings
+            out_m["control_zero_state_repair_mean"] = sum(zs_reps) / trainings
         if has_s3:
             out_m["held_out_s3_mean"] = sum(s3s) / trainings
         return out_m
@@ -1823,6 +1924,7 @@ def search_evodevo(seed: int, *, task: str = "continual_grounded_rel",
                    use_ribosome: bool = False,
                    proto_route: bool = False,
                    surprise_dev: bool = False,
+                   force_dev_mode: str | None = None,
                    control_mode: str = "random_walk",
                    checkpoint_path: Path | None = None,
                    checkpoint_every: int = 10,
@@ -1837,14 +1939,22 @@ def search_evodevo(seed: int, *, task: str = "continual_grounded_rel",
     """
     if control_mode not in ("random_walk", "selection_only"):
         raise ValueError(f"invalid control_mode {control_mode!r}; expected 'random_walk' or 'selection_only'")
+    eff_dev_mode = force_dev_mode if force_dev_mode is not None else ("rule" if evolve_dev else "none")
+    if eff_dev_mode not in ("rule", "none", "random"):
+        raise ValueError(f"invalid force_dev_mode {eff_dev_mode!r}")
     matched_ctrl = (not selection and control_mode == "selection_only")
     rng = random.Random(seed)
     data = _get_data(task, seed, examples)
-    init_g = start(data["input_shapes"], data["n_out"])
+    env = data.get("env")
+    state_io = env.get("state_io") if env is not None else None
+    if env is not None:
+        init_g = start(env["input_shapes"], output_shapes=env["output_shapes"])
+    else:
+        init_g = start(data["input_shapes"], data["n_out"])
     init_g.rule = _init_evodevo_rule(start_rule)
     init_g.dev_rule = start_dev_rule() if evolve_dev else None
     init_g.dev_motifs = start_dev_motifs(proto_route=proto_route) if (evolve_dev and use_ribosome) else {}
-    pkeys = policy_names(allow_compound=False, evolve_rule=True)
+    pkeys = policy_names(allow_compound=False, evolve_rule=True, has_state=(state_io is not None))
     init_g.op_weights = default_op_weights(pkeys)
 
     step_budget = candidates * steps
@@ -1913,12 +2023,24 @@ def search_evodevo(seed: int, *, task: str = "continual_grounded_rel",
             return False
         return _advance_alps_common(archive, evodevo_key, place, generation, age_gap)
 
+    ckpt_config = {
+        "kind": "evodevo", "seed": seed, "task": task, "evolve_dev": evolve_dev,
+        "force_dev_mode": eff_dev_mode,
+        "selection": selection, "control_mode": control_mode,
+        "candidates": candidates, "steps": steps, "screen_steps": screen_steps,
+        "examples": examples, "batch": batch, "verify_trainings": verify_trainings,
+        "finalists": finalists, "max_birth_nodes": max_birth_nodes,
+        "start_rule": start_rule, "forbid_grad": forbid_grad,
+        "discrete_reward": discrete_reward, "use_ribosome": use_ribosome,
+        "proto_route": proto_route, "surprise_dev": surprise_dev,
+    }
+
     def _save_ckpt() -> None:
         if checkpoint_path is None:
             return
         save_checkpoint(checkpoint_path, {
-            "version": 1, "kind": "evodevo", "seed": seed, "task": task,
-            "evolve_dev": evolve_dev, "selection": selection, "control_mode": control_mode,
+            "version": 2, "kind": "evodevo",
+            "config": ckpt_config, "config_fingerprint": config_fingerprint(ckpt_config),
             "generation": generation, "steps_used": steps_used,
             "start_loss": start_loss if math.isfinite(start_loss) else None,
             "graphs": [encode(g) for g in graphs],
@@ -1961,7 +2083,7 @@ def search_evodevo(seed: int, *, task: str = "continual_grounded_rel",
                 jobs.append(EvoDevoJob(
                     genome=encode(g), data_seed=seed, train_seed=t_seed, steps=eff_screen,
                     examples=examples, task=task, dev_interval=dev_int_screen,
-                    force_mode="rule" if evolve_dev else "none",
+                    force_mode=eff_dev_mode,
                     discrete_reward=discrete_reward, proto_route=proto_route, surprise_dev=surprise_dev,
                 ))
             for idx in reeval_ids:
@@ -1969,7 +2091,7 @@ def search_evodevo(seed: int, *, task: str = "continual_grounded_rel",
                 jobs.append(EvoDevoJob(
                     genome=encode(graphs[idx]), data_seed=seed, train_seed=t_seed, steps=steps,
                     examples=examples, task=task, dev_interval=dev_int_full,
-                    force_mode="rule" if evolve_dev else "none",
+                    force_mode=eff_dev_mode,
                     discrete_reward=discrete_reward, proto_route=proto_route, surprise_dev=surprise_dev,
                 ))
             steps_used += len(new_items) * eff_screen + len(reeval_ids) * steps
@@ -2005,8 +2127,7 @@ def search_evodevo(seed: int, *, task: str = "continual_grounded_rel",
 
         if resume and checkpoint_path is not None and Path(checkpoint_path).exists():
             ckpt = load_checkpoint(checkpoint_path)
-            if ckpt.get("kind") != "evodevo" or ckpt.get("seed") != seed or ckpt.get("task") != task:
-                raise ValueError("checkpoint metadata does not match search_evodevo (seed/task)")
+            validate_checkpoint_config(ckpt, ckpt_config)
             generation = int(ckpt["generation"])
             steps_used = int(ckpt["steps_used"])
             start_loss = math.inf if ckpt["start_loss"] is None else float(ckpt["start_loss"])
@@ -2099,7 +2220,8 @@ def search_evodevo(seed: int, *, task: str = "continual_grounded_rel",
                     res = _mutate_evodevo(rng, p_graph, evolve_dev=evolve_dev, evolve_rule=True,
                                           max_birth_nodes=max_birth_nodes,
                                           forbid_grad=forbid_grad,
-                                          body_library=own_bodies or None)
+                                          body_library=own_bodies or None,
+                                          state_io=state_io)
                 if res is None:
                     fails += 1
                     if fails > 100:
@@ -2142,7 +2264,8 @@ def search_evodevo(seed: int, *, task: str = "continual_grounded_rel",
         lineage.append(cur["operator"])
         cur = records[cur["parent"]]
     return {
-        "seed": seed, "task": task, "evolve_dev": evolve_dev, "selection": selection,
+        "seed": seed, "task": task, "evolve_dev": evolve_dev, "force_dev_mode": eff_dev_mode,
+        "selection": selection,
         "control_mode": ("selection" if selection else control_mode), "resumed": resumed,
         "max_birth_nodes": max_birth_nodes, "start_rule": start_rule,
         "forbid_grad": forbid_grad, "discrete_reward": discrete_reward,
@@ -2160,7 +2283,8 @@ def main():
     parser.add_argument("--task", choices=("continual_grounded_rel", "continual_rel_noreplay",
                                            "continual_verb_shift", "continual_3stage_shift",
                                            "continual_natural_vlm", "continual_vlm_noreplay",
-                                           "continual_vlm_shift"),
+                                           "continual_vlm_shift",
+                                           "curriculum_dialogue_3stage", "final_dialogue_direct"),
                         default="continual_grounded_rel")
     parser.add_argument("--bench", action="store_true", help="run continual witness & Transformer baselines only")
     parser.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2])
@@ -2177,6 +2301,8 @@ def main():
     parser.add_argument("--proto-ribosome", action="store_true", help="Ribosome-in-DNA + shared-Body Hebbian prototype gating + autonomous surprise cadence")
     parser.add_argument("--no-static-ab", action="store_true", help="skip the static evolve_dev=False arm")
     parser.add_argument("--no-control", action="store_true", help="skip the no-selection control arm")
+    parser.add_argument("--factorial-6arm", action="store_true",
+                        help="run Milestone 8 6-arm factorial (Arms A-F: final vs curriculum x static/dev/rand/ctrl)")
     parser.add_argument("--control-mode", choices=("random_walk", "selection_only", "both"),
                         default="random_walk",
                         help="no-selection control arm(s): random_walk, selection_only (matched), or both")
@@ -2212,6 +2338,54 @@ def main():
         parser.error("--output is required when running search")
     if args.output.exists():
         parser.error("output file already exists")
+    if args.factorial_6arm:
+        use_ribo = bool(args.ribosome or args.proto_ribosome)
+        use_proto = bool(args.proto_ribosome)
+        use_surp = bool(args.proto_ribosome)
+        arm_defs = [
+            ("A_final_static", "final_dialogue_direct", False, "none", True, "random_walk"),
+            ("B_final_dev", "final_dialogue_direct", True, "rule", True, "random_walk"),
+            ("C_curr_static", "curriculum_dialogue_3stage", False, "none", True, "random_walk"),
+            ("D_curr_dev", "curriculum_dialogue_3stage", True, "rule", True, "random_walk"),
+            ("E_curr_randgrow", "curriculum_dialogue_3stage", True, "random", True, "random_walk"),
+            ("F_curr_sel_ctrl", "curriculum_dialogue_3stage", True, "rule", False, "selection_only"),
+        ]
+        runs = []
+        for seed in args.seeds:
+            for arm_name, tname, ev_dev, fmode, sel, cmode in arm_defs:
+                ckpt_p = (args.checkpoint.with_name(f"{args.checkpoint.stem}-s{seed}-{arm_name}{args.checkpoint.suffix}")
+                          if args.checkpoint is not None else None)
+                run = search_evodevo(seed, task=tname, evolve_dev=ev_dev, force_dev_mode=fmode,
+                                     selection=sel, control_mode=cmode,
+                                     candidates=args.candidates, steps=args.steps,
+                                     screen_steps=args.screen_steps, examples=args.examples,
+                                     workers=args.workers, max_birth_nodes=args.max_birth_nodes,
+                                     start_rule=args.start_rule, forbid_grad=args.forbid_grad,
+                                     discrete_reward=args.discrete_reward,
+                                     use_ribosome=use_ribo, proto_route=use_proto,
+                                     surprise_dev=use_surp,
+                                     checkpoint_path=ckpt_p, checkpoint_every=args.checkpoint_every,
+                                     resume=args.resume)
+                run["arm"] = arm_name
+                run["confirmation"] = confirm_evodevo(run["winner_genome"], seed, task=tname,
+                                                      steps=args.steps, examples=args.examples, trainings=5,
+                                                      discrete_reward=args.discrete_reward,
+                                                      proto_route=use_proto, surprise_dev=use_surp)
+                runs.append(run)
+                arm_key = "random_growth" if fmode == "random" else "winner"
+                cw = run["confirmation"][arm_key]
+                nd = run["confirmation"]["no_dev"]
+                rg = run["confirmation"]["random_growth"]
+                print(f"seed {seed} {arm_name:16s}: cands={run['candidates']:4d} "
+                      f"ho={cw['held_out_mean']:.3f} (rep={cw.get('held_out_repair_only_mean',0):.3f}, "
+                      f"0st={cw.get('control_zero_state_mean',0):.3f}, s1={cw['held_out_s1_mean']:.3f}) "
+                      f"| no_dev={nd['held_out_mean']:.3f} rand={rg['held_out_mean']:.3f} "
+                      f"| g={cw['mean_growths']:.1f} p_mean={cw['mean_params_mean']:.0f} wall={cw['wall_s_mean']:.2f}s",
+                      flush=True)
+                args.output.parent.mkdir(parents=True, exist_ok=True)
+                args.output.write_text(json.dumps(runs, indent=1))
+        return
+
     arms: list[tuple[bool, bool, str]] = [(True, True, "random_walk")]
     if not args.no_static_ab:
         arms.append((False, True, "random_walk"))

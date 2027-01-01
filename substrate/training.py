@@ -12,7 +12,7 @@ import torch
 
 from substrate.graph import (
     RULE_BASE_INPUTS_EXT, Graph, compile_graph, compile_graph_with_local_stats,
-    inherit_params, init_params, rule_arity,
+    inherit_params, init_params, rule_arity, trace_shapes,
 )
 
 _META_CACHE: dict | None = None
@@ -42,6 +42,56 @@ def run_metadata() -> dict:
             "platform": platform.platform(),
         }
     return {**_META_CACHE, "torch_threads": torch.get_num_threads()}
+
+
+def estimate_graph_ops(graph: Graph) -> int:
+    """Approximate per-example forward scalar ops (MACs/FLOPs) for compute-efficiency tracking."""
+    shapes = trace_shapes(graph)
+
+    def _body_ops(nodes, in_shapes_b, bodies_map, depth=0) -> int:
+        if depth > 4:
+            return 0
+        # Estimate inner body ops conservatively from node types & leading dimensions
+        total = 0
+        for n in nodes:
+            if n.op == "linear":
+                w = int(n.attrs.get("width", 1))
+                total += max(w, 1) * max(w, 1)
+            elif n.op == "matmul":
+                total += 64
+            elif n.op not in ("input", "const", "param", "reshape", "permute", "stopgrad"):
+                total += 16
+        return total
+
+    total = 0
+    for i, node in enumerate(graph.nodes):
+        out_elems = math.prod(shapes[i]) if shapes[i] else 1
+        op = node.op
+        if op in ("input", "const", "param", "reshape", "permute", "stopgrad"):
+            continue
+        if op == "linear":
+            in_sh = shapes[node.inputs[0]]
+            in_feat = in_sh[-1] if in_sh else 1
+            total += out_elems * in_feat
+        elif op == "matmul":
+            sa = shapes[node.inputs[0]]
+            k_dim = sa[-1] if sa else 1
+            total += out_elems * k_dim
+        elif op == "call":
+            body = graph.bodies.get(node.attrs.get("body", ""))
+            total += out_elems + (_body_ops(body.nodes, [], graph.bodies, 1) if body is not None else 0)
+        elif op == "scan":
+            seq_sh = shapes[node.inputs[0]]
+            seq_len = seq_sh[0] if seq_sh else 1
+            body = graph.bodies.get(node.attrs.get("body", ""))
+            total += seq_len * (out_elems + (_body_ops(body.nodes, [], graph.bodies, 1) if body is not None else 0))
+        elif op == "loop":
+            steps_l = int(node.attrs.get("steps", 1))
+            body = graph.bodies.get(node.attrs.get("body", ""))
+            total += steps_l * (out_elems + (_body_ops(body.nodes, [], graph.bodies, 1) if body is not None else 0))
+        else:
+            total += out_elems
+    return max(int(total), 1)
 
 
 def _as_inputs(x: torch.Tensor | list[torch.Tensor] | tuple[torch.Tensor, ...]) -> list[torch.Tensor]:

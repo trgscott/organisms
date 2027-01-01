@@ -12,7 +12,8 @@ from substrate.natural_world import (
 from substrate.world import (
     HELD_OUT_COMBOS, N_COLORS, N_OBJECTS, OBJECT_FEAT_DIM, REL_UTT_LEN, REL_VOCAB_SIZE,
     TOK_LEFT, TOK_PAD, TOK_PICK, TOK_RIGHT, TRAIN_COMBOS_DISJOINT, VALID_COMBOS,
-    _encode_object, _make_grounded_rel_split, _sample_latin_scene,
+    _encode_object, _make_grounded_dialogue_env, _make_grounded_dialogue_split,
+    _make_grounded_rel_split, _sample_dialogue_scene, _sample_latin_scene,
 )
 
 
@@ -257,6 +258,105 @@ def continual_3stage_shift_task(seed: int, *, train_examples: int = 1024, eval_e
     }
 
 
+def _make_dialogue_curriculum_split(seed: int, n_examples: int, *, split: str,
+                                    ambig_fraction: float = 1.0,
+                                    zero_utt1: bool = False,
+                                    zero_feedback: bool = False) -> tuple[list[torch.Tensor], torch.Tensor]:
+    """Generate 2-turn physical-lift dialogue episodes with controllable ambiguity:
+      - `ambig_fraction = 0.0` (Stage 1 precursor): Turn 1 names BOTH `[PICK, C, S, PAD]`
+        identifying the unique target directly (teaches perceptual-linguistic binding first!).
+      - `ambig_fraction = 0.5` (Stage 2 bridge): 50% unambiguous + 50% ambiguous twins.
+      - `ambig_fraction = 1.0` (Stage 3 final task): 100% ambiguous-twin 2-turn repair
+        (exact `grounded_dialogue` requiring Turn-1 persistent belief memory + Turn-2 feedback!).
+    """
+    gen = torch.Generator().manual_seed(seed)
+    utt1 = torch.zeros(n_examples, REL_UTT_LEN, REL_VOCAB_SIZE)
+    scene1 = torch.zeros(n_examples, N_OBJECTS, OBJECT_FEAT_DIM)
+    resp_table = torch.zeros(n_examples, N_OBJECTS, REL_UTT_LEN, REL_VOCAB_SIZE)
+    targets = torch.zeros(n_examples, dtype=torch.long)
+
+    for i in range(n_examples):
+        objs, xs, ys, t_slot, ambig_toks = _sample_dialogue_scene(gen, split=split)
+        use_ambig = (ambig_fraction >= 1.0) or (ambig_fraction > 0.0 and float(torch.rand(1, generator=gen).item()) < ambig_fraction)
+        if use_ambig:
+            toks = ambig_toks
+        else:
+            tc, ts = objs[t_slot]
+            toks = [TOK_PICK, tc, N_COLORS + ts, TOK_PAD]
+        if not zero_utt1:
+            for pos, tok in enumerate(toks):
+                utt1[i, pos, tok] = 1.0
+        for slot, ((c, s), x_p, y_p) in enumerate(zip(objs, xs, ys)):
+            scene1[i, slot] = torch.tensor(_encode_object(c, s, x_p, y_p))
+        if not zero_feedback:
+            x_t = xs[t_slot]
+            for j in range(N_OBJECTS):
+                if j == t_slot:
+                    fb = [TOK_PICK, TOK_PAD, TOK_PAD, TOK_PAD]
+                elif x_t < xs[j]:
+                    fb = [TOK_LEFT, TOK_PAD, TOK_PAD, TOK_PAD]
+                else:
+                    fb = [TOK_RIGHT, TOK_PAD, TOK_PAD, TOK_PAD]
+                for pos, tok in enumerate(fb):
+                    resp_table[i, j, pos, tok] = 1.0
+        targets[i] = t_slot
+    return [utt1, scene1, resp_table], targets
+
+
+def curriculum_dialogue_3stage_task(seed: int, *, train_examples: int = 1024, eval_examples: int = 600) -> dict:
+    """Milestone 8 Progressive 3-Stage Developmental Curriculum toward 2-turn Interactive Repair:
+      - Stage 1 (`train_s1`, 30% steps): Unambiguous 2-attribute grounding (`ambig=0.0`)
+      - Stage 2 (`train_s2`, 30% steps): Mixed bridge (`ambig=0.5`)
+      - Stage 3 (`train_s3`, 40% steps): Final 100% ambiguous-twin 2-turn physical repair (`ambig=1.0`)
+    Evaluated on Final-task held-out (`held_out_s2`, `ambig=1.0`) + Stage-1 retention (`held_out_s1`, `ambig=0.0`)!
+    """
+    env = _make_grounded_dialogue_env()
+    return {
+        "train_s1": _make_dialogue_curriculum_split(seed * 1000 + 1, train_examples, split="train", ambig_fraction=0.0),
+        "train_s2": _make_dialogue_curriculum_split(seed * 1000 + 2, train_examples, split="train", ambig_fraction=0.5),
+        "train_s3": _make_dialogue_curriculum_split(seed * 1000 + 11, train_examples, split="train", ambig_fraction=1.0),
+        "valid_s1": _make_dialogue_curriculum_split(seed * 1000 + 3, eval_examples, split="valid", ambig_fraction=0.0),
+        "valid_s2": _make_dialogue_curriculum_split(seed * 1000 + 4, eval_examples, split="valid", ambig_fraction=1.0),
+        "held_out_s1": _make_dialogue_curriculum_split(seed * 1000 + 5, eval_examples, split="held_out", ambig_fraction=0.0),
+        "held_out_s2": _make_dialogue_curriculum_split(seed * 1000 + 6, eval_examples, split="held_out", ambig_fraction=1.0),
+        "control_no_feedback": _make_dialogue_curriculum_split(seed * 1000 + 7, eval_examples, split="held_out",
+                                                               ambig_fraction=1.0, zero_feedback=True),
+        "control_world_only": _make_dialogue_curriculum_split(seed * 1000 + 8, eval_examples, split="held_out",
+                                                              ambig_fraction=1.0, zero_utt1=True, zero_feedback=True),
+        "input_shapes": env["input_shapes"],
+        "output_shapes": env["output_shapes"],
+        "n_out": N_OBJECTS,
+        "env": env,
+        "eval_final_only": True,
+        "stage_weights": (0.30, 0.30, 0.40),
+    }
+
+
+def final_dialogue_direct_task(seed: int, *, train_examples: int = 1024, eval_examples: int = 600) -> dict:
+    """Matched Final-Task-From-Birth control for Milestone 8 (Arms A & B):
+    trains 100% of steps on the exact final 100% ambiguous-twin 2-turn physical repair task,
+    using the EXACT same validation/held-out/retention splits as `curriculum_dialogue_3stage_task`!
+    """
+    env = _make_grounded_dialogue_env()
+    return {
+        "train_s1": _make_dialogue_curriculum_split(seed * 1000 + 11, train_examples, split="train", ambig_fraction=1.0),
+        "valid_s1": _make_dialogue_curriculum_split(seed * 1000 + 3, eval_examples, split="valid", ambig_fraction=0.0),
+        "valid_s2": _make_dialogue_curriculum_split(seed * 1000 + 4, eval_examples, split="valid", ambig_fraction=1.0),
+        "held_out_s1": _make_dialogue_curriculum_split(seed * 1000 + 5, eval_examples, split="held_out", ambig_fraction=0.0),
+        "held_out_s2": _make_dialogue_curriculum_split(seed * 1000 + 6, eval_examples, split="held_out", ambig_fraction=1.0),
+        "control_no_feedback": _make_dialogue_curriculum_split(seed * 1000 + 7, eval_examples, split="held_out",
+                                                               ambig_fraction=1.0, zero_feedback=True),
+        "control_world_only": _make_dialogue_curriculum_split(seed * 1000 + 8, eval_examples, split="held_out",
+                                                              ambig_fraction=1.0, zero_utt1=True, zero_feedback=True),
+        "input_shapes": env["input_shapes"],
+        "output_shapes": env["output_shapes"],
+        "n_out": N_OBJECTS,
+        "env": env,
+        "eval_final_only": True,
+        "stage_weights": (1.0,),
+    }
+
+
 def _get_data(task: str, seed: int, examples: int) -> dict:
     key = (task, seed, examples)
     if key not in _EVO_DATA:
@@ -274,12 +374,23 @@ def _get_data(task: str, seed: int, examples: int) -> dict:
             _EVO_DATA[key] = continual_natural_vlm_task(seed, train_examples=examples, s2_rel_fraction=1.0)
         elif task == "continual_vlm_shift":
             _EVO_DATA[key] = continual_vlm_shift_task(seed, train_examples=examples)
+        elif task == "curriculum_dialogue_3stage":
+            _EVO_DATA[key] = curriculum_dialogue_3stage_task(seed, train_examples=examples)
+        elif task == "final_dialogue_direct":
+            _EVO_DATA[key] = final_dialogue_direct_task(seed, train_examples=examples)
         else:
             raise ValueError(f"unknown evodevo task {task!r}")
     return _EVO_DATA[key]
 
 
 def _make_stages(data: dict, total_steps: int) -> list[tuple[list[torch.Tensor], torch.Tensor, int]]:
+    weights = data.get("stage_weights")
+    if weights is not None:
+        keys = [f"train_s{i + 1}" for i in range(len(weights))]
+        counts = [max(1, int(round(total_steps * w))) for w in weights[:-1]]
+        last_s = max(1, total_steps - sum(counts))
+        counts.append(last_s)
+        return [(*data[k], c) for k, c in zip(keys, counts)]
     if "train_s3" in data:
         s1 = max(1, total_steps // 3)
         s2 = max(1, total_steps // 3)
