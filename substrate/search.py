@@ -16,6 +16,11 @@ import random
 
 import torch
 
+from substrate.evo_common import (
+    EvalJob, advance_alps, decode_archive, encode_archive, encode_rng_state,
+    load_checkpoint, merge_finalists_by_sig, restore_rng_state, save_checkpoint,
+    select_distinct_by_sig, upsert_hall,
+)
 from substrate.graph import (
     RULE_BASE_INPUTS_EXT, Body, Builder, Graph, Node, check, decode, encode, resolve, trace_shapes,
 )
@@ -205,21 +210,27 @@ def _refresh_novelty(existing: list[int], candidate_ids: list[int], ref_ids: set
 
 
 def evaluate(job) -> dict:
-    parent_params = None
-    early_stop = False
-    return_params = False
-    ecological_fitness = False
-    if len(job) == 6:
-        genome, data_seed, train_seed, steps, examples, trainings = job
-        task = "pattern"
-    elif len(job) == 7:
-        genome, data_seed, train_seed, steps, examples, trainings, task = job
-    elif len(job) == 10:
-        (genome, data_seed, train_seed, steps, examples, trainings, task,
-         parent_params, early_stop, return_params) = job
+    if isinstance(job, EvalJob):
+        genome, data_seed, train_seed, steps = job.genome, job.data_seed, job.train_seed, job.steps
+        examples, trainings, task = job.examples, job.trainings, job.task
+        parent_params, early_stop = job.parent_params, job.early_stop
+        return_params, ecological_fitness = job.return_params, job.ecological_fitness
     else:
-        (genome, data_seed, train_seed, steps, examples, trainings, task,
-         parent_params, early_stop, return_params, ecological_fitness) = job
+        parent_params = None
+        early_stop = False
+        return_params = False
+        ecological_fitness = False
+        if len(job) == 6:
+            genome, data_seed, train_seed, steps, examples, trainings = job
+            task = "pattern"
+        elif len(job) == 7:
+            genome, data_seed, train_seed, steps, examples, trainings, task = job
+        elif len(job) == 10:
+            (genome, data_seed, train_seed, steps, examples, trainings, task,
+             parent_params, early_stop, return_params) = job
+        else:
+            (genome, data_seed, train_seed, steps, examples, trainings, task,
+             parent_params, early_stop, return_params, ecological_fitness) = job
     torch.set_num_threads(1)
     graph, data = decode(genome), _data(data_seed, examples, task)
     env = data.get("env")
@@ -453,57 +464,15 @@ def _topo_sig(graph: Graph) -> tuple:
 def _select_distinct_topologies(ids: set[int] | list[int], graphs: list[Graph],
                                 score_fn, limit: int) -> list[int]:
     """Pick up to `limit` best-scoring candidates with at most one per architecture topology."""
-    ordered = sorted(ids, key=score_fn)
-    picked, seen_sigs, overflow = [], set(), []
-    for idx in ordered:
-        sig = _topo_sig(graphs[idx])
-        if sig not in seen_sigs:
-            seen_sigs.add(sig)
-            picked.append(idx)
-            if len(picked) >= limit:
-                return picked
-        else:
-            overflow.append(idx)
-    if len(picked) < limit:
-        picked.extend(overflow[:limit - len(picked)])
-    return picked
+    return select_distinct_by_sig(ids, lambda i: _topo_sig(graphs[i]), score_fn, limit, allow_overflow=True)
 
 
 def _merge_finalists(verified_ids: set[int] | list[int], candidate_pool: set[int] | list[int],
                      graphs: list[Graph], verified_score_fn, screen_score_fn, limit: int) -> list[int]:
     """Combine proven from-scratch elites (`verified_ids`) with top unverified challengers
     (`candidate_pool`) so unverified inherited screens can never evict verified architectures."""
-    if limit <= 0:
-        return []
-    v_quota = limit // 2
-    proven = _select_distinct_topologies(verified_ids, graphs, verified_score_fn, v_quota)
-    seen_sigs = {_topo_sig(graphs[i]) for i in proven}
-    picked = list(proven)
-    for idx in sorted(candidate_pool, key=screen_score_fn):
-        if len(picked) >= limit:
-            break
-        if idx in picked:
-            continue
-        sig = _topo_sig(graphs[idx])
-        if sig not in seen_sigs:
-            seen_sigs.add(sig)
-            picked.append(idx)
-    if len(picked) < limit:
-        for idx in sorted(verified_ids, key=verified_score_fn):
-            if len(picked) >= limit:
-                break
-            if idx not in picked:
-                sig = _topo_sig(graphs[idx])
-                if sig not in seen_sigs:
-                    seen_sigs.add(sig)
-                    picked.append(idx)
-    if len(picked) < limit:
-        for idx in sorted(set(verified_ids) | set(candidate_pool), key=screen_score_fn):
-            if len(picked) >= limit:
-                break
-            if idx not in picked:
-                picked.append(idx)
-    return picked
+    return merge_finalists_by_sig(verified_ids, candidate_pool, lambda i: _topo_sig(graphs[i]),
+                                  verified_score_fn, screen_score_fn, limit)
 
 
 def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: int = 20,
@@ -514,6 +483,9 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
            early_stop: bool = True, verify_trainings: int = 5, finalists: int = 12,
            parsimony: float = 0.0, seed_library: list[Body] | None = None,
            ecological_fitness: bool = False,
+           control_mode: str = "random_walk",
+           checkpoint_path: Path | None = None, checkpoint_every: int = 10,
+           resume: bool = False, max_generations: int | None = None,
            task: str = "pattern") -> dict:
     """Pure-atomic one-base-system archive search with True ALPS generational layers,
     compact-graph protection, behavioral novelty, strictly proper Brier selection,
@@ -521,10 +493,15 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
     mutation policies, co-evolving `Graph` learning rules, and from-scratch noisy-elite
     verification — all counted inside the declared total gradient-step budget.
 
-    Compound coupling macros (`neighbourhood`, `bilinear`) are disabled by default
-    (`allow_compound=False`). Every candidate is evaluated on `train` and scored on
-    `valid`; `held_out` is only logged for analysis and never selects.
+    When `selection=False`:
+      - `control_mode="random_walk"` (default): blind random-mutation baseline.
+      - `control_mode="selection_only"`: matched control keeping ALPS archive structure,
+        Layer-0 restarts, crossover, module sharing, and verification cadence identical
+        while replacing all fitness-based decisions with uniform random choices.
     """
+    if control_mode not in ("random_walk", "selection_only"):
+        raise ValueError(f"invalid control_mode {control_mode!r}; expected 'random_walk' or 'selection_only'")
+    matched_ctrl = (not selection and control_mode == "selection_only")
     rng = random.Random(seed)
     pool = get_context("spawn").Pool(workers) if workers > 1 else None
     graphs, records, archive, operators = [], [], {}, Counter()
@@ -596,23 +573,7 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
         return set(archive.values())
 
     def _upsert_hall(target_hall: list[int], idx: int, score_fn) -> None:
-        sig = topo_sig_of(idx)
-        replaced = False
-        for pos, existing in enumerate(target_hall):
-            if existing == idx:
-                replaced = True
-                break
-            if topo_sig_of(existing) == sig:
-                if score_fn(idx) < score_fn(existing):
-                    target_hall[pos] = idx
-                replaced = True
-                break
-        if not replaced:
-            target_hall.append(idx)
-        target_hall.sort(key=score_fn)
-        cap = max(finalists * 2, 24)
-        if len(target_hall) > cap:
-            del target_hall[cap:]
+        upsert_hall(target_hall, idx, topo_sig_of, score_fn, max(finalists * 2, 24))
 
     def update_hall(idx: int) -> None:
         _upsert_hall(hall_of_fame, idx, screen_score if multi_fidelity else archive_score)
@@ -665,6 +626,11 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
         inc = archive[key]
         if inc == idx:
             return False
+        if matched_ctrl:
+            if rng.random() < 0.5:
+                archive[key] = idx
+                return True
+            return False
         cmp_field = "screen_loss" if multi_fidelity else "valid_loss"
         if rec[cmp_field] < records[inc][cmp_field]:
             # Protect a multi-eval verified incumbent from single-seed noise in single-fidelity mode.
@@ -678,24 +644,34 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
 
     def advance_alps_layers() -> bool:
         """Age all ALPS incumbents upward; flush Layer 0 every `age_gap` generations."""
-        if not selection:
+        if not (selection or matched_ctrl):
             return False
-        moved: list[int] = []
-        for key in list(archive):
-            if key[0] != "alps":
-                continue
-            idx = archive[key]
-            new_key = _archive_key(records[idx], graphs[idx], generation, age_gap=age_gap)
-            if new_key != key:
-                del archive[key]
-                moved.append(idx)
-        for idx in moved:
-            place_in_archive(idx)
-        restarted = (generation > 0 and generation % age_gap == 0)
-        if restarted:
-            for key in [k for k in archive if k[0] == "alps" and k[1] == 0]:
-                del archive[key]
-        return restarted
+        return advance_alps(
+            archive,
+            lambda idx: _archive_key(records[idx], graphs[idx], generation, age_gap=age_gap),
+            place_in_archive, generation, age_gap,
+        )
+
+    def _save_ckpt() -> None:
+        if checkpoint_path is None:
+            return
+        save_checkpoint(checkpoint_path, {
+            "version": 1, "kind": "search", "seed": seed, "task": task,
+            "selection": selection, "control_mode": control_mode,
+            "generation": generation, "trainings_used": trainings_used,
+            "steps_used": steps_used, "eff_screen": eff_screen,
+            "multi_fidelity": multi_fidelity,
+            "screen_verified": screen_verified, "screen_confirmed": screen_confirmed,
+            "start_loss": start_loss if math.isfinite(start_loss) else None,
+            "graphs": [encode(g) for g in graphs],
+            "records": records,
+            "archive": encode_archive(archive),
+            "case_losses": {str(k): v for k, v in case_losses.items()},
+            "novelty_ids": novelty_ids, "hall_of_fame": hall_of_fame,
+            "verified_hall": verified_hall, "challengers": challengers,
+            "operators": dict(operators),
+            "rng_state": encode_rng_state(rng),
+        })
 
     def eval_batch(new_items, reeval_ids):
         nonlocal trainings_used, steps_used, novelty_ids, eff_screen, multi_fidelity
@@ -712,16 +688,24 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
                              and graph.inherit_scale > 0.0 and not rule_changed)
                          else None)
             want_params = evolve_inheritance and selection
-            jobs.append((encode(graph), seed, t_seed, eff_screen, examples, trainings, task,
-                         p_weights, early_stop and not multi_fidelity, want_params, ecological_fitness))
+            jobs.append(EvalJob(
+                genome=encode(graph), data_seed=seed, train_seed=t_seed, steps=eff_screen,
+                examples=examples, trainings=trainings, task=task, parent_params=p_weights,
+                early_stop=early_stop and not multi_fidelity, return_params=want_params,
+                ecological_fitness=ecological_fitness,
+            ))
         offset = len(new_items) * trainings
         want_verify_params = evolve_inheritance and selection
         for k, idx in enumerate(reeval_ids):
             t_seed = seed * 1_000_003 + 700_000 + idx * 97 + records[idx]["full_evals"] * 7919
             # Verification always trains from scratch for full `steps` without early stopping,
             # and returns fresh-trained weights to overwrite any stale inherited weight cache.
-            jobs.append((encode(graphs[idx]), seed, t_seed, steps, examples, 1, task,
-                         None, False, want_verify_params, ecological_fitness))
+            jobs.append(EvalJob(
+                genome=encode(graphs[idx]), data_seed=seed, train_seed=t_seed, steps=steps,
+                examples=examples, trainings=1, task=task, parent_params=None,
+                early_stop=False, return_params=want_verify_params,
+                ecological_fitness=ecological_fitness,
+            ))
         trainings_used += offset + len(reeval_ids)
         steps_used += offset * eff_screen + len(reeval_ids) * steps
 
@@ -791,15 +775,47 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
         prune_param_cache()
 
     finalist_ids: list[int] = []
+    resumed = False
     try:
-        eval_batch([(init_graph, None, None, "start", 0)], [])
-        start_loss = records[0]["screen_loss"]
+        if resume and checkpoint_path is not None and Path(checkpoint_path).exists():
+            ckpt = load_checkpoint(checkpoint_path)
+            if ckpt.get("kind") != "search" or ckpt.get("seed") != seed or ckpt.get("task") != task:
+                raise ValueError("checkpoint metadata does not match search (seed/task)")
+            generation = int(ckpt["generation"])
+            trainings_used = int(ckpt["trainings_used"])
+            steps_used = int(ckpt["steps_used"])
+            eff_screen = int(ckpt["eff_screen"])
+            multi_fidelity = bool(ckpt["multi_fidelity"])
+            screen_verified = int(ckpt["screen_verified"])
+            screen_confirmed = int(ckpt["screen_confirmed"])
+            start_loss = math.inf if ckpt["start_loss"] is None else float(ckpt["start_loss"])
+            graphs[:] = [decode(g) for g in ckpt["graphs"]]
+            records[:] = ckpt["records"]
+            archive.clear()
+            archive.update(decode_archive(ckpt["archive"]))
+            case_losses.clear()
+            case_losses.update({int(k): v for k, v in ckpt["case_losses"].items()})
+            novelty_ids[:] = list(ckpt["novelty_ids"])
+            hall_of_fame[:] = list(ckpt["hall_of_fame"])
+            verified_hall[:] = list(ckpt["verified_hall"])
+            challengers[:] = list(ckpt["challengers"])
+            operators.clear()
+            operators.update(ckpt["operators"])
+            restore_rng_state(rng, ckpt["rng_state"])
+            resumed = True
+        else:
+            eval_batch([(init_graph, None, None, "start", 0)], [])
+            start_loss = records[0]["screen_loss"]
         verify_threshold = start_loss
         reserve_steps = (finalists * (verify_trainings if multi_fidelity else (verify_trainings - 1)) * steps
                          if use_verification else 0)
         parent_score = screen_score if multi_fidelity else archive_score
+        gens_this_call = 0
         while steps_used + reserve_steps + eff_screen * trainings <= step_budget:
+            if max_generations is not None and gens_this_call >= max_generations:
+                break
             generation += 1
+            gens_this_call += 1
             restarted = advance_alps_layers()
             remaining_steps = step_budget - reserve_steps - steps_used
             reeval_ids: list[int] = []
@@ -828,6 +844,16 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
                             and records[idx]["screen_loss"] < verify_threshold
                             and idx not in reeval_ids):
                         reeval_ids.append(idx)
+            elif use_verification and matched_ctrl and len(pop_ids) >= 4:
+                # Matched selection-only control: identical mid-search verification cadence, random picks!
+                max_mid = 1 if multi_fidelity else 3
+                elig = [idx for idx in sorted(pop_ids)
+                        if records[idx]["full_evals"] < (2 if multi_fidelity else verify_trainings)]
+                rng.shuffle(elig)
+                for idx in elig:
+                    if len(reeval_ids) >= max_mid or (len(reeval_ids) + 1) * steps > remaining_steps:
+                        break
+                    reeval_ids.append(idx)
 
             avail_for_new = remaining_steps - len(reeval_ids) * steps
             new_slots = min(batch - len(reeval_ids), avail_for_new // (eff_screen * trainings))
@@ -835,15 +861,25 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
             active_ids = pop_ids | set(hall_of_fame)
             best_loss = min(records[idx]["screen_loss"] for idx in active_ids) if active_ids else start_loss
             has_signal = selection and best_loss < verify_threshold
+            use_machinery = selection or matched_ctrl
             # Intra-run population library + optional cross-task non-curated evolved `call` library.
             own_bodies = ([b for idx in (pop_ids | set(novelty_ids))
                            for b in graphs[idx].bodies.values()
                            if b.nodes[b.output].op != "input"]
-                          if selection else [])
+                          if use_machinery else [])
             body_library = (own_bodies + seeded_bodies) if (own_bodies or seeded_bodies) else None
 
             layer0_count = sum(1 for k in archive if k[0] == "alps" and k[1] == 0)
-            fresh_quota = min(4, max(0, new_slots)) if (selection and (restarted or layer0_count < 3)) else 0
+            fresh_quota = min(4, max(0, new_slots)) if (use_machinery and (restarted or layer0_count < 3)) else 0
+
+            def _pick_matched_ctrl_parent() -> int:
+                ids_m = sorted(pop_ids)
+                if not ids_m:
+                    return 0
+                young_m = [idx for key, idx in archive.items() if key[0] == "alps" and key[1] == 0]
+                if young_m and rng.randrange(4) == 0:
+                    return rng.choice(young_m)
+                return rng.choice(ids_m)
 
             while len(children) < max(0, new_slots):
                 second_parent, result = None, None
@@ -852,12 +888,16 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
                     child_origin = generation
                     p_graph = graphs[0]
                 else:
-                    parent = (_pick_parent(rng, archive, records, focused=selection, top_k=top_k,
-                                           score_fn=parent_score, case_losses=case_losses,
-                                           novelty_ids=novelty_ids,
-                                           hall_ids=list(set(hall_of_fame) | set(verified_hall)),
-                                           has_signal=has_signal)
-                              if selection else rng.randrange(len(records)))
+                    if selection:
+                        parent = _pick_parent(rng, archive, records, focused=True, top_k=top_k,
+                                              score_fn=parent_score, case_losses=case_losses,
+                                              novelty_ids=novelty_ids,
+                                              hall_ids=list(set(hall_of_fame) | set(verified_hall)),
+                                              has_signal=has_signal)
+                    elif matched_ctrl:
+                        parent = _pick_matched_ctrl_parent()
+                    else:
+                        parent = rng.randrange(len(records))
                     p_graph = graphs[parent]
                     child_origin = generation if parent == 0 else records[parent]["origin_gen"]
 
@@ -865,14 +905,16 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
                 op_sum = sum(v for k, v in gw.items() if not k.startswith("_meta_"))
                 c_prob = gw.get("crossover", 1.0) / max(op_sum, 1e-6)
 
-                cx_pool = list(pop_ids | set(novelty_ids))
-                if (len(children) >= fresh_quota and has_signal and c_prob > 0
+                cx_pool = sorted(pop_ids | set(novelty_ids))
+                cx_enabled = (has_signal if selection else matched_ctrl)
+                if (len(children) >= fresh_quota and cx_enabled and c_prob > 0
                         and len(cx_pool) >= 2 and rng.random() < c_prob):
-                    other = _pick_parent(rng, archive, records, focused=True, top_k=top_k,
-                                         score_fn=parent_score, case_losses=case_losses,
-                                         novelty_ids=novelty_ids,
-                                         hall_ids=list(set(hall_of_fame) | set(verified_hall)),
-                                         has_signal=has_signal)
+                    other = (_pick_parent(rng, archive, records, focused=True, top_k=top_k,
+                                          score_fn=parent_score, case_losses=case_losses,
+                                          novelty_ids=novelty_ids,
+                                          hall_ids=list(set(hall_of_fame) | set(verified_hall)),
+                                          has_signal=has_signal)
+                             if selection else _pick_matched_ctrl_parent())
                     if other == parent:
                         others = [idx for idx in cx_pool if idx != parent]
                         other = rng.choice(others) if others else parent
@@ -901,8 +943,12 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
             if not children and not reeval_ids:
                 break
             eval_batch(children, reeval_ids)
+            if checkpoint_path is not None and checkpoint_every > 0 and (generation % checkpoint_every == 0):
+                _save_ckpt()
+        if checkpoint_path is not None and max_generations is not None:
+            _save_ckpt()
 
-        if use_verification and finalists > 0:
+        if use_verification and finalists > 0 and max_generations is None:
             if selection:
                 candidate_pool = (set(archive.values()) | set(novelty_ids)
                                   | set(hall_of_fame) | set(challengers))
@@ -961,7 +1007,9 @@ def search(seed: int, *, candidates: int = 2000, selection: bool = True, batch: 
     unique_archived = active_population()
     struct_counts = Counter(str(records[idx].get("struct", 0)) for idx in unique_archived)
     rep_weights = graphs[best["id"]].op_weights
-    return {"seed": seed, "task": task, "selection": selection, "trainings": trainings,
+    return {"seed": seed, "task": task, "selection": selection,
+            "control_mode": ("selection" if selection else control_mode),
+            "resumed": resumed, "trainings": trainings,
             "candidates": len(records), "trainings_used": trainings_used,
             "steps_used": steps_used, "step_budget": step_budget, "screen_steps": eff_screen,
             "seed_library_size": len(seeded_bodies),
@@ -1287,6 +1335,13 @@ def main():
     parser.add_argument("--ecological-fitness", action="store_true",
                         help="rank by grounded action error (1 - valid_accuracy) + 0.1 * bounded_loss")
     parser.add_argument("--no-control", action="store_true", help="skip the no-selection arm")
+    parser.add_argument("--control-mode", choices=("random_walk", "selection_only", "both"),
+                        default="random_walk",
+                        help="no-selection control arm(s): random_walk, selection_only (matched), or both")
+    parser.add_argument("--checkpoint", type=Path, default=None,
+                        help="optional checkpoint path for periodic atomic saves & resume")
+    parser.add_argument("--checkpoint-every", type=int, default=10)
+    parser.add_argument("--resume", action="store_true", help="resume from --checkpoint if it exists")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.output.exists():
@@ -1294,31 +1349,41 @@ def main():
     torch.set_num_threads(1)
     seeded = load_library(args.seed_library) if args.seed_library else None
     runs = []
+    if args.no_control:
+        arm_specs = [(True, "random_walk")]
+    elif args.control_mode == "both":
+        arm_specs = [(True, "random_walk"), (False, "random_walk"), (False, "selection_only")]
+    else:
+        arm_specs = [(True, "random_walk"), (False, args.control_mode)]
     for seed in args.seeds:
-        for trainings, selection in [(t, s) for t in args.trainings
-                                     for s in ((True,) if args.no_control else (True, False))]:
-            run = search(seed, candidates=args.candidates, selection=selection, workers=args.workers,
-                         steps=args.steps, screen_steps=args.screen_steps,
-                         examples=args.examples, trainings=trainings,
-                         top_k=args.top_k,
-                         allow_compound=args.allow_compound_ops,
-                         evolve_inheritance=(args.evolve_inherit and not args.no_inherit),
-                         evolve_rule=not args.no_evolve_rule, start_rule=args.start_rule,
-                         early_stop=not args.no_early_stop,
-                         verify_trainings=args.verify_trainings,
-                         finalists=args.finalists, parsimony=args.parsimony,
-                         seed_library=seeded, ecological_fitness=args.ecological_fitness,
-                         task=args.task)
-            run["confirmation"] = confirm(run["winner_genome"], seed, steps=args.steps,
-                                          examples=args.examples, task=args.task)
-            runs.append(run)
-            print(f"seed {seed} selection {selection} trainings {trainings}: "
-                  f"cands={run['candidates']} steps_used={run['steps_used']} "
-                  f"valid loss {run['winner']['valid_loss']:.4f} (n={run['winner']['evals']}), "
-                  f"held-out {run['confirmation']['winner']['held_out_mean']:.3f} "
-                  f"(min {run['confirmation']['winner']['held_out_min']:.3f})", flush=True)
-            args.output.parent.mkdir(parents=True, exist_ok=True)
-            args.output.write_text(json.dumps(runs, indent=1))
+        for trainings in args.trainings:
+            for selection, cmode in arm_specs:
+                ckpt_p = (args.checkpoint.with_name(f"{args.checkpoint.stem}-s{seed}-t{trainings}-{('sel' if selection else cmode)}{args.checkpoint.suffix}")
+                          if args.checkpoint is not None else None)
+                run = search(seed, candidates=args.candidates, selection=selection, workers=args.workers,
+                             steps=args.steps, screen_steps=args.screen_steps,
+                             examples=args.examples, trainings=trainings,
+                             top_k=args.top_k,
+                             allow_compound=args.allow_compound_ops,
+                             evolve_inheritance=(args.evolve_inherit and not args.no_inherit),
+                             evolve_rule=not args.no_evolve_rule, start_rule=args.start_rule,
+                             early_stop=not args.no_early_stop,
+                             verify_trainings=args.verify_trainings,
+                             finalists=args.finalists, parsimony=args.parsimony,
+                             seed_library=seeded, ecological_fitness=args.ecological_fitness,
+                             control_mode=cmode, checkpoint_path=ckpt_p,
+                             checkpoint_every=args.checkpoint_every, resume=args.resume,
+                             task=args.task)
+                run["confirmation"] = confirm(run["winner_genome"], seed, steps=args.steps,
+                                              examples=args.examples, task=args.task)
+                runs.append(run)
+                print(f"seed {seed} selection {selection} ({run['control_mode']}) trainings {trainings}: "
+                      f"cands={run['candidates']} steps_used={run['steps_used']} "
+                      f"valid loss {run['winner']['valid_loss']:.4f} (n={run['winner']['evals']}), "
+                      f"held-out {run['confirmation']['winner']['held_out_mean']:.3f} "
+                      f"(min {run['confirmation']['winner']['held_out_min']:.3f})", flush=True)
+                args.output.parent.mkdir(parents=True, exist_ok=True)
+                args.output.write_text(json.dumps(runs, indent=1))
 
 
 if __name__ == "__main__":

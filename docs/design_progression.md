@@ -600,12 +600,16 @@ harden experimental correctness and reproducibility across the substrate:
   `natural_dialogue_mem` ([natural_world.py](../substrate/natural_world.py)) by
   balancing unseen matching twins 50/50 and returning generic non-informative
   feedback whenever Turn 1 does not select a matching twin.
-- **Truthful configuration & scientific regression tests:** Removed silent
-  no-op legacy search options, added standardized run metadata (git commit,
-  runtime versions, effective config), re-verified archived headline winners
-  (recording one retracted secondary ablation transparently in
-  [Results reporting](results_reporting.md)), and added a dedicated
-  [test_scientific_integrity.py](../tests/test_scientific_integrity.py) suite.
+- **Truthful configuration, matched controls & resumable infrastructure:**
+  Removed silent no-op legacy search options, added standardized run metadata
+  (git commit, runtime versions, effective config), extracted shared
+  evolutionary infrastructure ([evo_common.py](../substrate/evo_common.py) with
+  typed job dataclasses, shared hall/ALPS helpers, and atomic exact-RNG
+  checkpoint/resume), added matched `selection_only` controls alongside
+  `random_walk`, re-verified archived headline winners (recording one retracted
+  secondary ablation transparently in [Results reporting](results_reporting.md)),
+  and added a dedicated [test_scientific_integrity.py](../tests/test_scientific_integrity.py)
+  suite.
 
 For all numerical tables, seeds, baseline comparisons, and negative runs across
 Stages 1–32, see [Results reporting](results_reporting.md).

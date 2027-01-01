@@ -230,6 +230,81 @@ class ScientificIntegrityTests(unittest.TestCase):
         self.assertIn("metadata", r_rl)
         self.assertIn("git_commit", r_rl["metadata"])
 
+    def test_matched_selection_only_control_and_exact_checkpoint_resume(self):
+        from pathlib import Path
+        import tempfile
+        from substrate.evo_common import EvalJob, EvoDevoJob
+        from substrate.evodevo import _evaluate_evodevo_job
+        from substrate.search import evaluate, start
+
+        # 1. Invalid control_mode raises ValueError cleanly (no silent no-ops).
+        with self.assertRaises(ValueError):
+            search(0, candidates=8, workers=1, steps=4, examples=32, selection=False, control_mode="bogus")
+        with self.assertRaises(ValueError):
+            search_evodevo(0, task="continual_verb_shift", candidates=8, workers=1, steps=6,
+                           screen_steps=4, examples=32, selection=False, control_mode="bogus")
+
+        # 2. Typed EvalJob / EvoDevoJob execute cleanly.
+        ej = EvalJob(genome=encode(start(20, 2)), data_seed=0, train_seed=0, steps=4, examples=32, trainings=1)
+        self.assertIn("valid_loss", evaluate(ej))
+        g_ev = start([(4, 12), (6, 10)], 6)
+        g_ev.dev_rule = start_dev_rule()
+        evj = EvoDevoJob(genome=encode(g_ev), data_seed=0, train_seed=0, steps=6, examples=32,
+                         task="continual_verb_shift", dev_interval=3)
+        self.assertIn("valid_loss", _evaluate_evodevo_job(evj))
+
+        # 3. Matched selection_only control exercises ALPS + crossover without fitness selection.
+        ctrl_s = search(3, candidates=60, batch=10, workers=1, steps=6, screen_steps=6, examples=32,
+                        selection=False, control_mode="selection_only", verify_trainings=1, finalists=2)
+        self.assertEqual(ctrl_s["control_mode"], "selection_only")
+        self.assertLessEqual(ctrl_s["steps_used"], ctrl_s["step_budget"])
+        self.assertGreater(ctrl_s["archive_cells"], 1)
+        self.assertTrue(any(k.startswith("crossover") for k in ctrl_s["operators"]))
+
+        ctrl_e = search_evodevo(3, task="continual_verb_shift", evolve_dev=True, selection=False,
+                                control_mode="selection_only", candidates=36, batch=6, workers=1,
+                                steps=8, screen_steps=4, examples=32, verify_trainings=1, finalists=2,
+                                max_birth_nodes=16)
+        self.assertEqual(ctrl_e["control_mode"], "selection_only")
+        self.assertLessEqual(ctrl_e["steps_used"], ctrl_e["step_budget"])
+
+        # 4. Exact interrupt-and-resume equivalence for BOTH search() and search_evodevo()!
+        with tempfile.TemporaryDirectory() as td:
+            ckpt_s = Path(td) / "search_ckpt.json"
+            full_s = search(5, candidates=36, batch=8, workers=1, steps=6, screen_steps=6,
+                            examples=32, verify_trainings=1, finalists=2)
+            _part_s = search(5, candidates=36, batch=8, workers=1, steps=6, screen_steps=6,
+                             examples=32, verify_trainings=1, finalists=2,
+                             checkpoint_path=ckpt_s, checkpoint_every=1, max_generations=2)
+            self.assertTrue(ckpt_s.exists())
+            res_s = search(5, candidates=36, batch=8, workers=1, steps=6, screen_steps=6,
+                           examples=32, verify_trainings=1, finalists=2,
+                           checkpoint_path=ckpt_s, checkpoint_every=2, resume=True)
+            self.assertTrue(res_s["resumed"])
+            self.assertEqual(res_s["candidates"], full_s["candidates"])
+            self.assertEqual(res_s["steps_used"], full_s["steps_used"])
+            self.assertEqual(res_s["winner_genome"], full_s["winner_genome"])
+            self.assertEqual(res_s["winner_lineage"], full_s["winner_lineage"])
+
+            ckpt_e = Path(td) / "evodevo_ckpt.json"
+            full_e = search_evodevo(5, task="continual_verb_shift", evolve_dev=True, selection=True,
+                                    candidates=24, batch=6, workers=1, steps=8, screen_steps=4,
+                                    examples=32, verify_trainings=1, finalists=2, max_birth_nodes=16)
+            _part_e = search_evodevo(5, task="continual_verb_shift", evolve_dev=True, selection=True,
+                                     candidates=24, batch=6, workers=1, steps=8, screen_steps=4,
+                                     examples=32, verify_trainings=1, finalists=2, max_birth_nodes=16,
+                                     checkpoint_path=ckpt_e, checkpoint_every=1, max_generations=2)
+            self.assertTrue(ckpt_e.exists())
+            res_e = search_evodevo(5, task="continual_verb_shift", evolve_dev=True, selection=True,
+                                   candidates=24, batch=6, workers=1, steps=8, screen_steps=4,
+                                   examples=32, verify_trainings=1, finalists=2, max_birth_nodes=16,
+                                   checkpoint_path=ckpt_e, checkpoint_every=2, resume=True)
+            self.assertTrue(res_e["resumed"])
+            self.assertEqual(res_e["candidates"], full_e["candidates"])
+            self.assertEqual(res_e["steps_used"], full_e["steps_used"])
+            self.assertEqual(res_e["winner_genome"], full_e["winner_genome"])
+            self.assertEqual(res_e["winner_lineage"], full_e["winner_lineage"])
+
 
 if __name__ == "__main__":
     unittest.main()

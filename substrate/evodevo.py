@@ -47,6 +47,11 @@ from substrate.continual_worlds import (
     continual_grounded_rel_task, continual_natural_vlm_task, continual_verb_shift_task,
     continual_vlm_shift_task, eval_continual_transformer,
 )
+from substrate.evo_common import (
+    EvoDevoJob, advance_alps as _advance_alps_common, decode_archive, encode_archive,
+    encode_rng_state, load_checkpoint, restore_rng_state, save_checkpoint,
+    select_distinct_by_sig, upsert_hall as _upsert_hall_common,
+)
 from substrate.rules import adam_rule, hebbian_start_rule, sgd_rule, spsa_perturbation_rule
 from substrate.search import (
     _alps_layer, _archive_key, _merge_finalists, _node_band, _pick_parent,
@@ -1519,17 +1524,23 @@ def develop_and_train(genome: Graph, stages: list[tuple[list[torch.Tensor], torc
 # =============================================================================
 
 
-def _evaluate_evodevo_job(job: tuple) -> dict:
-    proto_route = False
-    surprise_dev = False
-    if len(job) == 8:
-        genome_enc, data_seed, train_seed, steps, examples, task, dev_interval, force_mode = job
-        discrete_reward = False
-    elif len(job) == 9:
-        genome_enc, data_seed, train_seed, steps, examples, task, dev_interval, force_mode, discrete_reward = job
+def _evaluate_evodevo_job(job) -> dict:
+    if isinstance(job, EvoDevoJob):
+        genome_enc, data_seed, train_seed = job.genome, job.data_seed, job.train_seed
+        steps, examples, task = job.steps, job.examples, job.task
+        dev_interval, force_mode = job.dev_interval, job.force_mode
+        discrete_reward, proto_route, surprise_dev = job.discrete_reward, job.proto_route, job.surprise_dev
     else:
-        (genome_enc, data_seed, train_seed, steps, examples, task, dev_interval,
-         force_mode, discrete_reward, proto_route, surprise_dev) = job
+        proto_route = False
+        surprise_dev = False
+        if len(job) == 8:
+            genome_enc, data_seed, train_seed, steps, examples, task, dev_interval, force_mode = job
+            discrete_reward = False
+        elif len(job) == 9:
+            genome_enc, data_seed, train_seed, steps, examples, task, dev_interval, force_mode, discrete_reward = job
+        else:
+            (genome_enc, data_seed, train_seed, steps, examples, task, dev_interval,
+             force_mode, discrete_reward, proto_route, surprise_dev) = job
     torch.set_num_threads(1)
     genome = decode(genome_enc)
     data = _get_data(task, data_seed, examples)
@@ -1811,12 +1822,22 @@ def search_evodevo(seed: int, *, task: str = "continual_grounded_rel",
                    discrete_reward: bool = False,
                    use_ribosome: bool = False,
                    proto_route: bool = False,
-                   surprise_dev: bool = False) -> dict:
+                   surprise_dev: bool = False,
+                   control_mode: str = "random_walk",
+                   checkpoint_path: Path | None = None,
+                   checkpoint_every: int = 10,
+                   resume: bool = False,
+                   max_generations: int | None = None) -> dict:
     """100% debt-free pure-atomic Evo-Devo archive search (`evolve_dev=False` gives exact static A/B).
 
     When `use_ribosome=True`, replaces hard-coded developmental growth templates with genome-encoded
     `Graph.dev_motifs` co-evolving alongside birth topology, `Graph.rule`, and `Graph.dev_rule`.
+    When `selection=False`, `control_mode="selection_only"` keeps ALPS structure, Layer-0 restarts,
+    crossover, module sharing, and verification cadence matched while removing fitness selection.
     """
+    if control_mode not in ("random_walk", "selection_only"):
+        raise ValueError(f"invalid control_mode {control_mode!r}; expected 'random_walk' or 'selection_only'")
+    matched_ctrl = (not selection and control_mode == "selection_only")
     rng = random.Random(seed)
     data = _get_data(task, seed, examples)
     init_g = start(data["input_shapes"], data["n_out"])
@@ -1864,32 +1885,10 @@ def search_evodevo(seed: int, *, task: str = "continual_grounded_rel",
         return sig
 
     def select_distinct(pool_ids, fn, limit: int) -> list[int]:
-        picked: list[int] = []
-        seen: set[tuple] = set()
-        for idx in sorted(pool_ids, key=fn):
-            sig = evodevo_sig(idx)
-            if sig in seen:
-                continue
-            seen.add(sig)
-            picked.append(idx)
-            if len(picked) >= limit:
-                break
-        return picked
+        return select_distinct_by_sig(pool_ids, evodevo_sig, fn, limit, allow_overflow=False)
 
     def upsert_hall(hall: list[int], idx: int, fn) -> None:
-        sig = evodevo_sig(idx)
-        for pos, ex in enumerate(hall):
-            if ex == idx:
-                break
-            if evodevo_sig(ex) == sig:
-                if fn(idx) < fn(ex):
-                    hall[pos] = idx
-                break
-        else:
-            hall.append(idx)
-        hall.sort(key=fn)
-        if len(hall) > max(finalists * 2, 16):
-            del hall[max(finalists * 2, 16):]
+        _upsert_hall_common(hall, idx, evodevo_sig, fn, max(finalists * 2, 16))
 
     def evodevo_key(idx: int) -> tuple:
         base = _archive_key(records[idx], graphs[idx], generation, age_gap=age_gap)
@@ -1901,28 +1900,35 @@ def search_evodevo(seed: int, *, task: str = "continual_grounded_rel",
 
     def place(idx: int) -> None:
         key = evodevo_key(idx)
-        if key not in archive or records[idx]["screen_loss"] < records[archive[key]]["screen_loss"]:
+        if key not in archive:
+            archive[key] = idx
+        elif matched_ctrl:
+            if rng.random() < 0.5:
+                archive[key] = idx
+        elif records[idx]["screen_loss"] < records[archive[key]]["screen_loss"]:
             archive[key] = idx
 
     def advance_alps() -> bool:
-        if not selection:
+        if not (selection or matched_ctrl):
             return False
-        moved = []
-        for k in list(archive):
-            if k[0] != "alps":
-                continue
-            idx = archive[k]
-            nk = evodevo_key(idx)
-            if nk != k:
-                del archive[k]
-                moved.append(idx)
-        for idx in moved:
-            place(idx)
-        restarted = (generation > 0 and generation % age_gap == 0)
-        if restarted:
-            for k in [k for k in archive if k[0] == "alps" and k[1] == 0]:
-                del archive[k]
-        return restarted
+        return _advance_alps_common(archive, evodevo_key, place, generation, age_gap)
+
+    def _save_ckpt() -> None:
+        if checkpoint_path is None:
+            return
+        save_checkpoint(checkpoint_path, {
+            "version": 1, "kind": "evodevo", "seed": seed, "task": task,
+            "evolve_dev": evolve_dev, "selection": selection, "control_mode": control_mode,
+            "generation": generation, "steps_used": steps_used,
+            "start_loss": start_loss if math.isfinite(start_loss) else None,
+            "graphs": [encode(g) for g in graphs],
+            "records": records,
+            "archive": encode_archive(archive),
+            "case_losses": {str(k): v for k, v in case_losses.items()},
+            "novelty_ids": novelty_ids, "hall_of_fame": hall_of_fame,
+            "verified_hall": verified_hall, "operators": dict(operators),
+            "rng_state": encode_rng_state(rng),
+        })
 
     def add_obs(idx: int, metrics: dict) -> None:
         rec = records[idx]
@@ -1945,20 +1951,27 @@ def search_evodevo(seed: int, *, task: str = "continual_grounded_rel",
         rec["evals"] = n + 1
 
     pool = ProcessPoolExecutor(max_workers=workers) if workers > 1 else None
+    resumed = False
     try:
         def run_batch(new_items, reeval_ids):
             nonlocal steps_used, novelty_ids
             jobs = []
             for k, (g, parent, _, _) in enumerate(new_items):
                 t_seed = seed * 1_000_003 + len(records) + k
-                jobs.append((encode(g), seed, t_seed, eff_screen, examples, task,
-                             dev_int_screen, "rule" if evolve_dev else "none", discrete_reward,
-                             proto_route, surprise_dev))
+                jobs.append(EvoDevoJob(
+                    genome=encode(g), data_seed=seed, train_seed=t_seed, steps=eff_screen,
+                    examples=examples, task=task, dev_interval=dev_int_screen,
+                    force_mode="rule" if evolve_dev else "none",
+                    discrete_reward=discrete_reward, proto_route=proto_route, surprise_dev=surprise_dev,
+                ))
             for idx in reeval_ids:
                 t_seed = seed * 1_000_003 + 700_000 + idx * 97 + records[idx]["full_evals"] * 7919
-                jobs.append((encode(graphs[idx]), seed, t_seed, steps, examples, task,
-                             dev_int_full, "rule" if evolve_dev else "none", discrete_reward,
-                             proto_route, surprise_dev))
+                jobs.append(EvoDevoJob(
+                    genome=encode(graphs[idx]), data_seed=seed, train_seed=t_seed, steps=steps,
+                    examples=examples, task=task, dev_interval=dev_int_full,
+                    force_mode="rule" if evolve_dev else "none",
+                    discrete_reward=discrete_reward, proto_route=proto_route, surprise_dev=surprise_dev,
+                ))
             steps_used += len(new_items) * eff_screen + len(reeval_ids) * steps
             res = list(pool.map(_evaluate_evodevo_job, jobs)) if pool else [_evaluate_evodevo_job(j) for j in jobs]
             new_res, re_res = res[:len(new_items)], res[len(new_items):]
@@ -1990,11 +2003,36 @@ def search_evodevo(seed: int, *, task: str = "continual_grounded_rel",
                 novelty_ids = _refresh_novelty(novelty_ids, new_ids, set(archive.values()) | set(hall_of_fame),
                                                case_losses, records, max_loss=max_nl, max_size=12)
 
-        run_batch([(init_g, None, "start", 0)], [])
-        start_loss = records[0]["screen_loss"]
+        if resume and checkpoint_path is not None and Path(checkpoint_path).exists():
+            ckpt = load_checkpoint(checkpoint_path)
+            if ckpt.get("kind") != "evodevo" or ckpt.get("seed") != seed or ckpt.get("task") != task:
+                raise ValueError("checkpoint metadata does not match search_evodevo (seed/task)")
+            generation = int(ckpt["generation"])
+            steps_used = int(ckpt["steps_used"])
+            start_loss = math.inf if ckpt["start_loss"] is None else float(ckpt["start_loss"])
+            graphs[:] = [decode(g) for g in ckpt["graphs"]]
+            records[:] = ckpt["records"]
+            archive.clear()
+            archive.update(decode_archive(ckpt["archive"]))
+            case_losses.clear()
+            case_losses.update({int(k): v for k, v in ckpt["case_losses"].items()})
+            novelty_ids[:] = list(ckpt["novelty_ids"])
+            hall_of_fame[:] = list(ckpt["hall_of_fame"])
+            verified_hall[:] = list(ckpt["verified_hall"])
+            operators.clear()
+            operators.update(ckpt["operators"])
+            restore_rng_state(rng, ckpt["rng_state"])
+            resumed = True
+        else:
+            run_batch([(init_g, None, "start", 0)], [])
+            start_loss = records[0]["screen_loss"]
         reserve = finalists * verify_trainings * steps
+        gens_this_call = 0
         while steps_used + reserve + eff_screen <= step_budget:
+            if max_generations is not None and gens_this_call >= max_generations:
+                break
             generation += 1
+            gens_this_call += 1
             restarted = advance_alps()
             rem = step_budget - reserve - steps_used
             reeval_ids = []
@@ -2006,30 +2044,51 @@ def search_evodevo(seed: int, *, task: str = "continual_grounded_rel",
                         break
                     if records[idx]["full_evals"] < 2 and records[idx]["screen_loss"] < start_loss:
                         reeval_ids.append(idx)
+            elif matched_ctrl and len(pop_ids) >= 4:
+                elig = [idx for idx in sorted(pop_ids) if records[idx]["full_evals"] < 2]
+                rng.shuffle(elig)
+                if elig and steps <= rem:
+                    reeval_ids.append(elig[0])
             new_slots = min(batch - len(reeval_ids), (rem - len(reeval_ids) * steps) // eff_screen)
             active = pop_ids | set(hall_of_fame)
             has_sig = selection and bool(active) and min(records[i]["screen_loss"] for i in active) < start_loss
+            use_machinery = selection or matched_ctrl
             own_bodies = ([b for idx in (pop_ids | set(novelty_ids))
                            for b in graphs[idx].bodies.values()
-                           if b.nodes[b.output].op != "input"] if selection else [])
+                           if b.nodes[b.output].op != "input"] if use_machinery else [])
             l0 = sum(1 for k in archive if k[0] == "alps" and k[1] == 0)
-            fresh_q = min(4, max(0, new_slots)) if (selection and (restarted or l0 < 3)) else 0
+            fresh_q = min(4, max(0, new_slots)) if (use_machinery and (restarted or l0 < 3)) else 0
+
+            def _pick_matched_ctrl_parent() -> int:
+                ids_m = sorted(pop_ids)
+                if not ids_m:
+                    return 0
+                young_m = [idx for key, idx in archive.items() if key[0] == "alps" and key[1] == 0]
+                if young_m and rng.randrange(4) == 0:
+                    return rng.choice(young_m)
+                return rng.choice(ids_m)
+
             children, fails = [], 0
             while len(children) < max(0, new_slots):
                 if len(children) < fresh_q:
                     parent, p_graph, orig = 0, graphs[0], generation
                 else:
-                    parent = (_pick_parent(rng, archive, records, focused=True, top_k=None,
-                                           score_fn=s_score, case_losses=case_losses,
-                                           novelty_ids=novelty_ids,
-                                           hall_ids=list(set(hall_of_fame) | set(verified_hall)),
-                                           has_signal=has_sig)
-                              if selection else rng.randrange(len(records)))
+                    if selection:
+                        parent = _pick_parent(rng, archive, records, focused=True, top_k=None,
+                                              score_fn=s_score, case_losses=case_losses,
+                                              novelty_ids=novelty_ids,
+                                              hall_ids=list(set(hall_of_fame) | set(verified_hall)),
+                                              has_signal=has_sig)
+                    elif matched_ctrl:
+                        parent = _pick_matched_ctrl_parent()
+                    else:
+                        parent = rng.randrange(len(records))
                     p_graph = graphs[parent]
                     orig = generation if parent == 0 else records[parent]["origin_gen"]
                 res = None
-                cx_pool = list(pop_ids | set(novelty_ids))
-                if len(children) >= fresh_q and has_sig and len(cx_pool) >= 2 and rng.random() < 0.15:
+                cx_pool = sorted(pop_ids | set(novelty_ids))
+                cx_enabled = (has_sig if selection else matched_ctrl)
+                if len(children) >= fresh_q and cx_enabled and len(cx_pool) >= 2 and rng.random() < 0.15:
                     other = rng.choice([i for i in cx_pool if i != parent] or [parent])
                     if other != parent:
                         res = _crossover_evodevo(rng, p_graph, graphs[other], pkeys,
@@ -2050,6 +2109,10 @@ def search_evodevo(seed: int, *, task: str = "continual_grounded_rel",
             if not children and not reeval_ids:
                 break
             run_batch(children, reeval_ids)
+            if checkpoint_path is not None and checkpoint_every > 0 and (generation % checkpoint_every == 0):
+                _save_ckpt()
+        if checkpoint_path is not None and max_generations is not None:
+            _save_ckpt()
 
         pool_ids = set(archive.values()) | set(novelty_ids) | set(hall_of_fame)
         if selection:
@@ -2058,14 +2121,15 @@ def search_evodevo(seed: int, *, task: str = "continual_grounded_rel",
             finalist_ids = (vh_top + [i for i in rest if i not in vh_top])[:finalists]
         else:
             finalist_ids = select_distinct(list(range(len(records))), s_score, finalists)
-        while steps_used + steps <= step_budget:
-            pending = [i for i in finalist_ids if records[i]["full_evals"] < verify_trainings]
-            if not pending:
-                break
-            take = pending[:min(batch, (step_budget - steps_used) // steps)]
-            if not take:
-                break
-            run_batch([], take)
+        if max_generations is None:
+            while steps_used + steps <= step_budget:
+                pending = [i for i in finalist_ids if records[i]["full_evals"] < verify_trainings]
+                if not pending:
+                    break
+                take = pending[:min(batch, (step_budget - steps_used) // steps)]
+                if not take:
+                    break
+                run_batch([], take)
     finally:
         if pool:
             pool.shutdown(wait=True)
@@ -2079,6 +2143,7 @@ def search_evodevo(seed: int, *, task: str = "continual_grounded_rel",
         cur = records[cur["parent"]]
     return {
         "seed": seed, "task": task, "evolve_dev": evolve_dev, "selection": selection,
+        "control_mode": ("selection" if selection else control_mode), "resumed": resumed,
         "max_birth_nodes": max_birth_nodes, "start_rule": start_rule,
         "forbid_grad": forbid_grad, "discrete_reward": discrete_reward,
         "use_ribosome": use_ribosome, "proto_route": proto_route, "surprise_dev": surprise_dev,
@@ -2111,7 +2176,14 @@ def main():
     parser.add_argument("--ribosome", action="store_true", help="use Ribosome-in-DNA genome-encoded Graph.dev_motifs instead of fixed Python templates")
     parser.add_argument("--proto-ribosome", action="store_true", help="Ribosome-in-DNA + shared-Body Hebbian prototype gating + autonomous surprise cadence")
     parser.add_argument("--no-static-ab", action="store_true", help="skip the static evolve_dev=False arm")
-    parser.add_argument("--no-control", action="store_true", help="skip the random-walk control arm")
+    parser.add_argument("--no-control", action="store_true", help="skip the no-selection control arm")
+    parser.add_argument("--control-mode", choices=("random_walk", "selection_only", "both"),
+                        default="random_walk",
+                        help="no-selection control arm(s): random_walk, selection_only (matched), or both")
+    parser.add_argument("--checkpoint", type=Path, default=None,
+                        help="optional checkpoint path for periodic atomic saves & resume")
+    parser.add_argument("--checkpoint-every", type=int, default=10)
+    parser.add_argument("--resume", action="store_true", help="resume from --checkpoint if it exists")
     parser.add_argument("--output", type=Path, default=None)
     args = parser.parse_args()
     torch.set_num_threads(1)
@@ -2140,17 +2212,23 @@ def main():
         parser.error("--output is required when running search")
     if args.output.exists():
         parser.error("output file already exists")
-    arms = [(True, True)]
+    arms: list[tuple[bool, bool, str]] = [(True, True, "random_walk")]
     if not args.no_static_ab:
-        arms.append((False, True))
+        arms.append((False, True, "random_walk"))
     if not args.no_control:
-        arms.append((True, False))
+        if args.control_mode == "both":
+            arms.extend([(True, False, "random_walk"), (True, False, "selection_only")])
+        else:
+            arms.append((True, False, args.control_mode))
     runs = []
     for seed in args.seeds:
-        for ev_dev, sel in arms:
+        for ev_dev, sel, cmode in arms:
             use_ribo = bool(args.ribosome or args.proto_ribosome)
             use_proto = bool(args.proto_ribosome)
             use_surp = bool(args.proto_ribosome)
+            tag = f"dev{int(ev_dev)}-{('sel' if sel else cmode)}"
+            ckpt_p = (args.checkpoint.with_name(f"{args.checkpoint.stem}-s{seed}-{tag}{args.checkpoint.suffix}")
+                      if args.checkpoint is not None else None)
             run = search_evodevo(seed, task=args.task, evolve_dev=ev_dev, selection=sel,
                                  candidates=args.candidates, steps=args.steps,
                                  screen_steps=args.screen_steps, examples=args.examples,
@@ -2158,7 +2236,9 @@ def main():
                                  start_rule=args.start_rule, forbid_grad=args.forbid_grad,
                                  discrete_reward=args.discrete_reward,
                                  use_ribosome=use_ribo, proto_route=use_proto,
-                                 surprise_dev=use_surp)
+                                 surprise_dev=use_surp, control_mode=cmode,
+                                 checkpoint_path=ckpt_p, checkpoint_every=args.checkpoint_every,
+                                 resume=args.resume)
             run["max_birth_nodes"] = args.max_birth_nodes
             run["start_rule"] = args.start_rule
             run["forbid_grad"] = args.forbid_grad

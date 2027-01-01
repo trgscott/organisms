@@ -323,9 +323,12 @@ Active code lives in [substrate/](../substrate/):
 - [mutation.py](../substrate/mutation.py): 19 pure-atomic structural operators
   (including `loop_wrap`), structural crossover, self-adaptive `op_weights`,
   `resize_state`, and variable-state / gradient-free rule edits.
-- [search.py](../substrate/search.py): 100% debt-free True ALPS MAP-Elites,
-  behavioral novelty, epsilon-lexicase selection, ecological fitness,
-  noisy-elite verification, and causal ablations (including `without_loop`).
+- [search.py](../substrate/search.py) & [evo_common.py](../substrate/evo_common.py):
+  100% debt-free True ALPS MAP-Elites, shared hall/ALPS/checkpointing
+  infrastructure (`EvalJob`/`EvoDevoJob`, atomic resumable checkpoints),
+  behavioral novelty, epsilon-lexicase selection, ecological fitness, matched
+  `selection_only` and `random_walk` controls, noisy-elite verification, and
+  rule-preserving causal ablations (including `without_loop`).
 - [rules.py](../substrate/rules.py): 12 verified optimizer witnesses (9 backprop
   + 3 zero-`backward()` gradient-free: `Oja`, `3-factor Hebbian`, `SPSA`) and
   standalone backprop & discrete-reward gradient-free rule evolution.
